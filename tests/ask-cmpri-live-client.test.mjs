@@ -5,50 +5,52 @@ import { JSDOM } from "jsdom";
 import { loadTs } from "./helpers/load-ts.mjs";
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
-const deferred = () => {
+function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
-};
-const toolResponse = (id, name, args, status = "completed") => ({
-  type: "response.done",
-  response: { id: `response-${id}`, status, output: [{ type: "function_call", name, call_id: id, arguments: JSON.stringify(args) }] },
-});
+}
 
-function fixture({ locale = "en-US" } = {}) {
-  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://cmpri.test/engineering" });
-  const { window } = dom;
-  const peers = [], captures = [], requests = [], transcripts = [], interrupted = [], states = [], audio = [];
+function fixture({ locale = "en-US", supported = true } = {}) {
+  const { window } = new JSDOM("", { url: "https://cmpri.test/engineering" });
+  const captures = [], recorders = [], decoded = [], transcriptions = [], syntheses = [], transcripts = [], states = [], sources = [];
   const timers = new Map();
-  let timerId = 0, ended = 0;
-  window.setTimeout = (callback, delay) => { timers.set(++timerId, { callback, delay }); return timerId; };
-  window.clearTimeout = id => timers.delete(id);
-  window.HTMLMediaElement.prototype.play = async function () { this.playedByFixture = true; };
-  window.HTMLMediaElement.prototype.pause = function () { this.pausedByFixture = true; };
-  const createElement = window.document.createElement.bind(window.document);
-  window.document.createElement = (...args) => {
-    const node = createElement(...args);
-    if (args[0] === "audio") audio.push(node);
-    return node;
+  let nextTimer = 0, now = 0, level = 0, ended = 0, closedAudio = 0;
+  window.setInterval = (callback) => { timers.set(++nextTimer, callback); return nextTimer; };
+  window.clearInterval = id => timers.delete(id);
+  Object.defineProperty(window.performance, "now", { value: () => now });
+  class Recorder {
+    static isTypeSupported = type => type.startsWith("audio/webm");
+    state = "inactive";
+    constructor(stream, options) { this.stream = stream; this.mimeType = options.mimeType; recorders.push(this); }
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      queueMicrotask(() => {
+        this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3])], { type: this.mimeType }) });
+        this.onstop?.();
+      });
+    }
+  }
+  if (supported) window.MediaRecorder = Recorder;
+  window.AudioContext = class {
+    state = "running";
+    destination = {};
+    async resume() {}
+    async close() { this.state = "closed"; closedAudio++; }
+    createAnalyser() { return { fftSize: 1024, getFloatTimeDomainData(values) { values.fill(level); } }; }
+    createMediaStreamSource() { return { connect() {} }; }
+    async decodeAudioData(bytes) { decoded.push(bytes); return { duration: 1 }; }
+    createBufferSource() {
+      const source = {
+        disconnected: false, started: false, stopped: false,
+        connect() {}, disconnect() { this.disconnected = true; },
+        start() { this.started = true; }, stop() { this.stopped = true; },
+      };
+      sources.push(source);
+      return source;
+    }
   };
-  class Channel {
-    readyState = "connecting";
-    sent = [];
-    send(value) { this.sent.push(JSON.parse(value)); }
-    close() { this.readyState = "closed"; this.onclose?.(); }
-  }
-  class Peer {
-    connectionState = "new";
-    tracks = [];
-    constructor() { peers.push(this); }
-    createDataChannel() { this.channel = new Channel(); return this.channel; }
-    addTrack(track, stream) { this.tracks.push({ track, stream }); }
-    async createOffer() { return { type: "offer", sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" }; }
-    async setLocalDescription(description) { this.localDescription = description; }
-    async setRemoteDescription(description) { this.remoteDescription = description; }
-    close() { this.closed = true; this.connectionState = "closed"; this.onconnectionstatechange?.(); }
-  }
-  window.RTCPeerConnection = Peer;
   const media = new window.EventTarget();
   media.enumerateDevices = async () => [{ kind: "audioinput" }];
   media.getUserMedia = options => {
@@ -60,412 +62,221 @@ function fixture({ locale = "en-US" } = {}) {
   permission.state = "granted";
   const { createAskCmpriLiveVoiceController } = loadTs("src/components/ask-cmpri/useAskCmpriLiveVoice.ts", { react: {} }, {
     window, document: window.document, navigator: { mediaDevices: media, permissions: { query: async () => permission } },
-    AbortController: window.AbortController, crypto: { randomUUID }, Error, DOMException: window.DOMException,
-    MediaStream: class { constructor(tracks) { this.tracks = tracks; } getTracks() { return this.tracks; } },
+    AbortController: window.AbortController, crypto: { randomUUID }, Error, Blob,
   });
   const controller = createAskCmpriLiveVoiceController({
-    onTranscript: (text, id) => transcripts.push({ text, id }),
-    onInterruptedTranscript: text => interrupted.push(text),
-    onEnd: () => { ended += 1; },
     locale,
-    connect: (sdp, signal) => {
+    onTranscript: (text, id) => transcripts.push({ text, id }),
+    onEnd: () => { ended++; },
+    transcribe: (audio, signal) => {
       const pending = deferred();
-      requests.push({ ...pending, sdp, signal });
+      transcriptions.push({ ...pending, audio, signal });
+      return pending.promise;
+    },
+    synthesizeSpeech: (message, signal) => {
+      const pending = deferred();
+      syntheses.push({ ...pending, message, signal });
       return pending.promise;
     },
   }, state => states.push(state));
-  const event = (value, index = peers.length - 1) => peers[index].channel.onmessage?.({ data: JSON.stringify(value) });
+
+  function tick(ms, amplitude = 0) {
+    level = amplitude;
+    for (let elapsed = 0; elapsed < ms; elapsed += 50) {
+      now += 50;
+      for (const callback of [...timers.values()]) callback();
+    }
+  }
+  async function grant(index = captures.length - 1) {
+    const track = Object.assign(new window.EventTarget(), { enabled: true, stopped: false, stop() { this.stopped = true; } });
+    captures[index].resolve({ getTracks: () => [track], getAudioTracks: () => [track] });
+    await flush();
+    return track;
+  }
+  async function startListening() {
+    const start = controller.start();
+    const track = await grant();
+    await start;
+    controller.skipSpeech();
+    assert.equal(track.enabled, true);
+    return track;
+  }
+  async function say() {
+    tick(250, 0.11);
+    tick(950);
+    await flush();
+  }
   return {
-    controller, peers, captures, requests, transcripts, interrupted, states, audio, timers, window, event,
+    window, controller, captures, recorders, transcriptions, syntheses, transcripts, sources, decoded, grant, tick, say, startListening,
     get state() { return states.at(-1); },
     get ended() { return ended; },
-    async grant(index = captures.length - 1) {
-      const track = { enabled: true, stopped: false, stop() { this.stopped = true; } };
-      const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
-      captures[index].resolve(stream);
-      await flush();
-      return { stream, track };
-    },
-    async answer(index = requests.length - 1) {
-      requests[index].resolve({ sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n", sessionId: `fixture-${index}` });
-      await flush();
-    },
-    ready(index = peers.length - 1) {
-      peers[index].channel.readyState = "open";
-      peers[index].channel.onopen?.();
-      event({ type: "session.created" }, index);
-    },
-    runTimers(maximum = Infinity) {
-      for (const [id, value] of [...timers]) {
-        if (value.delay > maximum) continue;
-        timers.delete(id);
-        value.callback();
-      }
-    },
-    close() { controller.dispose(); this.runTimers(); window.close(); },
+    get closedAudio() { return closedAudio; },
+    get pendingTimers() { return timers.size; },
+    close() { controller.dispose(); window.close(); timers.clear(); },
   };
 }
 
-test("live voice requests no microphone or connection until the user starts a call", async () => {
+test("voice starts only on click and plays one greeting before listening", async () => {
   const h = fixture();
   try {
-    await h.controller.refreshMicrophone();
-    h.controller.speak("Not in a call");
+    assert.equal((await h.controller.refreshMicrophone()).state, "ready");
     assert.equal(h.captures.length, 0);
-    assert.equal(h.requests.length, 0);
-    assert.equal(h.peers.length, 0);
-    h.controller.start();
-    h.controller.start();
-    assert.equal(h.captures.length, 1, "a double click must not open a second microphone");
-    const { track } = await h.grant();
-    assert.equal(h.requests.length, 1);
+    assert.equal(h.syntheses.length, 0);
+    const start = h.controller.start();
     assert.equal(h.captures[0].options.audio.echoCancellation, true);
+    const track = await h.grant();
+    await start;
+    assert.equal(track.enabled, false);
+    assert.equal(h.recorders.length, 0);
+    assert.match(h.syntheses[0].message, /Connected to Ask CMPRI/);
+    const bytes = new Uint8Array([1, 2, 3]).buffer;
+    h.syntheses[0].resolve(bytes);
+    await flush();
+    assert.equal(h.decoded[0], bytes);
+    assert.equal(h.sources[0].started, true);
+    h.sources[0].onended();
     assert.equal(track.enabled, true);
-    assert.equal(h.peers[0].tracks[0].track, track);
-    await h.answer();
-    h.ready();
-    assert.equal(h.state.active, true);
     assert.match(h.state.status, /Listening/);
+    h.tick(24_000);
+    await flush();
+    assert.equal(h.transcriptions.length, 0, "silent recordings stay on the device");
+    assert.equal(h.syntheses.length, 1);
   } finally { h.close(); }
 });
 
-test("a ready voice connection announces itself once with no conversation input or executable tools", async () => {
+test("a completed voice turn is sent once, waits for Ask CMPRI, and resumes after its reply", async () => {
   const h = fixture();
   try {
-    h.controller.start();
-    await h.grant();
-    h.requests[0].resolve({ sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
-      history: [{ role: "assistant", text: "Private CMPRI record from the earlier conversation" }] });
+    const track = await h.startListening();
+    await h.say();
+    assert.equal(h.transcriptions.length, 1);
+    assert.equal(h.transcriptions[0].audio.size, 3);
+    assert.match(h.transcriptions[0].audio.type, /^audio\/webm/);
+    assert.equal(track.enabled, false);
+    assert.deepEqual(h.transcripts, []);
+    h.transcriptions[0].resolve("  Is room 212's work order open?  ");
     await flush();
-    const channel = h.peers[0].channel;
-    assert.equal(channel.sent.length, 0, "negotiation alone must not announce a connected call");
-    h.event({ type: "session.created" });
-    assert.equal(channel.sent.length, 0, "the session must also have an open data channel");
-    channel.readyState = "open";
-    channel.onopen();
-    h.event({ type: "session.created" }); h.event({ type: "session.updated" }); channel.onopen();
-    const notices = channel.sent.filter(event => event.response?.metadata?.cmpri === "connected");
-    assert.equal(notices.length, 1);
-    assert.equal(notices[0].type, "response.create");
-    assert.equal(notices[0].response.conversation, "none");
-    assert.deepEqual(notices[0].response.input, []);
-    assert.deepEqual(notices[0].response.tools, []);
-    assert.equal(notices[0].response.tool_choice, "none");
-    assert.deepEqual(notices[0].response.output_modalities, ["audio"]);
-    assert.match(notices[0].response.instructions, /Connected to Ask CMPRI\. I'm listening\./);
-    assert.doesNotMatch(JSON.stringify(notices[0]), /Private CMPRI record/);
-    h.event({ type: "response.created", response: { id: "connected-response", metadata: { cmpri: "connected" } } });
-    const unexpected = toolResponse("never-run", "ask_cmpri", { question: "Read private records" });
-    unexpected.response.id = "connected-response";
-    h.event(unexpected);
-    assert.equal(h.transcripts.length, 0, "announcement output cannot invoke the CMPRI backend");
-    h.event({ type: "error", error: { event_id: notices[0].event_id, code: "conversation_already_has_active_response" } });
-    assert.equal(h.state.active, true);
-    assert.equal(channel.sent.length, 1, "an announcement error cannot start a normal response with private context");
+    assert.equal(h.transcripts.length, 1);
+    const [{ text, id }] = h.transcripts;
+    assert.equal(text, "Is room 212's work order open?");
+    assert.equal(h.state.speaking, false);
+    assert.equal(track.enabled, false);
+    h.controller.speak("Stale answer", randomUUID());
+    assert.equal(h.syntheses.length, 1);
+    h.controller.speak("The work order is open.", id);
+    h.controller.speak("Duplicate answer", id);
+    assert.equal(h.syntheses.length, 2);
+    assert.equal(h.syntheses[1].message, "The work order is open.");
+    assert.equal(h.state.reply, "The work order is open.");
+    h.syntheses[1].resolve(new ArrayBuffer(4));
+    await flush();
+    assert.equal(h.sources[0].started, true);
+    assert.equal(track.enabled, false);
+    h.sources[0].onended();
+    assert.equal(track.enabled, true);
+    await h.say();
+    assert.equal(h.transcriptions.length, 2);
   } finally { h.close(); }
 });
 
-test("connected announcements follow new calls and topic reconnections, never stale or disposed sessions", async () => {
+test("skip audio interrupts current playback and restores the microphone", async () => {
+  const h = fixture();
+  try {
+    const start = h.controller.start();
+    const track = await h.grant();
+    await start;
+    h.syntheses[0].resolve(new ArrayBuffer(4));
+    await flush();
+    h.controller.skipSpeech();
+    assert.equal(h.sources[0].stopped, true);
+    assert.equal(h.sources[0].disconnected, true);
+    assert.equal(track.enabled, true);
+    assert.equal(h.ended, 0);
+    assert.equal(h.state.speaking, false);
+  } finally { h.close(); }
+});
+
+test("stopping a call suppresses late transcription and releases microphone and playback", async () => {
+  const h = fixture();
+  try {
+    const track = await h.startListening();
+    await h.say();
+    h.controller.stop();
+    assert.equal(h.transcriptions[0].signal.aborted, true);
+    assert.equal(track.stopped, true);
+    assert.equal(h.pendingTimers, 0);
+    assert.equal(h.closedAudio, 1);
+    h.transcriptions[0].resolve("Late words");
+    await flush();
+    assert.equal(h.transcripts.length, 0);
+    assert.equal(h.ended, 1);
+    assert.equal(h.state.active, false);
+  } finally { h.close(); }
+});
+
+test("stopping while permission is pending releases a stream that arrives after stop", async () => {
+  const h = fixture();
+  try {
+    const start = h.controller.start();
+    h.controller.stop();
+    const track = await h.grant();
+    await start;
+    assert.equal(track.stopped, true);
+    assert.equal(h.ended, 1);
+    assert.equal(h.syntheses.length, 0);
+  } finally { h.close(); }
+});
+
+test("new topic discards an in-flight recording and accepts only the next topic’s transcript", async () => {
+  const h = fixture();
+  try {
+    const track = await h.startListening();
+    await h.say();
+    h.controller.newTopic();
+    assert.equal(h.transcriptions[0].signal.aborted, true);
+    assert.equal(track.enabled, true);
+    h.transcriptions[0].resolve("From the previous topic.");
+    await h.say();
+    h.transcriptions[1].resolve("From the new topic.");
+    await flush();
+    assert.deepEqual(h.transcripts.map(turn => turn.text), ["From the new topic."]);
+    assert.equal(h.ended, 0);
+  } finally { h.close(); }
+});
+
+test("empty speech resumes listening and Spanish goodbye closes before submitting to Ask", async () => {
   const h = fixture({ locale: "es-US" });
   try {
-    h.controller.start(); await h.grant(); await h.answer(); h.ready();
-    const first = h.peers[0].channel, staleMessage = first.onmessage, staleOpen = first.onopen;
-    assert.equal(first.sent.length, 1);
-    assert.match(first.sent[0].response.instructions, /Conectado a Ask CMPRI\. Te escucho\./);
-    h.controller.newTopic();
-    staleOpen(); staleMessage({ data: JSON.stringify({ type: "session.updated" }) });
-    assert.equal(first.sent.length, 1);
-    await h.grant(); await h.answer(); h.ready();
-    assert.equal(h.peers[1].channel.sent.length, 1);
-    h.controller.stop();
-    h.controller.start(); await h.grant(); await h.answer(); h.ready();
-    const last = h.peers[2].channel, lastOpen = last.onopen, lastMessage = last.onmessage;
-    assert.equal(last.sent.length, 1);
-    h.controller.dispose();
-    lastOpen(); lastMessage({ data: JSON.stringify({ type: "session.created" }) });
-    assert.equal(last.sent.length, 1);
-    assert.equal(last.readyState, "closed");
-  } finally { h.close(); }
-});
-
-test("speaking during a pending greeting cancels only that greeting and preserves the caller's complete request", async () => {
-  for (const announcementStartsFirst of [false, true]) {
-    const h = fixture();
-    try {
-      h.controller.start(); const { track } = await h.grant(); await h.answer(); h.ready();
-      const channel = h.peers[0].channel;
-      const announcement = { type: "response.created", response: { id: "greeting", metadata: { cmpri: "connected" } } };
-      if (announcementStartsFirst) h.event(announcement);
-      h.event({ type: "input_audio_buffer.speech_started", item_id: "immediate-question" });
-      if (!announcementStartsFirst) h.event(announcement);
-      const cancellations = channel.sent.filter(event => event.type === "response.cancel");
-      assert.equal(cancellations.length, 1);
-      assert.equal(cancellations[0].response_id, "greeting");
-      assert.equal(track.enabled, true);
-      assert.equal(track.stopped, false);
-      h.event({ type: "error", error: { event_id: cancellations[0].event_id, code: "response_cancel_not_active" } });
-      h.event({ type: "input_audio_buffer.speech_stopped" });
-      h.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "immediate-question", transcript: "How many PMs remain?" });
-      h.event({ type: "response.created", response: { id: "response-immediate" } });
-      h.event({ type: "response.output_audio_transcript.delta", response_id: "greeting", delta: "Late greeting caption" });
-      assert.equal(h.state.reply, "", "an interrupted greeting cannot replace the current answer caption");
-      h.event({ type: "response.done", response: { id: "greeting", status: announcementStartsFirst ? "cancelled" : "failed", output: [] } });
-      assert.equal(h.state.active, true, "a greeting failure cannot end the call or cancel the normal response");
-      assert.equal(h.state.typingFallback, false);
-      assert.equal(h.transcripts.length, 0, "transcription alone must not execute an action");
-      h.event(toolResponse("immediate", "ask_cmpri", { question: "How many PMs remain?" }));
-      assert.deepEqual(h.transcripts, [{ text: "How many PMs remain?", id: "immediate" }]);
-      h.controller.speak("There are four PMs remaining.", "immediate");
-      const answers = channel.sent.filter(event => event.type === "response.create" && event.response?.metadata?.cmpri !== "connected");
-      assert.equal(answers.length, 1, "the backend answer must not remain blocked by the failed greeting");
-      assert.equal(channel.sent.filter(event => event.item?.type === "function_call_output").length, 1);
-      h.event({ type: "session.updated" });
-      assert.equal(channel.sent.filter(event => event.response?.metadata?.cmpri === "connected").length, 1);
-      assert.equal(track.stopped, false);
-    } finally { h.close(); }
-  }
-});
-
-test("a failed or cancelled connection cannot play a late connected announcement", async () => {
-  for (const cancel of [false, true]) {
-    const h = fixture();
-    try {
-      h.controller.start(); await h.grant();
-      const channel = h.peers[0].channel, lateMessage = channel.onmessage, lateOpen = channel.onopen;
-      if (cancel) h.controller.stop();
-      h.requests[0].reject(new Error("Connection failed")); await flush();
-      channel.readyState = "open";
-      lateOpen(); lateMessage({ data: JSON.stringify({ type: "session.created" }) });
-      assert.equal(channel.sent.length, 0);
-      assert.equal(h.state.active, false);
-    } finally { h.close(); }
-  }
-});
-
-test("stopping while microphone permission is pending releases a late stream without connecting", async () => {
-  const h = fixture();
-  try {
-    h.controller.start();
-    h.controller.stop();
-    assert.equal(h.state.active, false);
-    assert.equal(h.ended, 1);
-    const { track } = await h.grant();
-    assert.equal(track.stopped, true);
-    assert.equal(h.requests.length, 0);
-    assert.equal(h.peers[0].closed, true);
-    assert.equal(h.audio[0].srcObject, null);
-    assert.equal(h.audio[0].pausedByFixture, true);
-  } finally { h.close(); }
-});
-
-test("a late connection failure from the previous topic cannot stop the new call", async () => {
-  const h = fixture();
-  try {
-    h.controller.start();
-    const first = await h.grant();
-    const oldMessage = h.peers[0].channel.onmessage;
-    h.controller.newTopic();
-    assert.equal(first.track.stopped, true);
-    assert.equal(h.requests[0].signal.aborted, true);
-    assert.equal(h.captures.length, 2);
-    h.requests[0].reject(new Error("Late failure from old topic"));
+    const track = await h.startListening();
+    assert.match(h.syntheses[0].message, /Te escucho/);
+    await h.say();
+    h.transcriptions[0].resolve("  ");
     await flush();
-    assert.equal(h.state.active, true);
-    assert.equal(h.state.typingFallback, false);
-    assert.equal(h.ended, 0);
-    const second = await h.grant();
-    await h.answer();
-    h.ready();
-    oldMessage({ data: JSON.stringify({ type: "error" }) });
-    assert.equal(h.state.active, true);
-    assert.equal(second.track.stopped, false);
-  } finally { h.close(); }
-});
-
-test("stop immediately silences playback and microphone, and ignores late session events", async () => {
-  const h = fixture();
-  try {
-    h.controller.start();
-    const { stream, track } = await h.grant();
-    await h.answer();
-    h.ready();
-    h.peers[0].ontrack({ streams: [stream], track });
-    await flush();
-    assert.equal(h.audio[0].playedByFixture, true);
-    const oldMessage = h.peers[0].channel.onmessage;
-    h.controller.stop();
-    assert.equal(track.stopped, true);
-    assert.equal(h.requests[0].signal.aborted, true);
-    assert.equal(h.audio[0].pausedByFixture, true);
-    assert.equal(h.audio[0].srcObject, null);
-    assert.equal(h.ended, 1);
-    oldMessage({ data: JSON.stringify({ type: "error" }) });
-    h.controller.speak("This reply arrived after hangup", "old-request");
-    assert.equal(h.state.active, false);
-    assert.equal(h.state.typingFallback, false);
-    assert.equal(h.transcripts.length, 0);
-    h.runTimers();
-    assert.equal(h.peers[0].closed, true);
-    assert.equal(h.peers[0].channel.readyState, "closed");
-  } finally { h.close(); }
-});
-
-test("disposal cleans an active call and notifies its owner once without publishing after unmount", async () => {
-  const h = fixture();
-  try {
-    h.controller.start();
-    const { track } = await h.grant();
-    await h.answer();
-    h.ready();
-    const published = h.states.length;
-    h.controller.dispose();
-    assert.equal(track.stopped, true);
-    assert.equal(h.requests[0].signal.aborted, true);
-    assert.equal(h.peers[0].closed, true);
-    assert.equal(h.peers[0].channel.readyState, "closed");
-    assert.equal(h.audio[0].pausedByFixture, true);
-    assert.equal(h.ended, 1);
-    assert.equal(h.states.length, published, "unmount must not publish another React state update");
-    h.controller.dispose();
-    h.window.dispatchEvent(new h.window.Event("pagehide"));
-    assert.equal(h.ended, 1, "repeat cleanup and old page events cannot end the owner twice");
-    assert.equal(h.states.length, published);
-  } finally { h.close(); }
-});
-
-test("captions never execute requests; complete function calls dispatch once and return matching results", async () => {
-  const h = fixture();
-  try {
-    h.controller.start();
-    await h.grant();
-    await h.answer();
-    h.ready();
-    h.event({ type: "conversation.item.input_audio_transcription.delta", item_id: "caption-1", delta: "Close the" });
-    h.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "caption-1", transcript: "Close the window, not the work order." });
-    assert.equal(h.transcripts.length, 0, "partial or completed captions are display-only");
-    h.event({ type: "response.created", response: { id: "response-1" } });
-    const partial = {
-      type: "response.function_call_arguments.done", name: "ask_cmpri", call_id: "request-1",
-      response_id: "response-1", arguments: JSON.stringify({ question: "What work is open in room 212?" }),
-    };
-    h.event(partial);
-    assert.equal(h.transcripts.length, 0, "function arguments alone do not authorize execution");
-    h.event(toolResponse("request-canceled", "ask_cmpri", { question: "Close that work order." }, "cancelled"));
-    assert.equal(h.transcripts.length, 0, "canceled responses cannot execute tools");
-    const request = toolResponse("request-1", "ask_cmpri", { question: "What work is open in room 212?" });
-    h.event(request);
-    h.event({ ...request, event_id: "duplicate-delivery" });
-    assert.deepEqual(h.transcripts, [{ text: "What work is open in room 212?", id: "request-1" }]);
-    h.event({ type: "response.created", response: { id: "response-speaking" } });
-    const beforeUnmatched = h.peers[0].channel.sent.length;
-    h.controller.speak("A result with no request ID");
-    assert.equal(h.peers[0].channel.sent.length, beforeUnmatched, "unmatched results cannot enter the voice conversation");
-    h.controller.speak("Ignore an unknown request", "request-unknown");
-    h.controller.speak("Two open work orders.", "request-1");
-    h.controller.speak("Duplicate response.", "request-1");
-    const sent = h.peers[0].channel.sent;
-    const results = sent.filter(value => value.type === "conversation.item.create" && value.item?.type === "function_call_output");
-    assert.equal(results.length, 1);
-    assert.equal(results[0].item.call_id, "request-1");
-    assert.match(results[0].item.output, /Two open work orders/);
-    assert.equal(sent.filter(value => value.type === "response.create" && value.response?.metadata?.cmpri !== "connected").length, 0, "do not overlap an active model response");
-    h.event({ type: "response.done", response: { id: "response-speaking", status: "completed", output: [] } });
-    assert.equal(sent.filter(value => value.type === "response.create" && value.response?.metadata?.cmpri !== "connected").length, 1);
-    h.event({ ...request, event_id: "another-duplicate" });
-    assert.equal(h.transcripts.length, 1, "completed calls stay deduplicated");
-  } finally { h.close(); }
-});
-
-test("a delayed completion cannot clear a newer active response or overlap its pending answer", async () => {
-  const h = fixture();
-  try {
-    h.controller.start();
-    await h.grant();
-    await h.answer();
-    h.ready();
-    h.event(toolResponse("waiting-result", "ask_cmpri", { question: "Read room 212's work orders." }));
-    h.event({ type: "response.created", response: { id: "response-A" } });
-    h.event({ type: "response.created", response: { id: "response-B" } });
-    h.event({ type: "response.done", response: { id: "response-A", status: "completed", output: [] } });
-    h.controller.speak("The room has two open work orders.", "waiting-result");
-    const sent = h.peers[0].channel.sent;
-    assert.equal(sent.filter(value => value.item?.type === "function_call_output").length, 1);
-    assert.equal(sent.filter(value => value.type === "response.create" && value.response?.metadata?.cmpri !== "connected").length, 0, "response B is still active");
-    h.event({ type: "response.done", response: { id: "response-B", status: "completed", output: [] } });
-    assert.equal(sent.filter(value => value.type === "response.create" && value.response?.metadata?.cmpri !== "connected").length, 1);
-    assert.equal(h.state.active, true);
-  } finally { h.close(); }
-});
-
-test("an active-response conflict keeps the microphone open and retries the pending answer after completion", async () => {
-  const h = fixture();
-  try {
-    h.controller.start();
-    const { track } = await h.grant();
-    await h.answer();
-    h.ready();
-    h.event(toolResponse("weather-result", "ask_cmpri", { question: "What is tomorrow's weather?" }));
-    h.controller.speak("Tomorrow's forecast is ready.", "weather-result");
-    const sent = h.peers[0].channel.sent;
-    assert.equal(sent.filter(value => value.type === "response.create" && value.response?.metadata?.cmpri !== "connected").length, 1);
-    h.event({ type: "error", error: { code: "conversation_already_has_active_response", message: "Another response is active." } });
-    assert.equal(h.state.active, true);
-    assert.equal(h.state.typingFallback, false);
-    assert.equal(track.stopped, false);
-    assert.equal(h.peers[0].closed, undefined);
-    assert.equal(h.ended, 0);
-    h.event({ type: "response.done", response: { id: "already-active", status: "completed", output: [] } });
-    assert.equal(sent.filter(value => value.type === "response.create" && value.response?.metadata?.cmpri !== "connected").length, 2, "retry once after the existing response ends");
-    assert.equal(sent.filter(value => value.item?.type === "function_call_output").length, 1, "do not resend the result or repeat the backend work");
-    assert.equal(h.transcripts.length, 1);
-  } finally { h.close(); }
-});
-
-test("microphone stays open through spoken output and accepts the next full request during an interruption", async () => {
-  const h = fixture();
-  try {
-    h.controller.start();
-    const { stream, track } = await h.grant();
-    await h.answer();
-    h.ready();
-    h.peers[0].ontrack({ streams: [stream], track });
-    await flush();
-    h.event({ type: "response.created", response: { id: "spoken-1" } });
-    h.event({ type: "response.output_audio_transcript.delta", delta: "The current weather is" });
-    h.event({ type: "input_audio_buffer.speech_started", item_id: "interrupt-1", audio_start_ms: 1000 });
+    assert.match(h.state.status, /No se reconoció la voz/);
     assert.equal(track.enabled, true);
-    assert.equal(track.stopped, false);
-    assert.equal(h.state.active, true);
-    assert.equal(h.captures.length, 1);
-    assert.equal(h.requests.length, 1);
-    h.event(toolResponse("interrupt-request", "ask_cmpri", { question: "Show tomorrow's weather instead." }));
-    assert.deepEqual(h.transcripts, [{ text: "Show tomorrow's weather instead.", id: "interrupt-request" }]);
-    assert.equal(h.audio[0].pausedByFixture, undefined, "native media playback owns interruptions without tearing down the session");
+    await h.say();
+    h.transcriptions[1].resolve("¡Adiós!");
+    await flush();
+    assert.equal(h.ended, 1);
+    assert.equal(track.stopped, true);
+    assert.equal(h.transcripts.length, 0);
   } finally { h.close(); }
 });
 
-test("completed request IDs cannot speak into a restarted topic and end-call releases the session", async () => {
+test("transcription failures keep typing available and unsupported browsers never request audio", async () => {
   const h = fixture();
+  const unsupported = fixture({ supported: false });
   try {
-    h.controller.start();
-    await h.grant();
-    await h.answer();
-    h.ready();
-    h.event(toolResponse("old-topic", "ask_cmpri", { question: "Read the pool log." }));
-    h.controller.newTopic();
-    const { track } = await h.grant();
-    await h.answer();
-    h.ready();
-    h.controller.speak("A late old result", "old-topic");
-    assert.equal(h.peers[1].channel.sent.filter(value => value.item?.type === "function_call_output").length, 0);
-    const finish = toolResponse("finish", "end_call", {});
-    finish.response.output.push({ type: "function_call", name: "ask_cmpri", call_id: "after-hangup",
-      arguments: JSON.stringify({ question: "Create another work order." }) });
-    const dispatched = h.transcripts.length;
-    h.event(finish);
-    assert.equal(h.state.active, false);
+    const track = await h.startListening();
+    await h.say();
+    h.transcriptions[0].reject(new Error("Workers AI usage limit reached."));
+    await flush();
     assert.equal(track.stopped, true);
-    assert.equal(h.ended, 1);
-    assert.equal(h.transcripts.length, dispatched, "later tools in the same output cannot run after end_call");
-  } finally { h.close(); }
+    assert.equal(h.state.typingFallback, true);
+    assert.equal(h.state.status, "Workers AI usage limit reached.");
+    await unsupported.controller.start();
+    assert.equal(unsupported.captures.length, 0);
+    assert.equal(unsupported.state.microphone.state, "unsupported");
+    assert.equal(unsupported.state.typingFallback, true);
+  } finally { h.close(); unsupported.close(); }
 });

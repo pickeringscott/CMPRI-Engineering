@@ -1,29 +1,29 @@
-// https://developers.openai.com/api/docs/guides/realtime-conversations#voice-options
-export const ASK_OPENAI_VOICES = [
-  "alloy", "ash", "ballad", "cedar", "coral", "echo", "marin", "sage", "shimmer", "verse",
-] as const;
+// Cloudflare's Aura 2 speaker IDs and Deepgram's published voice styles.
+// https://developers.cloudflare.com/workers-ai/models/aura-2-en/
+// https://developers.cloudflare.com/workers-ai/models/aura-2-es/
+// https://developers.deepgram.com/docs/tts-models
+export const ASK_CLOUDFLARE_VOICES = {
+  en: ["luna", "asteria", "apollo", "orion"],
+  es: ["aquila", "celeste", "selena", "javier"],
+} as const;
 
-export type AskOpenAIVoice = typeof ASK_OPENAI_VOICES[number];
-export const DEFAULT_ASK_OPENAI_VOICE: AskOpenAIVoice = "marin";
+export type AskCloudflareVoiceLanguage = keyof typeof ASK_CLOUDFLARE_VOICES;
+export type AskCloudflareVoice = typeof ASK_CLOUDFLARE_VOICES[AskCloudflareVoiceLanguage][number];
 
-// Perceived sound, not a provider-declared identity. Alloy is neutral/balanced;
-// presentation can vary with speech instructions. First-hand listening sources:
-// https://woodstitch.com/text-to-speech/voices/openai--marin (also cedar/coral)
-// https://vocalingo.featurebase.app/en/help/articles/8601932-standard-voices-vs-openai-voices
-// https://community.openai.com/t/feedback-on-voice-models-customization/1272619
-const OPENAI_VOICE_SOUND = {
-  alloy: "neutral", ash: "male", ballad: "male", cedar: "male", coral: "female",
-  echo: "male", marin: "female", sage: "female", shimmer: "female", verse: "male",
-} as const satisfies Record<AskOpenAIVoice, "male" | "female" | "neutral">;
+const voiceStyle = {
+  luna: "female", asteria: "female", apollo: "male", orion: "male",
+  aquila: "male", celeste: "female", selena: "female", javier: "male",
+} as const satisfies Record<AskCloudflareVoice, "female" | "male">;
 
-export function askOpenAIVoiceLabel(voice: AskOpenAIVoice, language = "en"): string {
-  const labels = /^es(?:-|$)/i.test(language)
-    ? { male: "Masculina", female: "Femenina", neutral: "Neutra" }
-    : { male: "Male", female: "Female", neutral: "Neutral" };
-  return `${voice} · ${labels[OPENAI_VOICE_SOUND[voice]]}`;
+export function isAskCloudflareVoice(value: unknown, language: AskCloudflareVoiceLanguage): value is AskCloudflareVoice {
+  return ASK_CLOUDFLARE_VOICES[language].some(speaker => speaker === value);
 }
 
-export function askOpenAIVoice(value: unknown): AskOpenAIVoice {
-  return typeof value === "string" && ASK_OPENAI_VOICES.includes(value as AskOpenAIVoice)
-    ? value as AskOpenAIVoice : DEFAULT_ASK_OPENAI_VOICE;
+export function askCloudflareVoice(value: unknown, language: AskCloudflareVoiceLanguage): AskCloudflareVoice {
+  return isAskCloudflareVoice(value, language) ? value : ASK_CLOUDFLARE_VOICES[language][0];
+}
+
+export function askCloudflareVoiceLabel(speaker: AskCloudflareVoice, language: AskCloudflareVoiceLanguage): string {
+  const labels = language === "es" ? { female: "Femenina", male: "Masculina" } : { female: "Female", male: "Male" };
+  return `${speaker[0].toUpperCase()}${speaker.slice(1)} · ${labels[voiceStyle[speaker]]}`;
 }

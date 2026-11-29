@@ -1,5 +1,6 @@
 import "server-only";
 import OpenAI from "openai";
+import type { AskCloudflareVoice } from "@/lib/ask-cmpri/voices";
 
 export const PRIORITY_MODEL = "@cf/zai-org/glm-4.7-flash";
 export const TROUBLESHOOT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -48,9 +49,9 @@ export async function runWorkersModel(model: string, body: BodyInit, contentType
   return response;
 }
 
-export async function speakWithWorkers(text: string, signal: AbortSignal, language = "en") {
+export async function speakWithWorkers(text: string, signal: AbortSignal, language = "en", speaker?: AskCloudflareVoice) {
   const model = language === "es" ? "@cf/deepgram/aura-2-es" : ENGLISH_SPEECH_MODEL;
-  const response = await runWorkersModel(model, JSON.stringify({ text, encoding: "mp3" }), "application/json", signal);
+  const response = await runWorkersModel(model, JSON.stringify({ text, encoding: "mp3", speaker }), "application/json", signal);
   const contentType = response.headers.get("content-type")?.split(";")[0];
   if (!response.body || (!contentType?.startsWith("audio/") && contentType !== "application/octet-stream")) {
     throw workersStatusError();

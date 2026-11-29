@@ -76,11 +76,15 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
       directions: [
         [
           "Microphone",
-          "Clear the desktop field if it contains text, then click the microphone on the right. Allow access if asked and speak your question."
+          "Clear the desktop field if it contains text, then click the microphone on the right. Allow microphone access if asked."
+        ],
+        [
+          "Speak and pause",
+          "Ask one question and pause. Cloudflare transcribes your question and Ask CMPRI reads the answer aloud. Wait for the microphone to resume before asking a follow-up."
         ],
         [
           "Ask CMPRI star",
-          "While the call is active, click the star to open Search and read the transcript."
+          "While the call is active, click the star to open Search and read the transcript. Select Skip audio to stop playback and ask a follow-up sooner."
         ]
       ],
       result: "The call starts audio-only and the red Stop button replaces the mic. Opening Search shows the transcript and keeps the same call connected.",
@@ -105,7 +109,11 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           ],
           [
             "Voice",
-            "Ask your question aloud. Your spoken question and answer appear above the search pill."
+            "Ask one question aloud and pause. The transcript and answer appear above the search pill. Wait for the microphone to resume before asking another question."
+          ],
+          [
+            "Skip audio",
+            "Stop the spoken reply and ask a follow-up."
           ]
         ],
         result: "Stop appears in the search pill, with a running summary and draft note above it.",
@@ -139,7 +147,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         ],
         [
           "Voice",
-          "Say “goodbye.”"
+          "Say “goodbye” and pause while the microphone is listening."
         ]
       ],
       result: "Stop disappears and the microphone returns. Open Ask CMPRI to review the call transcript.",
@@ -164,7 +172,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           ],
           [
             "Voice",
-            "Say “goodbye” while Ask CMPRI is listening."
+            "Say “goodbye” and pause while the microphone is listening."
           ]
         ],
         result: "The microphone returns and your conversation stays in Search. If the call created a note, tap View draft to review it.",

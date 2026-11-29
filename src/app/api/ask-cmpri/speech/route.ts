@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { isAskCloudflareVoice } from "@/lib/ask-cmpri/voices";
 import { speakWithWorkers } from "@/lib/server/cloudflare-ai";
 import { aiError, aiJson, readAiJson } from "@/lib/server/work-order-ai-request";
 import { requireUserAttempt } from "@/lib/server/auth";
@@ -11,7 +12,7 @@ export const maxDuration = 30;
 
 const inputSchema = z.object({
   text: z.string().trim().min(1).max(2_000),
-  voice: z.string().max(30).optional(),
+  speaker: z.string().max(30).optional(),
   language: z.enum(["en", "es"]).default("en"),
 }).strict();
 
@@ -22,6 +23,10 @@ export async function POST(request: NextRequest) {
   try {
     const input = inputSchema.safeParse(await readAiJson(request, 16_000));
     if (!input.success) return aiJson({ error: "Send 1–2,000 characters to read aloud." }, 400);
-    return await speakWithWorkers(input.data.text, request.signal, input.data.language);
+    const { text, language, speaker } = input.data;
+    if (speaker !== undefined && !isAskCloudflareVoice(speaker, language)) {
+      return aiJson({ error: "Choose a voice for the selected language." }, 400);
+    }
+    return await speakWithWorkers(text, request.signal, language, speaker);
   } catch (error) { return aiError(error); }
 }

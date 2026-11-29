@@ -5,6 +5,7 @@ import test from "node:test";
 import React, { act } from "react";
 import * as jsx from "react/jsx-runtime";
 import { JSDOM } from "jsdom";
+import { makeUiTranslator } from "../src/lib/i18n/ui.ts";
 import { loadTs } from "./helpers/load-ts.mjs";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://cmpri.test/engineering" });
@@ -23,10 +24,12 @@ const deferred = () => {
 };
 
 async function fixture({ actualUploads = false, language = "en" } = {}) {
+  const t = makeUiTranslator(language);
   const container = document.createElement("div");
   document.body.append(container);
   let root = createRoot(container);
   const requests = [];
+  const voiceRequests = [];
   const lookups = [];
   const answers = [];
   const navigated = [];
@@ -51,8 +54,9 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
   const empty = () => null;
   const spoken = [];
   let voiceOptions;
-  const voice = { active: false, microphone: { text: "Microphone" }, refreshMicrophone: async () => {},
-    stop() { this.active = false; }, start() { this.active = true; }, speak(text) { spoken.push(text); }, newTopic() {}, endFromText: () => false };
+  const voice = { active: false, speaking: false, microphone: { text: "Microphone" }, refreshMicrophone: async () => {},
+    stop() { if (voice.active) { voice.active = false; voiceOptions.onEnd?.(); } },
+    start() { voice.active = true; }, speak(text) { spoken.push(text); }, newTopic() {}, skipSpeech() {}, endFromText: () => false };
   dom.window.open = () => {
     if (popupBlocked) return null;
     const popup = { closed: false, opener: dom.window, location: { replace: url => navigated.push(url) },
@@ -79,6 +83,12 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
         return Response.json(docs, { status: documentsStatus });
       }
       if (url === "/api/profile") return Response.json(profile);
+      if (url === "/api/ask-cmpri/voice" || url === "/api/ask-cmpri/speech") {
+        voiceRequests.push({ url, ...options });
+        return url.endsWith("/voice")
+          ? Response.json({ text: "How many PMs remain?" })
+          : new Response(new Uint8Array([1, 9, 8, 4]), { headers: { "Content-Type": "audio/mpeg" } });
+      }
       if (actualUploads && url === "/api/ask-cmpri/files") {
         const body = JSON.parse(options.body);
         uploadRequests.push({ method: options.method, body });
@@ -111,7 +121,7 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
   };
   const component = loadTs("src/components/ask-cmpri/AskCmpri.tsx", {
     react: React, "react/jsx-runtime": jsx, "next/navigation": { usePathname: () => "/engineering" },
-    "@/components/UiLanguageProvider": { useUiLanguage: () => ({ language, t: value => value }) },
+    "@/components/UiLanguageProvider": { useUiLanguage: () => ({ language, t }) },
     "@/lib/auth/client-session": { authorizationHeaders: async () => ({ Authorization: "Bearer fixture" }) },
     "@/lib/auth/session-storage": { SESSION_KEY: "fixture-session" },
     "@/lib/server/roles": loadTs("src/lib/server/roles.ts"),
@@ -154,7 +164,7 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
   });
   const button = label => [...container.querySelectorAll("button")].find(item => item.textContent === label);
   return {
-    container, requests, lookups, navigated, popups, button, openedModules, spoken, invalidations, stagedOriginals, removedOriginals, preferenceUpdates, uploadRequests, revokedFiles,
+    container, requests, voiceRequests, lookups, navigated, popups, button, openedModules, spoken, invalidations, stagedOriginals, removedOriginals, preferenceUpdates, uploadRequests, revokedFiles,
     profile: value => { profile = value; },
     async attach(files) { await act(async () => { attachmentPicker.onSelect(files); await flush(); }); },
     async select(files) { await act(async () => { selectedFiles.onFilesChange(files, { pending: 0, error: null }); await flush(); }); },
@@ -185,10 +195,20 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
       });
     },
     async startVoice() {
-      await act(async () => { container.querySelector('[aria-label="Start voice call"]').click(); await flush(); await flush(); });
+      await act(async () => { container.querySelector(`[aria-label="${t("Start voice call")}"]`).click(); await flush(); await flush(); });
     },
     async transcript(text) {
       await act(async () => { voiceOptions.onTranscript(text); await flush(); await flush(); });
+    },
+    async transcribeAudio(audio, signal) {
+      let transcript;
+      await act(async () => { transcript = await voiceOptions.transcribe(audio, signal); });
+      return transcript;
+    },
+    async synthesizeSpeech(text, signal) {
+      let audio;
+      await act(async () => { audio = await voiceOptions.synthesizeSpeech(text, signal); });
+      return audio;
     },
     async reopen(detail = {}) {
       await act(async () => {
@@ -224,24 +244,26 @@ test("ordinary reopen selects Search even with history and explicit History rema
   } finally { await h.close(); }
 });
 
-test("OpenAI picker stays attached and hides for any text until the composer is cleared", async () => {
+test("Cloudflare voice picker offers tagged English voices and hides while typing", async () => {
+  const oldPreference = "cmpri:ask-live-voice:v1:hotel-fixture:chief-fixture";
+  window.localStorage.setItem(oldPreference, "marin");
   const h = await fixture();
   try {
     const picker = h.container.querySelector('.ask-search-pill .ask-voice-picker');
     const selector = picker.querySelector('select');
     assert.equal(picker.hidden, false);
-    assert.equal(selector.options.length, 10);
+    assert.equal(selector.getAttribute("aria-label"), "Cloudflare voice");
+    assert.equal(selector.value, "luna");
     assert.deepEqual([...selector.options].map(option => [option.value, option.text]), [
-      ["alloy", "alloy · Neutral"], ["ash", "ash · Male"], ["ballad", "ballad · Male"],
-      ["cedar", "cedar · Male"], ["coral", "coral · Female"], ["echo", "echo · Male"],
-      ["marin", "marin · Female"], ["sage", "sage · Female"], ["shimmer", "shimmer · Female"], ["verse", "verse · Male"],
+      ["luna", "Luna · Female"], ["asteria", "Asteria · Female"],
+      ["apollo", "Apollo · Male"], ["orion", "Orion · Male"],
     ]);
     await act(async () => {
-      selector.value = "cedar";
+      selector.value = "apollo";
       selector.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
       await flush();
     });
-    assert.equal(selector.value, "cedar");
+    assert.equal(selector.value, "apollo");
     await h.type("A question");
     assert.equal(picker.hidden, true);
     await h.type(" ");
@@ -249,24 +271,29 @@ test("OpenAI picker stays attached and hides for any text until the composer is 
     await h.type("");
     assert.equal(picker.hidden, false);
     await h.reopen();
-    assert.equal(h.container.querySelector('.ask-voice-picker select').value, "cedar");
-  } finally { await h.close(); }
+    assert.equal(h.container.querySelector('.ask-voice-picker select').value, "apollo");
+  } finally { window.localStorage.removeItem(oldPreference); await h.close(); }
 });
 
-test("voice sound labels translate without changing the saved voice key", async () => {
+test("Spanish uses its own Cloudflare speakers and persists the selected voice", async () => {
   const h = await fixture({ language: "es" });
   try {
     const selector = h.container.querySelector('.ask-search-pill .ask-voice-picker select');
-    assert.equal(selector.querySelector('option[value="alloy"]').textContent, "alloy · Neutra");
-    assert.equal(selector.querySelector('option[value="cedar"]').textContent, "cedar · Masculina");
-    assert.equal(selector.querySelector('option[value="marin"]').textContent, "marin · Femenina");
+    assert.equal(selector.getAttribute("aria-label"), "Voz de Cloudflare");
+    assert.deepEqual([...selector.options].map(option => [option.value, option.text]), [
+      ["aquila", "Aquila · Masculina"], ["celeste", "Celeste · Femenina"],
+      ["selena", "Selena · Femenina"], ["javier", "Javier · Masculina"],
+    ]);
     await act(async () => {
-      selector.value = "marin";
+      selector.value = "selena";
       selector.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
       await flush();
     });
-    await h.reopen();
-    assert.equal(h.container.querySelector('.ask-voice-picker select').value, "marin");
+    await h.remount();
+    assert.equal(h.container.querySelector('.ask-voice-picker select').value, "selena");
+    await h.startVoice();
+    await h.synthesizeSpeech("Quedan cuatro PM.", new AbortController().signal);
+    assert.deepEqual(JSON.parse(h.voiceRequests.at(-1).body), { text: "Quedan cuatro PM.", speaker: "selena", language: "es" });
   } finally { await h.close(); }
 });
 
@@ -294,16 +321,44 @@ test("CMPRI module references open their native window and external module targe
   } finally { await h.close(); }
 });
 
-test("modal microphone replies use the chosen speech path and typed searches stay silent", async () => {
+test("voice turns use authenticated Cloudflare transcription and audio for the selected speaker", async () => {
   const h = await fixture();
   try {
     h.queue({ title: "Room", summary: "The recorded room details." });
     await h.submit("Show room 212.");
     assert.equal(h.spoken.length, 0);
+    assert.equal(h.voiceRequests.length, 0);
+    await act(async () => {
+      const selector = h.container.querySelector('.ask-voice-picker select');
+      selector.value = "apollo";
+      selector.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      await flush();
+    });
     await h.startVoice();
+    const signal = new AbortController().signal;
+    const recording = new Blob([new Uint8Array([10, 20, 30])], { type: "audio/webm" });
+    const question = await h.transcribeAudio(recording, signal);
+    assert.equal(question, "How many PMs remain?");
     h.queue({ title: "PM schedule", summary: "There are four PMs remaining." });
-    await h.transcript("How many PMs remain?");
+    await h.transcript(question);
+    assert.equal(h.requests.at(-1).question, question);
     assert.deepEqual(h.spoken, ["There are four PMs remaining."]);
+    const audio = await h.synthesizeSpeech(h.spoken[0], signal);
+    assert.deepEqual([...new Uint8Array(audio)], [1, 9, 8, 4]);
+    const [transcribe, speech] = h.voiceRequests.slice(-2);
+    assert.equal(transcribe.url, "/api/ask-cmpri/voice");
+    assert.equal(transcribe.body, recording);
+    assert.equal(transcribe.headers["Content-Type"], "application/octet-stream");
+    assert.equal(speech.url, "/api/ask-cmpri/speech");
+    assert.deepEqual(JSON.parse(speech.body), { text: h.spoken[0], speaker: "apollo", language: "en" });
+    for (const request of [transcribe, speech]) {
+      assert.equal(request.headers.Authorization, "Bearer fixture");
+      assert.equal(request.method, "POST");
+      assert.equal(request.signal, signal);
+    }
+    await h.click("Stop");
+    await assert.rejects(h.transcribeAudio(recording, signal), { name: "AbortError" });
+    assert.equal(h.voiceRequests.length, 2);
   } finally { await h.close(); }
 });
 

@@ -20,7 +20,7 @@ import { askHistoryStorageChanged, deleteAskHistoryEntry, readAskHistory, savedA
 import { makeAskAttachmentRecovery, readAskAttachmentRecoveries, removeAskAttachmentRecovery, saveAskAttachmentRecovery, type AskAttachmentRecovery } from "./ask-attachment-recovery";
 import { useAskCmpriLiveVoice as useAskCmpriVoice } from "./useAskCmpriLiveVoice";
 import { createAskOriginalFileStore } from "./original-file-upload";
-import { ASK_OPENAI_VOICES, DEFAULT_ASK_OPENAI_VOICE, askOpenAIVoice, askOpenAIVoiceLabel, type AskOpenAIVoice } from "../../lib/ask-cmpri/voices";
+import { ASK_CLOUDFLARE_VOICES, askCloudflareVoice, askCloudflareVoiceLabel, type AskCloudflareVoice } from "../../lib/ask-cmpri/voices";
 import "./ask-cmpri.css";
 
 const examples = [
@@ -49,6 +49,8 @@ type Call = { id: string; active: boolean; origin: "launcher" | "modal"; disclos
 type Submission = { turn: AskTurn; voice: boolean; delegationId?: string; call?: Call; scope?: string; draft: File[] };
 const noFileStatus: AskCmpriFilesStatus = { pending: 0, error: null };
 const emptyAnswer: AskResponse = { title: "", summary: "" };
+const defaultVoices = { en: ASK_CLOUDFLARE_VOICES.en[0], es: ASK_CLOUDFLARE_VOICES.es[0] };
+const deviceVoiceKey = (identity: string, language: "en" | "es") => `cmpri:ask-cloudflare-voice:v1:${identity}:${language}`;
 const desktop = () => matchMedia("(min-width: 701px)").matches;
 const minSize = { width: 430, height: 278 };
 
@@ -102,7 +104,7 @@ export default function AskCmpri() {
   const [scope, setScope] = useState("");
   const [verified, setVerified] = useState(false);
   const [query, setQuery] = useState("");
-  const [voiceName, setVoiceName] = useState<AskOpenAIVoice>(DEFAULT_ASK_OPENAI_VOICE);
+  const [voiceNames, setVoiceNames] = useState<Record<"en" | "es", AskCloudflareVoice>>(defaultVoices);
   const [sample, setSample] = useState(examples[0]);
   const [turns, setTurns] = useState<AskTurn[]>([]);
   const [history, setHistory] = useState<AskHistoryEntry[]>([]);
@@ -134,7 +136,6 @@ export default function AskCmpri() {
   const practiceRef = useRef(false);
   const viewRef = useRef<View>("search");
   const textRef = useRef("");
-  const voiceNameRef = useRef<AskOpenAIVoice>(DEFAULT_ASK_OPENAI_VOICE);
   const voiceOwner = useRef("");
   const draftFilesRef = useRef<File[]>([]);
   const submittedQuery = useRef("");
@@ -173,11 +174,10 @@ export default function AskCmpri() {
   }
 
   function chooseVoice(value: string) {
-    const selected = askOpenAIVoice(value);
-    voiceNameRef.current = selected;
-    setVoiceName(selected);
+    const selected = askCloudflareVoice(value, language);
+    setVoiceNames(current => ({ ...current, [language]: selected }));
     if (voiceOwner.current) {
-      try { window.localStorage.setItem(`cmpri:ask-live-voice:v1:${voiceOwner.current}`, selected); } catch { /* Voice choice still works for this session. */ }
+      try { window.localStorage.setItem(deviceVoiceKey(voiceOwner.current, language), selected); } catch { /* Voice choice still works for this session. */ }
     }
   }
 
@@ -273,8 +273,7 @@ export default function AskCmpri() {
     setVerified(false);
     setScope("");
     voiceOwner.current = "";
-    voiceNameRef.current = DEFAULT_ASK_OPENAI_VOICE;
-    setVoiceName(DEFAULT_ASK_OPENAI_VOICE);
+    setVoiceNames(defaultVoices);
     setCallEngaged(false);
     setRecap([]);
     setDraftNote("");
@@ -308,11 +307,12 @@ export default function AskCmpri() {
     const authorized = { scope: owner, headers };
     authRef.current = authorized;
     if (voiceOwner.current !== identity) {
-      let selected = DEFAULT_ASK_OPENAI_VOICE;
-      try { selected = askOpenAIVoice(window.localStorage.getItem(`cmpri:ask-live-voice:v1:${identity}`)); } catch { /* Device storage may be unavailable. */ }
+      const storedVoice = (language: "en" | "es") => {
+        try { return askCloudflareVoice(window.localStorage.getItem(deviceVoiceKey(identity, language)), language); }
+        catch { return defaultVoices[language]; }
+      };
       voiceOwner.current = identity;
-      voiceNameRef.current = selected;
-      setVoiceName(selected);
+      setVoiceNames({ en: storedVoice("en"), es: storedVoice("es") });
     }
     setScope(owner);
     setVerified(true);
@@ -390,11 +390,10 @@ export default function AskCmpri() {
     if (openRef.current && viewRef.current === "search") scrollForTurn.current = submission.turn.id;
   }
 
-  function captureWords(words: string, interrupted = false, delegationId?: string) {
+  function captureWords(words: string, delegationId?: string) {
     const call = callRef.current;
     if (!call?.active || practiceRef.current) return;
-    const turn = { id: crypto.randomUUID(), question: words, result: emptyAnswer, waiting: !interrupted,
-      ...(interrupted ? { outcome: t("This question was not sent.") } : {}) };
+    const turn: AskTurn = { id: crypto.randomUUID(), question: words, result: emptyAnswer, waiting: true };
     const submission = { turn, voice: true, delegationId, call, scope: call.scope, draft: [] };
     const accept = (owner: string) => {
       if (callRef.current !== call || authRef.current?.scope !== owner) return;
@@ -425,33 +424,42 @@ export default function AskCmpri() {
     settleUnsent(queued, t("Call ended before Ask CMPRI answered."));
   }
 
+  async function voiceRequest(path: "voice" | "speech", body: BodyInit, contentType: string, signal: AbortSignal) {
+    const call = callRef.current;
+    const ensureActive = () => {
+      if (signal.aborted || !call?.active || callRef.current !== call) throw new DOMException("Call ended", "AbortError");
+    };
+    ensureActive();
+    await call?.ready;
+    ensureActive();
+    const auth = await authorize(signal, call?.scope);
+    ensureActive();
+    const response = await fetch("/api/ask-cmpri/" + path, {
+      method: "POST", cache: "no-store", signal, body,
+      headers: { ...auth.headers, "Content-Type": contentType },
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => null) as { error?: string } | null;
+      if (response.status === 401 && authRef.current?.scope === auth.scope) clearAccount();
+      throw new Error(result?.error || t("Voice is unavailable. Type your question to continue."));
+    }
+    return response;
+  }
+
   const voice = useAskCmpriVoice({
-    onTranscript: (words, id) => captureWords(words, false, id),
-    onInterruptedTranscript: (words) => captureWords(words, true),
+    onTranscript: captureWords,
     onEnd: callEnded,
     locale: language === "es" ? "es-US" : "en-US",
-    connect: async (sdp, signal) => {
-      const call = callRef.current;
-      if (!call?.active) throw new DOMException("Call ended", "AbortError");
-      await call.ready;
-      if (signal.aborted || callRef.current !== call || !call.active) throw new DOMException("Call ended", "AbortError");
-      const auth = await authorize(signal, call.scope);
-      if (signal.aborted || callRef.current !== call || !call.active) throw new DOMException("Call ended", "AbortError");
-      const history = turnsRef.current.filter(turn => !turn.waiting).slice(-6).flatMap(turn => [
-        { role: "user" as const, text: turn.question.slice(0, 2000) },
-        { role: "assistant" as const, text: (turn.result.summary || turn.outcome || "").slice(0, 2000) },
-      ]).filter(item => item.text);
-      const response = await fetch("/api/ask-cmpri/voice", {
-        method: "POST", cache: "no-store", signal,
-        headers: { ...auth.headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ sdp, voice: voiceNameRef.current, language, history }),
-      });
-      const result = await response.json().catch(() => null) as { sdp?: string; sessionId?: string; error?: string } | null;
-      if (!response.ok || !result?.sdp) {
-        if (response.status === 401 && authRef.current?.scope === auth.scope) clearAccount();
-        throw new Error(result?.error || t("Live voice could not connect. Type your question to continue."));
-      }
-      return { sdp: result.sdp, sessionId: result.sessionId, history };
+    transcribe: async (audio, signal) => {
+      const response = await voiceRequest("voice", audio, "application/octet-stream", signal);
+      const result = await response.json() as { text?: unknown };
+      if (typeof result.text !== "string") throw new Error(t("The recording could not be transcribed. Type your question to continue."));
+      return result.text;
+    },
+    synthesizeSpeech: async (text, signal) => {
+      const body = JSON.stringify({ text: text.slice(0, 2000), language, speaker: voiceNames[language] });
+      const response = await voiceRequest("speech", body, "application/json", signal);
+      return response.arrayBuffer();
     },
   });
 
@@ -594,7 +602,7 @@ export default function AskCmpri() {
   }
 
   function startVoice(origin: Call["origin"]) {
-    if (practiceRef.current || voice.active || confirmation.current) return;
+    if (practiceRef.current || callRef.current?.active || voice.active || confirmation.current) return;
     if (origin === "launcher") {
       closeProposals(t("Proposal closed."));
       clearSearch();
@@ -1233,7 +1241,7 @@ export default function AskCmpri() {
       {verified && (voice.active || voice.typingFallback || reviewDraft) && <div className="ask-voice-panel">
         {(voice.active || voice.typingFallback) && <div className="ask-voice-meta"><strong>{t("Voice call")}</strong><span role="status">{voice.status}</span></div>}
         {voice.typingFallback && <button type="button" className="ask-text-action" onClick={() => focusAfterLayout(field.current)}>{t("Type a question")}</button>}
-        {voice.draft && <p>{voice.draft}</p>}
+        {voice.speaking && <button type="button" className="ask-text-action" onClick={voice.skipSpeech}>{t("Skip audio")}</button>}
         {voice.reply && <p aria-label={language === "es" ? "Respuesta hablada" : "Spoken reply"}>{voice.reply}</p>}
         <div className="ask-voice-columns">
           <section><h3>{t("Running summary")}</h3><div className="ask-recap" aria-live="polite">{recap.length ? recap.map(line => <p key={line}>{line}</p>) : <p>{t("Topics and findings appear as you talk.")}</p>}</div></section>
@@ -1262,11 +1270,11 @@ export default function AskCmpri() {
             }} />
         </div>
         <label className="ask-voice-picker" hidden={query.length > 0}>
-          <span className="sr-only">{language === "es" ? "Voz de OpenAI" : "OpenAI voice"}</span>
-          <select value={voiceName} disabled={!verified || practice || saving || voice.active} onChange={event => chooseVoice(event.target.value)}
+          <span className="sr-only">{t("Cloudflare voice")}</span>
+          <select value={voiceNames[language]} disabled={!verified || practice || saving || voice.active} onChange={event => chooseVoice(event.target.value)}
             title={language === "es" ? "Las etiquetas describen cómo suena la voz." : "Labels describe how the voice sounds."}
-            aria-label={language === "es" ? "Voz de OpenAI" : "OpenAI voice"}>
-            {ASK_OPENAI_VOICES.map(name => <option key={name} value={name}>{askOpenAIVoiceLabel(name, language)}</option>)}
+            aria-label={t("Cloudflare voice")}>
+            {ASK_CLOUDFLARE_VOICES[language].map(name => <option key={name} value={name}>{askCloudflareVoiceLabel(name, language)}</option>)}
           </select>
         </label>
         {voice.active ? <button className="ask-stop" type="button" onClick={voice.stop}><span aria-hidden="true" />{t("Stop")}</button> : engaged && mic}
