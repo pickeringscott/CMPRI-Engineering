@@ -2612,7 +2612,7 @@ export default function WorkOrdersPage() {
               )}
             </label>
 
-            <WorkOrderAiDictation key={`${cmpriSession?.user.id}:${aiFormVersion}`} t={tx} userId={cmpriSession?.user.id} disabled={loading}
+            <WorkOrderAiDictation key={`dictation:${cmpriSession?.user.id}:${aiFormVersion}`} t={tx} userId={cmpriSession?.user.id} disabled={loading}
               onTranscript={text => handleIssueChange([issue.trim(), text].filter(Boolean).join(" "))} />
 
             <div className="grid gap-2 md:grid-cols-3">
@@ -2690,9 +2690,9 @@ export default function WorkOrdersPage() {
               />
             </label>
 
-            {canChoosePriority && <WorkOrderAiPriority key={`${cmpriSession?.user.id}:${aiFormVersion}`} t={tx} language={isSpanish ? "es" : "en"} userId={cmpriSession?.user.id}
+            {canChoosePriority && <WorkOrderAiPriority key={`priority:${cmpriSession?.user.id}:${aiFormVersion}`} t={tx} language={isSpanish ? "es" : "en"} userId={cmpriSession?.user.id}
               issue={issue} priority={priority} disabled={loading} onApply={value => { setManualPriority(true); setPriority(value); }} />}
-            {canViewTroubleshootingGuide && <WorkOrderAiGuide key={`${cmpriSession?.user.id}:${aiFormVersion}:${assetId}`} t={tx} language={isSpanish ? "es" : "en"}
+            {canViewTroubleshootingGuide && <WorkOrderAiGuide key={`guide:${cmpriSession?.user.id}:${aiFormVersion}:${assetId}`} t={tx} language={isSpanish ? "es" : "en"}
               userId={cmpriSession?.user.id} issue={issue} equipment={selectedCreateAsset?.name} stem="work-order" disabled={loading} />}
 
             {canViewTroubleshootingGuide && (
