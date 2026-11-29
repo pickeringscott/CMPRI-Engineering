@@ -169,6 +169,7 @@
 .ask-answer .ask-hit-links .ask-text-action { display: inline-flex; align-items: center; min-block-size: 28px; }
 .ask-result-table-scroll {
   max-width: 100%;
+  container-type: inline-size;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
   border: 1px solid var(--ask-divider);
@@ -177,9 +178,12 @@
   scrollbar-color: var(--ask-edge) var(--ask-base);
 }
 .ask-result-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.4; text-align: start; }
-.ask-result-table caption:not(.sr-only) {
+.ask-result-table caption:not(.sr-only) > span {
   position: sticky;
   inset-inline-start: 0;
+  display: block;
+  inline-size: fit-content;
+  max-inline-size: 100cqi;
   padding: 9px 12px;
   color: var(--ask-muted);
   font-size: 12px;

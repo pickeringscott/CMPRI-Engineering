@@ -44,7 +44,7 @@ function ResultsTable({ table, title, openRecord }: { table: AskTable; title: st
   const caption = table.caption || title;
   return <div className="ask-result-table-scroll" role="region" aria-label={caption} tabIndex={0}>
     <table className="ask-result-table">
-      <caption className={!table.caption || table.caption.trim() === title?.trim() ? "sr-only" : undefined}>{caption}</caption>
+      <caption className={!table.caption || table.caption.trim() === title?.trim() ? "sr-only" : undefined}><span>{caption}</span></caption>
       <thead><tr>{table.columns.map(column => <th key={column.id} scope="col">{column.label}</th>)}</tr></thead>
       <tbody>{table.rows.map(row => <tr key={row.id}>
         {table.columns.map(column => {
