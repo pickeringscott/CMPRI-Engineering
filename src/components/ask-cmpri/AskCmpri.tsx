@@ -41,12 +41,12 @@ const views = [
   { id: "files", label: "Files", panel: "ask-cmpri-files-view" },
 ] as const;
 type View = typeof views[number]["id"];
-type OpenDetail = { query?: string; voice?: boolean; opener?: HTMLElement; tab?: View | "staff" | "notepad"; noteId?: string; practice?: boolean; prompts?: string[] };
+type OpenDetail = { query?: string; voice?: boolean; opener?: HTMLElement; tab?: View | "staff" | "notepad"; noteId?: string; practice?: boolean; prompts?: string[]; onQuestionSent?: () => void };
 type NormalizedOpenDetail = Omit<OpenDetail, "tab"> & { tab?: View };
 type Authorized = { headers: Record<string, string>; scope: string };
 type Attachments = NonNullable<AskTurn["attachments"]>;
 type Call = { id: string; active: boolean; origin: "launcher" | "modal"; disclose: boolean; scope?: string; ready?: Promise<Authorized> };
-type Submission = { turn: AskTurn; voice: boolean; delegationId?: string; call?: Call; scope?: string; draft: File[] };
+type Submission = { turn: AskTurn; voice: boolean; delegationId?: string; call?: Call; scope?: string; draft: File[]; onSent?: () => void };
 type AskAlert = string | { text: string; turnId: string };
 const noFileStatus: AskCmpriFilesStatus = { pending: 0, error: null };
 const emptyAnswer: AskResponse = { title: "", summary: "" };
@@ -139,7 +139,6 @@ export default function AskCmpri() {
   const textRef = useRef("");
   const voiceOwner = useRef("");
   const draftFilesRef = useRef<File[]>([]);
-  const submittedQuery = useRef("");
   const authRef = useRef<Authorized>(undefined);
   const authBoundary = useRef(0);
   const authSerial = useRef(0);
@@ -258,7 +257,6 @@ export default function AskCmpri() {
     setAlert("");
     setManualLink(undefined);
     updateDraftFiles([]);
-    submittedQuery.current = "";
     queryText("");
   }
 
@@ -388,6 +386,7 @@ export default function AskCmpri() {
     if (turnsRef.current.some((turn) => turn.id === submission.turn.id)) return;
     showTurns([...turnsRef.current, submission.turn]);
     storeTurn(submission.turn, owner, submission.call?.id, true);
+    submission.onSent?.();
     if (openRef.current && viewRef.current === "search") scrollForTurn.current = submission.turn.id;
   }
 
@@ -554,10 +553,6 @@ export default function AskCmpri() {
           : "This is a proposal; it has not been applied. Review the confirmation in Ask CMPRI. ") : "";
         voice.speak(review + [summary, detail].filter(Boolean).join(" ").slice(0, 500), submission.delegationId);
       }
-      if (fromVoice && openRef.current && viewRef.current === "search" && (!textRef.current || textRef.current === submittedQuery.current)) {
-        submittedQuery.current = turn.question;
-        queryText(turn.question);
-      }
     } catch (error) {
       if (current()) {
         const description = message(error);
@@ -584,22 +579,32 @@ export default function AskCmpri() {
     const turn = { id: crypto.randomUUID(), question, result: { ...result, proposal: undefined } };
     scrollForTurn.current = turn.id;
     showTurns([...turnsRef.current, turn]);
-    queryText(question);
   }
 
-  function submit(value: string, includeDraft = true) {
+  function submit(value: string, includeDraft = true, onQuestionSent?: () => void) {
     const question = value.trim();
+    const clearSentQuestion = () => {
+      if (textRef.current === value) queryText("");
+      onQuestionSent?.();
+    };
     if (practiceRef.current) {
-      answerInPractice(question);
+      if (question) {
+        answerInPractice(question);
+        clearSentQuestion();
+      }
       return;
     }
-    if ((!question && (!includeDraft || !draftFilesRef.current.length)) || voice.endFromText(question) || search.current || confirmation.current) return;
+    if (!question && (!includeDraft || !draftFilesRef.current.length)) return;
+    if (voice.endFromText(question)) {
+      clearSentQuestion();
+      return;
+    }
+    if (search.current || confirmation.current) return;
     if (includeDraft) opening.current += 1;
     const call = callRef.current?.active ? callRef.current : undefined;
-    submittedQuery.current = question;
-    if (question) queryText(question);
     const turn: AskTurn = { id: crypto.randomUUID(), question, result: emptyAnswer, waiting: true };
-    void runSubmission({ turn, call, voice: false, scope: authRef.current?.scope, draft: includeDraft ? draftFilesRef.current.slice() : [] });
+    void runSubmission({ turn, call, voice: false, scope: authRef.current?.scope, draft: includeDraft ? draftFilesRef.current.slice() : [],
+      onSent: clearSentQuestion });
   }
 
   function startVoice(origin: Call["origin"]) {
@@ -649,7 +654,7 @@ export default function AskCmpri() {
     const recent = historyRef.current[0];
     currentView(detail.tab || "search");
     if (detail.tab === "history" && recent) setExpandedHistory(recent.id);
-    if (detail.query) submit(detail.query, false);
+    if (detail.query) submit(detail.query, false, detail.onQuestionSent);
     else if (!carry && detail.voice) startVoice("modal");
     if (!detail.voice) requestAnimationFrame(() => {
       if (ticket !== opening.current || !openRef.current || dialog.current?.querySelector('[aria-modal="true"]')) return;
@@ -883,8 +888,6 @@ export default function AskCmpri() {
       clearSearch();
       context.current = fresh.context;
       showTurns(fresh.turns.map(turn => turn.waiting ? { ...turn, waiting: false, outcome: t("No answer was recorded.") } : turn));
-      submittedQuery.current = fresh.turns.at(-1)?.question || "";
-      queryText(submittedQuery.current);
       activeTab("search");
       focusAfterLayout(field.current);
     } catch (error) { sessionProblem(error); }

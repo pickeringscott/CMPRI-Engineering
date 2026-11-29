@@ -107,6 +107,9 @@ test("a wide no-hover dashboard positions the full Ask launcher and submits the 
     assert.equal(h.opens[0].query, "Which rooms have late checkouts?");
     assert.equal(h.opens[0].tab, "search");
     assert.equal(h.launcher.getState().query, "Which rooms have late checkouts?");
+    h.opens[0].onQuestionSent();
+    assert.equal(h.input.value, "");
+    assert.equal(h.launcher.getState().query, "");
   } finally { h.close(); }
 });
 

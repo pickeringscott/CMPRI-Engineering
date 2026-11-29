@@ -476,9 +476,17 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
 
   function open(opener, voice = false, tab) {
     if (modalOpen) return;
-    const query = opener === star ? rawSearch.trim() : '';
+    const draft = rawSearch;
+    const query = opener === star ? draft.trim() : '';
+    const onQuestionSent = query ? () => {
+      if (rawSearch !== draft || !input.isConnected) return;
+      rawSearch = '';
+      beforeEdit = null;
+      paintSearch([0, 0], 'none');
+      updateVoice();
+    } : undefined;
     window.dispatchEvent(new CustomEvent('cmpri-ask-open', {
-      detail: { query: query || undefined, voice, opener, tab }
+      detail: { query: query || undefined, voice, opener, tab, onQuestionSent }
     }));
   }
 

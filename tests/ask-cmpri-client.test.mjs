@@ -244,6 +244,31 @@ test("ordinary reopen selects Search even with history and explicit History rema
   } finally { await h.close(); }
 });
 
+test("sending a typed question clears the composer and keeps the question visible in the conversation", async () => {
+  const h = await fixture();
+  try {
+    const question = "Show me open work orders from the last 3 days.";
+    h.queue({ title: "Open work orders", summary: "One work order." });
+    await h.submit(question);
+    assert.equal(h.container.querySelector("#ask-cmpri-query").value, "");
+    assert.equal(h.requests.at(-1).question, question);
+    assert.match(h.container.querySelector(".ask-question").textContent, /Show me open work orders/);
+  } finally { await h.close(); }
+});
+
+test("authorization for a sent question cannot clear a newer draft", async () => {
+  const h = await fixture();
+  try {
+    const release = h.holdSession();
+    h.queue({ title: "Recorded answer", summary: "The first question was answered." });
+    await h.submit("Find room 212.");
+    await h.type("Write a separate follow-up");
+    await act(async () => { release(); await flush(); await flush(); });
+    assert.equal(h.container.querySelector("#ask-cmpri-query").value, "Write a separate follow-up");
+    assert.equal(h.requests.at(-1).question, "Find room 212.");
+  } finally { await h.close(); }
+});
+
 test("an Ask timeout appears once in the current view", async () => {
   const h = await fixture();
   const timeout = "Ask CMPRI took too long to respond. Try again.";
