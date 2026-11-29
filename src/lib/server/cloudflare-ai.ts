@@ -1,5 +1,6 @@
 import "server-only";
 import OpenAI from "openai";
+import type { AskLanguage } from "@/lib/ask-cmpri/types";
 import type { AskCloudflareVoice } from "@/lib/ask-cmpri/voices";
 
 export const PRIORITY_MODEL = "@cf/zai-org/glm-4.7-flash";
@@ -59,13 +60,19 @@ export async function speakWithWorkers(text: string, signal: AbortSignal, langua
   return new Response(response.body, { headers: { "Content-Type": contentType === "application/octet-stream" ? "audio/mpeg" : contentType, "Cache-Control": "private, no-store" } });
 }
 
-export async function transcribeWithWorkers(audio: ArrayBuffer, signal: AbortSignal) {
+export async function transcribeWithWorkers(audio: ArrayBuffer, signal: AbortSignal, language?: AskLanguage) {
   // Whisper Turbo's JSON input has a base64-encoded audio field.
-  const body = JSON.stringify({ audio: Buffer.from(audio).toString("base64") });
+  const body = JSON.stringify({ audio: Buffer.from(audio).toString("base64"), ...(language ? { language, vad_filter: true } : {}) });
   const response = await runWorkersModel(TRANSCRIBE_MODEL, body, "application/json", signal);
   const data: unknown = await response.json();
   if (!data || typeof data !== "object" || ("success" in data && data.success === false)) throw workersStatusError();
   const result = "result" in data ? data.result : data;
   if (!result || typeof result !== "object" || !("text" in result) || typeof result.text !== "string") throw workersStatusError();
+  if (language && "transcription_info" in result) {
+    const info = result.transcription_info;
+    const detected = info && typeof info === "object" && "language" in info && typeof info.language === "string"
+      ? info.language.toLowerCase().split("-")[0] : "";
+    if (/^[a-z]{2}$/.test(detected) && detected !== language) return "";
+  }
   return result.text.trim();
 }

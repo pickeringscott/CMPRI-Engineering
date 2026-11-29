@@ -50,9 +50,9 @@ function handlerFixture({ confirmationResult, documents, files } = {}) {
       } };
     } },
   }, { TextDecoder, AbortSignal, Error, process: { env: { SUPABASE_SERVICE_ROLE_KEY: "fixture-context-secret" } } });
-  const post = async (question, previous) => {
+  const post = async (question, previous, language) => {
     const response = await handler.POST(new Request("https://fixture.invalid/api/ask-cmpri", {
-      method: "POST", body: JSON.stringify({ question, previous }),
+      method: "POST", body: JSON.stringify({ question, previous, language }),
     }));
     return { status: response.status, ...await response.json() };
   };
@@ -148,6 +148,28 @@ test("a signed native missing-field follow-up retains the original values beyond
   assert.deepEqual(third.context.native.userTurns, [initialQuestion, "2026-11-23", "Use 09:00 instead of 09:15."]);
   assert.equal(f.confirmationCalls, 0);
   assert.equal(third.proposal, undefined, "Carrying prior values alone must not execute or confirm a mutation");
+});
+
+test("Ask uses the selected language across topic history and honors explicit reply language requests", async () => {
+  const f = handlerFixture();
+  const spanish = await f.post("Show me the notes.", undefined, "es");
+  assert.equal(spanish.status, 200);
+  assert.equal(spanish.context.language, "es");
+
+  const english = await f.post("Revisa las notas de la habitación 101.", spanish.context, "en");
+  assert.equal(english.context.language, "en");
+  assert.equal(f.nativeCalls.at(-1).language, "en");
+  assert.equal(f.nativeCalls.at(-1).previous.language, "es");
+
+  const requestedSpanish = await f.post("Show me the notes. Please answer in Spanish.", english.context, "en");
+  assert.equal(requestedSpanish.context.language, "es");
+  assert.equal(f.nativeCalls.at(-1).language, "es");
+  const requestedEnglish = await f.post("Revisa las notas. Responde en inglés.", requestedSpanish.context, "es");
+  assert.equal(requestedEnglish.context.language, "en");
+  assert.equal(f.nativeCalls.at(-1).language, "en");
+
+  const untrusted = await f.post("PM 450", { language: "es" });
+  assert.equal(untrusted.context.language, "en");
 });
 
 test("fresh authorized questions remain native while tampered or cross-account/property history and tokens are discarded", async () => {

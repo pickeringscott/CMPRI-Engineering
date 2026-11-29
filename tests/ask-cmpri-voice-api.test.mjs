@@ -72,6 +72,26 @@ test("voice accepts the model's direct transcription response, including silence
   assert.deepEqual(await response.json(), { text: "" });
 });
 
+test("voice sends the selected language to Whisper and rejects unsupported languages", async () => {
+  const h = fixture();
+  for (const language of ["en", "es"]) {
+    const response = await h.send(recording, { "Content-Type": "application/octet-stream", "X-CMPRI-Voice-Language": language });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(h.calls.at(-1).options.body), { audio: Buffer.from(recording).toString("base64"), language, vad_filter: true });
+  }
+  const response = await h.send(recording, { "Content-Type": "application/octet-stream", "X-CMPRI-Voice-Language": "fr" });
+  assert.equal(response.status, 400);
+  assert.equal(h.calls.length, 2);
+});
+
+test("a wrong-language Whisper report does not become a voice question", async () => {
+  const h = fixture();
+  h.settings.reply = { success: true, result: { text: "Obrigado.", transcription_info: { language: "pt", language_probability: 0.99 } } };
+  const response = await h.send(recording, { "Content-Type": "application/octet-stream", "X-CMPRI-Voice-Language": "en" });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { text: "" });
+});
+
 test("voice rejects non-audio, empty, and oversized requests before calling Workers AI", async () => {
   const h = fixture();
   assert.equal((await h.send("{}", { "Content-Type": "application/json" })).status, 415);

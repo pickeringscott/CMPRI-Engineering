@@ -21,9 +21,13 @@ export async function POST(request: NextRequest) {
     if (contentType !== "application/octet-stream" && !contentType?.startsWith("audio/")) {
       return aiJson({ error: "Send an audio recording." }, 415);
     }
+    const language = request.headers.get("X-CMPRI-Voice-Language") ?? undefined;
+    if (language !== undefined && language !== "en" && language !== "es") {
+      return aiJson({ error: "Choose English or Spanish for voice transcription." }, 400);
+    }
     const audio = await boundedBody(request, AI_UPLOAD_LIMIT);
     if (!audio.byteLength) return aiJson({ error: "Record some audio first." }, 400);
-    return aiJson({ text: await transcribeWithWorkers(audio, request.signal) });
+    return aiJson({ text: await transcribeWithWorkers(audio, request.signal, language) });
   } catch (error) {
     return aiError(error);
   }

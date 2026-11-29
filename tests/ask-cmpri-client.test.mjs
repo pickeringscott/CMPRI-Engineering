@@ -54,9 +54,10 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
   const empty = () => null;
   const spoken = [];
   let voiceOptions;
+  const spokenLanguages = [];
   const voice = { active: false, speaking: false, microphone: { text: "Microphone" }, refreshMicrophone: async () => {},
     stop() { if (voice.active) { voice.active = false; voiceOptions.onEnd?.(); } },
-    start() { voice.active = true; }, speak(text) { spoken.push(text); }, newTopic() {}, skipSpeech() {}, endFromText: () => false };
+    start() { voice.active = true; }, speak(text, _id, language) { spoken.push(text); spokenLanguages.push(language); }, newTopic() {}, skipSpeech() {}, endFromText: () => false };
   dom.window.open = () => {
     if (popupBlocked) return null;
     const popup = { closed: false, opener: dom.window, location: { replace: url => navigated.push(url) },
@@ -164,7 +165,7 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
   });
   const button = label => [...container.querySelectorAll("button")].find(item => item.textContent === label);
   return {
-    container, requests, voiceRequests, lookups, navigated, popups, button, openedModules, spoken, invalidations, stagedOriginals, removedOriginals, preferenceUpdates, uploadRequests, revokedFiles,
+    container, requests, voiceRequests, lookups, navigated, popups, button, openedModules, spoken, spokenLanguages, invalidations, stagedOriginals, removedOriginals, preferenceUpdates, uploadRequests, revokedFiles,
     profile: value => { profile = value; },
     async attach(files) { await act(async () => { attachmentPicker.onSelect(files); await flush(); }); },
     async select(files) { await act(async () => { selectedFiles.onFilesChange(files, { pending: 0, error: null }); await flush(); }); },
@@ -197,17 +198,17 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
     async startVoice() {
       await act(async () => { container.querySelector(`[aria-label="${t("Start voice call")}"]`).click(); await flush(); await flush(); });
     },
-    async transcript(text) {
-      await act(async () => { voiceOptions.onTranscript(text); await flush(); await flush(); });
+    async transcript(text, delegationId) {
+      await act(async () => { voiceOptions.onTranscript(text, delegationId); await flush(); await flush(); });
     },
     async transcribeAudio(audio, signal) {
       let transcript;
       await act(async () => { transcript = await voiceOptions.transcribe(audio, signal); });
       return transcript;
     },
-    async synthesizeSpeech(text, signal) {
+    async synthesizeSpeech(text, signal, language) {
       let audio;
-      await act(async () => { audio = await voiceOptions.synthesizeSpeech(text, signal); });
+      await act(async () => { audio = await voiceOptions.synthesizeSpeech(text, signal, language); });
       return audio;
     },
     async reopen(detail = {}) {
@@ -369,6 +370,24 @@ test("CMPRI module references open their native window and external module targe
   } finally { await h.close(); }
 });
 
+test("a requested Spanish voice reply uses Spanish synthesis without reading foreign-language evidence verbatim", async () => {
+  const preference = "cmpri:ask-cloudflare-voice:v1:hotel-fixture:chief-fixture:es";
+  window.localStorage.setItem(preference, "celeste");
+  const h = await fixture();
+  try {
+    await h.startVoice();
+    const summary = "Quedan cuatro tareas.";
+    const source = { id: "source", title: "Source", facts: [], source: "CMPRI", sourceType: "native", text: "Obrigado." };
+    h.queue({ title: "Tareas", summary, context: { language: "es" }, items: [source] });
+    await h.transcript("How many tasks remain? Answer in Spanish.", "requested-language");
+    assert.deepEqual(h.spoken, [summary]);
+    assert.deepEqual(h.spokenLanguages, ["es"]);
+    await h.synthesizeSpeech(h.spoken[0], new AbortController().signal, h.spokenLanguages[0]);
+    const request = h.voiceRequests.at(-1);
+    assert.deepEqual(JSON.parse(request.body), { text: summary, language: "es", speaker: "celeste" });
+  } finally { window.localStorage.removeItem(preference); await h.close(); }
+});
+
 test("voice turns use authenticated Cloudflare transcription and audio for the selected speaker", async () => {
   const h = await fixture();
   try {
@@ -397,6 +416,7 @@ test("voice turns use authenticated Cloudflare transcription and audio for the s
     assert.equal(transcribe.url, "/api/ask-cmpri/voice");
     assert.equal(transcribe.body, recording);
     assert.equal(transcribe.headers["Content-Type"], "application/octet-stream");
+    assert.equal(transcribe.headers["X-CMPRI-Voice-Language"], "en");
     assert.equal(speech.url, "/api/ask-cmpri/speech");
     assert.deepEqual(JSON.parse(speech.body), { text: h.spoken[0], speaker: "apollo", language: "en" });
     for (const request of [transcribe, speech]) {
@@ -407,6 +427,44 @@ test("voice turns use authenticated Cloudflare transcription and audio for the s
     await h.click("Stop");
     await assert.rejects(h.transcribeAudio(recording, signal), { name: "AbortError" });
     assert.equal(h.voiceRequests.length, 2);
+  } finally { await h.close(); }
+});
+
+test("a repeated receipt for the same voice capture submits one question", async () => {
+  const h = await fixture();
+  try {
+    await h.startVoice();
+    const question = "Is the pool open?";
+    const result = { title: "Pool status", summary: "The pool is open." };
+    h.queue(result);
+    await h.transcript(question, "pool-capture-1");
+    await h.transcript(question, "pool-capture-1");
+    assert.equal(h.requests.filter(request => request.question === question).length, 1);
+    assert.equal(h.container.querySelectorAll(".ask-thread .ask-question").length, 1);
+
+    h.queue(result);
+    await h.transcript(question, "pool-capture-2");
+    assert.equal(h.requests.filter(request => request.question === question).length, 2);
+    assert.equal(h.container.querySelectorAll(".ask-thread .ask-question").length, 2);
+  } finally { await h.close(); }
+});
+
+test("a result card keeps its source when its body repeats the answer summary", async () => {
+  const h = await fixture();
+  try {
+    const summary = "The pool is open.";
+    h.queue({ title: "Pool status", summary, items: [
+      { id: "pool-status", title: "Pool Status", text: summary, source: "CMPRI · Pool Status", sourceType: "internal",
+        facts: [{ label: "Hours", value: "6 a.m. to 10 p.m." }],
+        record: { kind: "module", id: "/pool", label: "Open Pool Status" } },
+      { id: "pool-reading", title: "Pool Log", text: "Latest daily checks are available.", source: "CMPRI · Pool Log", sourceType: "internal" },
+    ] });
+    await h.submit("Is the pool open?");
+    const result = h.container.querySelector(".ask-thread .ask-answer");
+    assert.equal([...result.querySelectorAll("p")].filter(node => node.textContent === summary).length, 1);
+    assert.ok(h.button("Open Pool Status"));
+    assert.match(result.textContent, /6 a\.m\. to 10 p\.m\./);
+    assert.match(result.textContent, /Latest daily checks are available/);
   } finally { await h.close(); }
 });
 

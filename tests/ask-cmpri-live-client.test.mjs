@@ -64,7 +64,7 @@ function fixture({ locale = "en-US", supported = true } = {}) {
     window, document: window.document, navigator: { mediaDevices: media, permissions: { query: async () => permission } },
     AbortController: window.AbortController, crypto: { randomUUID }, Error, Blob,
   });
-  const controller = createAskCmpriLiveVoiceController({
+  const createController = () => createAskCmpriLiveVoiceController({
     locale,
     onTranscript: (text, id) => transcripts.push({ text, id }),
     onEnd: () => { ended++; },
@@ -73,12 +73,13 @@ function fixture({ locale = "en-US", supported = true } = {}) {
       transcriptions.push({ ...pending, audio, signal });
       return pending.promise;
     },
-    synthesizeSpeech: (message, signal) => {
+    synthesizeSpeech: (message, signal, language) => {
       const pending = deferred();
-      syntheses.push({ ...pending, message, signal });
+      syntheses.push({ ...pending, message, signal, language });
       return pending.promise;
     },
   }, state => states.push(state));
+  const controller = createController();
 
   function tick(ms, amplitude = 0) {
     level = amplitude;
@@ -97,17 +98,16 @@ function fixture({ locale = "en-US", supported = true } = {}) {
     const start = controller.start();
     const track = await grant();
     await start;
-    controller.skipSpeech();
     assert.equal(track.enabled, true);
     return track;
   }
   async function say() {
     tick(250, 0.11);
-    tick(950);
+    tick(1450);
     await flush();
   }
   return {
-    window, controller, captures, recorders, transcriptions, syntheses, transcripts, sources, decoded, grant, tick, say, startListening,
+    window, controller, createController, captures, recorders, transcriptions, syntheses, transcripts, sources, decoded, grant, tick, say, startListening,
     get state() { return states.at(-1); },
     get ended() { return ended; },
     get closedAudio() { return closedAudio; },
@@ -116,84 +116,141 @@ function fixture({ locale = "en-US", supported = true } = {}) {
   };
 }
 
-test("voice starts only on click and plays one greeting before listening", async () => {
+test("voice makes its spoken ready confirmation interruptible and captures only caller audio", async () => {
   const h = fixture();
   try {
     assert.equal((await h.controller.refreshMicrophone()).state, "ready");
     assert.equal(h.captures.length, 0);
-    assert.equal(h.syntheses.length, 0);
     const start = h.controller.start();
     assert.equal(h.captures[0].options.audio.echoCancellation, true);
     const track = await h.grant();
     await start;
-    assert.equal(track.enabled, false);
-    assert.equal(h.recorders.length, 0);
-    assert.match(h.syntheses[0].message, /Connected to Ask CMPRI/);
-    const bytes = new Uint8Array([1, 2, 3]).buffer;
-    h.syntheses[0].resolve(bytes);
-    await flush();
-    assert.equal(h.decoded[0], bytes);
-    assert.equal(h.sources[0].started, true);
-    h.sources[0].onended();
     assert.equal(track.enabled, true);
-    assert.match(h.state.status, /Listening/);
+    assert.equal(h.recorders.length, 1);
+    assert.match(h.state.status, /Microphone on.*Listening/);
+    assert.equal(h.syntheses.length, 0);
+    h.tick(250);
+    assert.equal(h.syntheses.length, 1);
+    assert.match(h.syntheses[0].message, /Connected to Ask CMPRI/);
+    h.syntheses[0].resolve(new ArrayBuffer(4));
+    await flush();
+    assert.equal(h.sources[0].started, true);
+    assert.equal(track.enabled, true);
+    await h.say();
+    assert.equal(h.sources[0].stopped, true);
+    assert.equal(h.transcriptions.length, 1);
+    h.transcriptions[0].resolve("");
+    await flush();
     h.tick(24_000);
     await flush();
-    assert.equal(h.transcriptions.length, 0, "silent recordings stay on the device");
-    assert.equal(h.syntheses.length, 1);
+    assert.equal(h.transcriptions.length, 1, "silent recordings stay on the device");
+    assert.equal(h.syntheses.length, 1, "the ready message is once per call");
   } finally { h.close(); }
 });
 
-test("a completed voice turn is sent once, waits for Ask CMPRI, and resumes after its reply", async () => {
+test("one utterance with a brief hesitation produces just one turn and one audible reply", async () => {
   const h = fixture();
   try {
     const track = await h.startListening();
-    await h.say();
+    h.tick(300, 0.11);
+    assert.equal(h.syntheses.length, 0, "the greeting stays quiet when the caller speaks right away");
+    h.tick(1000);
+    h.tick(400, 0.11);
+    await flush();
+    assert.equal(h.transcriptions.length, 0);
+    h.tick(1450);
+    await flush();
     assert.equal(h.transcriptions.length, 1);
     assert.equal(h.transcriptions[0].audio.size, 3);
     assert.match(h.transcriptions[0].audio.type, /^audio\/webm/);
-    assert.equal(track.enabled, false);
-    assert.deepEqual(h.transcripts, []);
+    assert.equal(track.enabled, true);
     h.transcriptions[0].resolve("  Is room 212's work order open?  ");
     await flush();
-    assert.equal(h.transcripts.length, 1);
     const [{ text, id }] = h.transcripts;
     assert.equal(text, "Is room 212's work order open?");
-    assert.equal(h.state.speaking, false);
-    assert.equal(track.enabled, false);
     h.controller.speak("Stale answer", randomUUID());
-    assert.equal(h.syntheses.length, 1);
-    h.controller.speak("The work order is open.", id);
+    assert.equal(h.syntheses.length, 0);
+    h.controller.speak("La orden está abierta.", id, "es");
     h.controller.speak("Duplicate answer", id);
-    assert.equal(h.syntheses.length, 2);
-    assert.equal(h.syntheses[1].message, "The work order is open.");
-    assert.equal(h.state.reply, "The work order is open.");
-    h.syntheses[1].resolve(new ArrayBuffer(4));
+    assert.equal(h.syntheses.length, 1);
+    assert.equal(h.syntheses[0].language, "es");
+    h.syntheses[0].resolve(new ArrayBuffer(4));
     await flush();
     assert.equal(h.sources[0].started, true);
-    assert.equal(track.enabled, false);
+    assert.equal(track.enabled, true, "the microphone can detect an interruption");
+    h.tick(1_800, 0.019);
+    assert.equal(h.sources[0].stopped, false, "quiet residual output does not trigger an interruption");
+    assert.equal(h.transcriptions.length, 1, "outgoing audio is not recorded");
+    h.tick(100);
     h.sources[0].onended();
-    assert.equal(track.enabled, true);
     await h.say();
     assert.equal(h.transcriptions.length, 2);
   } finally { h.close(); }
 });
 
-test("skip audio interrupts current playback and restores the microphone", async () => {
+test("speech during synthesis keeps the previous answer from starting to play", async () => {
   const h = fixture();
   try {
-    const start = h.controller.start();
-    const track = await h.grant();
-    await start;
+    await h.startListening();
+    await h.say();
+    h.transcriptions[0].resolve("First question");
+    await flush();
+    h.controller.speak("First answer.", h.transcripts[0].id);
+    h.tick(250, 0.11);
+    assert.equal(h.syntheses[0].signal.aborted, true);
     h.syntheses[0].resolve(new ArrayBuffer(4));
     await flush();
-    h.controller.skipSpeech();
+    assert.equal(h.sources.length, 0);
+    h.tick(1450);
+    await flush();
+    assert.equal(h.transcriptions.length, 2);
+  } finally { h.close(); }
+});
+
+test("caller speech stops the active voice before the follow-up plays", async () => {
+  const h = fixture();
+  try {
+    await h.startListening();
+    await h.say();
+    h.transcriptions[0].resolve("First question");
+    await flush();
+    h.controller.speak("First answer.", h.transcripts[0].id);
+    h.syntheses[0].resolve(new ArrayBuffer(4));
+    await flush();
+    assert.equal(h.sources[0].started, true);
+    assert.equal(h.sources[0].stopped, false);
+    await h.say();
     assert.equal(h.sources[0].stopped, true);
     assert.equal(h.sources[0].disconnected, true);
-    assert.equal(track.enabled, true);
-    assert.equal(h.ended, 0);
     assert.equal(h.state.speaking, false);
+    h.transcriptions[1].resolve("Follow-up question");
+    await flush();
+    h.controller.speak("Follow-up answer.", h.transcripts[1].id);
+    h.syntheses[1].resolve(new ArrayBuffer(4));
+    await flush();
+    assert.equal(h.sources[1].started, true);
+    h.controller.skipSpeech();
+    assert.equal(h.sources[1].stopped, true);
+    assert.equal(h.ended, 0);
   } finally { h.close(); }
+});
+
+test("only one controller can hold the microphone and play answers in the same window", async () => {
+  const h = fixture();
+  const second = h.createController();
+  try {
+    const track = await h.startListening();
+    await second.start();
+    assert.equal(h.captures.length, 1);
+    assert.match(h.state.status, /active in another window/);
+    h.controller.stop();
+    assert.equal(track.stopped, true);
+    const start = second.start();
+    const replacement = await h.grant();
+    await start;
+    assert.equal(replacement.stopped, false);
+    assert.equal(h.captures.length, 2);
+  } finally { second.dispose(); h.close(); }
 });
 
 test("stopping a call suppresses late transcription and releases microphone and playback", async () => {
@@ -248,7 +305,7 @@ test("empty speech resumes listening and Spanish goodbye closes before submittin
   const h = fixture({ locale: "es-US" });
   try {
     const track = await h.startListening();
-    assert.match(h.syntheses[0].message, /Te escucho/);
+    assert.match(h.state.status, /Escuchando/);
     await h.say();
     h.transcriptions[0].resolve("  ");
     await flush();

@@ -45,7 +45,15 @@ type OpenDetail = { query?: string; voice?: boolean; opener?: HTMLElement; tab?:
 type NormalizedOpenDetail = Omit<OpenDetail, "tab"> & { tab?: View };
 type Authorized = { headers: Record<string, string>; scope: string };
 type Attachments = NonNullable<AskTurn["attachments"]>;
-type Call = { id: string; active: boolean; origin: "launcher" | "modal"; disclose: boolean; scope?: string; ready?: Promise<Authorized> };
+type Call = {
+  id: string;
+  active: boolean;
+  origin: "launcher" | "modal";
+  disclose: boolean;
+  receivedCaptures: Set<string>;
+  scope?: string;
+  ready?: Promise<Authorized>;
+};
 type Submission = { turn: AskTurn; voice: boolean; delegationId?: string; call?: Call; scope?: string; draft: File[]; onSent?: () => void };
 type AskAlert = string | { text: string; turnId: string };
 const noFileStatus: AskCmpriFilesStatus = { pending: 0, error: null };
@@ -393,6 +401,10 @@ export default function AskCmpri() {
   function captureWords(words: string, delegationId?: string) {
     const call = callRef.current;
     if (!call?.active || practiceRef.current) return;
+    if (delegationId) {
+      if (call.receivedCaptures.has(delegationId)) return;
+      call.receivedCaptures.add(delegationId);
+    }
     const turn: AskTurn = { id: crypto.randomUUID(), question: words, result: emptyAnswer, waiting: true };
     const submission = { turn, voice: true, delegationId, call, scope: call.scope, draft: [] };
     const accept = (owner: string) => {
@@ -436,7 +448,7 @@ export default function AskCmpri() {
     ensureActive();
     const response = await fetch("/api/ask-cmpri/" + path, {
       method: "POST", cache: "no-store", signal, body,
-      headers: { ...auth.headers, "Content-Type": contentType },
+      headers: { ...auth.headers, "Content-Type": contentType, ...(path === "voice" ? { "X-CMPRI-Voice-Language": language } : {}) },
     });
     if (!response.ok) {
       const result = await response.json().catch(() => null) as { error?: string } | null;
@@ -456,8 +468,8 @@ export default function AskCmpri() {
       if (typeof result.text !== "string") throw new Error(t("The recording could not be transcribed. Type your question to continue."));
       return result.text;
     },
-    synthesizeSpeech: async (text, signal) => {
-      const body = JSON.stringify({ text: text.slice(0, 2000), language, speaker: voiceNames[language] });
+    synthesizeSpeech: async (text, signal, replyLanguage = language) => {
+      const body = JSON.stringify({ text: text.slice(0, 2000), language: replyLanguage, speaker: voiceNames[replyLanguage] });
       const response = await voiceRequest("speech", body, "application/json", signal);
       return response.arrayBuffer();
     },
@@ -547,11 +559,12 @@ export default function AskCmpri() {
       }
       if (fromVoice && call?.active) {
         const summary = result.summary || result.title;
-        const detail = result.items?.find(item => item.text && item.text !== summary)?.text;
-        const review = result.proposal ? (language === "es"
+        const detail = result.items?.find(item => typeof item.text === "string" && item.text && item.text.trim() !== summary.trim())?.text;
+        const replyLanguage = result.context?.language || language;
+        const review = result.proposal ? (replyLanguage === "es"
           ? "Es una propuesta; no se ha aplicado. Revisa la confirmación en Ask CMPRI. "
           : "This is a proposal; it has not been applied. Review the confirmation in Ask CMPRI. ") : "";
-        voice.speak(review + [summary, detail].filter(Boolean).join(" ").slice(0, 500), submission.delegationId);
+        voice.speak(review + summary.slice(0, 500), submission.delegationId, replyLanguage);
       }
     } catch (error) {
       if (current()) {
@@ -613,7 +626,7 @@ export default function AskCmpri() {
       closeProposals(t("Proposal closed."));
       clearSearch();
     }
-    const call: Call = { id: crypto.randomUUID(), active: true, origin, disclose: origin === "launcher" };
+    const call: Call = { id: crypto.randomUUID(), active: true, origin, disclose: origin === "launcher", receivedCaptures: new Set() };
     callRef.current = call;
     call.ready = authorize(undefined, authRef.current?.scope).then(auth => {
       if (callRef.current === call) call.scope = auth.scope;

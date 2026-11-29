@@ -132,6 +132,11 @@ function tableFor(items: AskResultItem[], plan: AskPlan, previous: AskContext | 
   };
 }
 
+function explicitResponseLanguage(question: string): AskLanguage | undefined {
+  const match = /(?:^|[.!?,;\n]\s*)[¿¡]?(?:please\s+|por favor[,:]?\s+)?(?:(?:(?:can|could|would) you )?(?:answer|respond|reply|speak)(?: to me)? in |(?:responde|resp[oó]ndeme|contesta|cont[eé]stame|habla|h[aá]blame) en |(?:in|en) )(english|spanish|ingl[eé]s|espa[nñ]ol)(?=$|[\s.,!?;:])/iu.exec(question);
+  if (match) return /^(?:spanish|espa[nñ]ol)$/i.test(match[1]) ? "es" : "en";
+}
+
 function questionLanguage(question: string, fallback: AskLanguage) {
   if (/(?:[¿¡]|\b(?:habitaci[oó]n|inodoro|ducha|aver[ií]a|revisa|gotea|orden de trabajo|quiero|puedes|falla|fuga|arregl[oa]|notas del personal|no calienta|no funciona|busca|ubicaci[oó]n)\b)/i.test(question)) return "es";
   if (/^(?:in english|please respond in english)|\b(?:where is|what is|show me|which rooms|find the|create a work order)\b/i.test(question)) return "en";
@@ -370,24 +375,26 @@ export async function POST(request: NextRequest) {
   const prior = parsed.data.previous;
   const trusted = acceptsContext(prior, auth.principal);
   const previous = trusted ? prior : prior && { ...prior, pending: undefined, evidence: undefined, contextProof: undefined, publicEquipment: undefined, focus: undefined, webIntent: undefined, native: undefined };
-  const language = questionLanguage(parsed.data.question, previous?.language || parsed.data.language || "en");
+  const selectedLanguage = explicitResponseLanguage(parsed.data.question) ?? parsed.data.language;
+  const hasAttachments = Boolean(parsed.data.files?.length || parsed.data.attachments?.length);
+  // Recognize the whole clock question so scheduled-time queries stay on the search path.
+  const clockQuestion = parsed.data.question.replace(/^[¿¡]\s*|[?!.]+\s*$/g, "").trim();
+  const clockLanguage = /^(?:what time is it|what(?:'s| is) the (?:current |local )?time|(?:tell me )?the current time)(?: (?:right now|now|here|in Champaign|at (?:CMPRI|the hotel)))?$/i.test(clockQuestion) ? "en"
+    : /^(?:qu[eé] hora es|cu[aá]l es la hora actual|dime la hora)(?: (?:ahora|aqu[ií]|en Champaign))?$/i.test(clockQuestion) ? "es" : undefined;
+  const recentOrders = hasAttachments ? undefined : recentOpenOrderDays(parsed.data.question);
+  const language = selectedLanguage ?? (!hasAttachments ? clockLanguage : undefined) ?? recentOrders?.language
+    ?? questionLanguage(parsed.data.question, (trusted ? prior?.language : undefined) ?? "en");
   if (cancelsAction(parsed.data.question)) return NextResponse.json({
     title: language === "es" ? "Solicitud cancelada" : "Request cancelled",
     summary: language === "es" ? "Se descartó la solicitud pendiente." : "The pending request was discarded.",
     context: attest({ language }, auth.principal),
   } satisfies AskResponse, { headers });
-  // A property-clock question is deterministic and needs no model or API key.
-  // Match the whole question so work-order, checkout, and scheduled-time queries
-  // still take the authorized CMPRI search path.
-  const clockQuestion = parsed.data.question.replace(/^[¿¡]\s*|[?!.]+\s*$/g, "").trim();
-  const clockLanguage = /^(?:what time is it|what(?:'s| is) the (?:current |local )?time|(?:tell me )?the current time)(?: (?:right now|now|here|in Champaign|at (?:CMPRI|the hotel)))?$/i.test(clockQuestion) ? "en"
-    : /^(?:qu[eé] hora es|cu[aá]l es la hora actual|dime la hora)(?: (?:ahora|aqu[ií]|en Champaign))?$/i.test(clockQuestion) ? "es" : undefined;
-  if (clockLanguage && !parsed.data.files?.length && !parsed.data.attachments?.length) {
-    const time = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+  if (clockLanguage && !hasAttachments) {
+    const time = new Intl.DateTimeFormat(language === "es" ? "es-US" : "en-US", { timeZone: "America/Chicago", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
     return NextResponse.json({
-      title: clockLanguage === "es" ? "Hora actual" : "Current time",
-      summary: clockLanguage === "es" ? `Son las ${time}, hora central de Champaign.` : `It is ${time} Central Time in Champaign.`,
-      context: attest(trusted && prior ? { ...prior, language: clockLanguage } : { language: clockLanguage }, auth.principal),
+      title: language === "es" ? "Hora actual" : "Current time",
+      summary: language === "es" ? `Son las ${time}, hora central de Champaign.` : `It is ${time} Central Time in Champaign.`,
+      context: attest(trusted && prior ? { ...prior, language } : { language }, auth.principal),
     } satisfies AskResponse, { headers });
   }
   // The reported year-end PM rate question is a deterministic CMPRI calculation.
@@ -404,10 +411,8 @@ export async function POST(request: NextRequest) {
       context: attest({ question: parsed.data.question.slice(0, 650), language, sources: ["preventiveMaintenance"], rooms }, auth.principal),
     } satisfies AskResponse, { headers });
   }
-  const recentOrders = !parsed.data.files?.length && !parsed.data.attachments?.length
-    ? recentOpenOrderDays(parsed.data.question) : undefined;
   if (recentOrders) {
-    const { days, language } = recentOrders;
+    const { days } = recentOrders;
     const spanish = language === "es";
     if (!askPermittedSources(auth.principal).includes("orders")) {
       return NextResponse.json({ error: spanish ? "Se requiere acceso a las órdenes de trabajo." : "Work-order access is required." }, { status: 403, headers });
@@ -469,7 +474,7 @@ export async function POST(request: NextRequest) {
     const initial = continueAction(input, { ...planned });
     const historicalFormat = trusted && Boolean(previous?.evidence?.length) && asksToReformat(input.question);
     if (!initial.continued && !historicalFormat) return await nativeAnswer();
-    const responseLanguage = initial.continued || !input.question ? language : planned.language || language;
+    const responseLanguage = selectedLanguage ?? (initial.continued || !input.question ? language : planned.language ?? language);
     es = responseLanguage === "es";
     const actionAllowed = initial.continued || directAction(input.question, initial.plan.candidateAction);
     if (!actionAllowed) initial.plan.candidateAction = "none";

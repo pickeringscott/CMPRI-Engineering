@@ -80,14 +80,14 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         ],
         [
           "Speak and pause",
-          "Ask one question and pause. Cloudflare transcribes your question and Ask CMPRI reads the answer aloud. Wait for the microphone to resume before asking a follow-up."
+          "Ask one question and pause. Cloudflare transcribes your question and Ask CMPRI reads the answer aloud. Start speaking to stop playback and ask a follow-up."
         ],
         [
           "Ask CMPRI star",
           "While the call is active, click the star to open Search and read the transcript. Select Skip audio to stop playback and ask a follow-up sooner."
         ]
       ],
-      result: "The call starts audio-only and the red Stop button replaces the mic. Opening Search shows the transcript and keeps the same call connected.",
+      result: "The microphone shows a listening status and plays the spoken ready message when the line is quiet. The red Stop button replaces the mic. Opening Search shows the transcript and keeps the same call connected.",
       screenshot: {
         src: "/beginners-guide/captures/ask-cmpri/ask-launch-mic.webp",
         width: 254,
@@ -109,7 +109,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           ],
           [
             "Voice",
-            "Ask one question aloud and pause. The transcript and answer appear above the search pill. Wait for the microphone to resume before asking another question."
+            "Ask one question aloud and pause. The transcript and answer appear above the search pill. Start speaking again to interrupt playback."
           ],
           [
             "Skip audio",

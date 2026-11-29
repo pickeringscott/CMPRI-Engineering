@@ -204,6 +204,44 @@ test("direct native ticket queries retain exact source links without serializing
   assert.doesNotMatch(JSON.stringify(result), /never-show-this-token|fixture-user-session/);
 });
 
+test("repeated pool evidence renders once while distinct pool reads remain visible", async () => {
+  let statusReads = 0;
+  const status = { closed: false, reason: "", revision: 12, hours_closed: false, manual_closed: false, notifications: [] };
+  const observations = [];
+  const f = fixture({ operations: [
+    operation("pool.status", "/api/pool-status", async () => Response.json(
+      ++statusReads < 3 ? status : { ...status, closed: true, reason: "Manual closure", manual_closed: true, revision: 13 }
+    )),
+    operation("pool.log", "/api/pool-log", async () => Response.json({ log: { ph_am: 7.4 } }), { query: ["date"] }),
+  ], script: async ({ call }) => {
+    for (let i = 0; i < 3; i++) {
+      const read = await call("readCmpri", { operation: "pool.status" });
+      const result = await call("querySnapshot", { snapshotId: read.snapshotId, fields: ["closed", "reason", "revision"] });
+      assert.equal(result.matchedCount, 1);
+      observations.push(read.snapshotId, ...result.itemIds);
+      if (i === 0) {
+        const repeated = await call("querySnapshot", { snapshotId: read.snapshotId, fields: ["closed", "reason", "revision"] });
+        observations.push(...repeated.itemIds);
+      }
+    }
+    for (const date of ["2026-11-27", "2026-11-27", "2026-11-28"]) {
+      const log = await call("readCmpri", { operation: "pool.log", query: [{ name: "date", value: date }] });
+      const result = await call("querySnapshot", { snapshotId: log.snapshotId, path: "log" });
+      observations.push(log.snapshotId, ...result.itemIds);
+    }
+    return answer("Show each distinct pool observation.", observations, "table");
+  } });
+
+  const result = await f.run("Show pool status and two days of pool readings in a table.");
+  assert.equal(statusReads, 3, "every authorization and native read still runs");
+  assert.equal(result.items.length, 4);
+  assert.equal(result.table.rows.length, 4);
+  assert.deepEqual(plain(result.table.rows.map(row => row.cells.revision)), ["12", "13", null, null]);
+  assert.deepEqual(plain(result.table.rows.slice(2).map(row => row.cells.ph_am)), ["7.4", "7.4"]);
+  assert.ok(result.items.every(item => item.record?.kind === "module"));
+  assert.equal(result.context.native.reads.length, 6);
+});
+
 test("snapshot IDs are request-local and invalid snapshots cannot export or join unobserved data", async () => {
   let staleId;
   const operations = [operation("room_operations.read", "/api/room-operations", async () => Response.json({ rows: [{ room: "101" }] }))];
@@ -641,13 +679,17 @@ test("property clock requests answer from Central Time without calling Workers A
     "@/lib/server/ask-cmpri-model": { askWorkersConfig: () => { keyChecks++; return null; } },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}) },
   }, { TextDecoder, AbortSignal, Error, Date: FixedDate, Intl, process: { env: { SUPABASE_SERVICE_ROLE_KEY: "fixture-signing-secret" } } });
-  for (const [question, summary] of [
-    ["What time is it right now?", "It is 08:21 Central Time in Champaign."],
-    ["¿Qué hora es ahora?", "Son las 08:21, hora central de Champaign."],
+  for (const [question, expectedLanguage, summary, selectedLanguage] of [
+    ["What time is it right now?", "en", "It is 08:21 Central Time in Champaign."],
+    ["¿Qué hora es ahora?", "es", "Son las 08:21, hora central de Champaign."],
+    ["What time is it right now?", "es", "Son las 08:21, hora central de Champaign.", "es"],
+    ["¿Qué hora es ahora?", "en", "It is 08:21 Central Time in Champaign.", "en"],
   ]) {
-    const response = await handler.POST(request({ question }));
+    const response = await handler.POST(request({ question, language: selectedLanguage }));
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).summary, summary);
+    const result = await response.json();
+    assert.equal(result.summary, summary);
+    assert.equal(result.context.language, expectedLanguage);
   }
   assert.equal(keyChecks, 0);
   const roomQuestion = await handler.POST(request({ question: "What time is room 420 checking out?" }));
@@ -708,9 +750,15 @@ test("recent open work orders use a scoped rolling date filter and skip Workers 
   }
   assert.equal(reads.length, 1);
   assert.equal(keyChecks, 3, "other requests still check the existing Workers AI configuration");
+  const selectedSpanish = await handler.POST(request({ question, language: "es" }));
+  assert.equal(selectedSpanish.status, 200);
+  const spanishResult = await selectedSpanish.json();
+  assert.equal(spanishResult.context.language, "es");
+  assert.match(spanishResult.summary, /Se muestran .* órdenes abiertas/);
+  assert.equal(reads.length, 2);
   authorized = false;
   assert.equal((await handler.POST(request({ question }))).status, 401);
-  assert.equal(reads.length, 1);
+  assert.equal(reads.length, 2);
 });
 
 test("the exact reported PM year-end question bypasses Workers AI and returns the deterministic PM helper result", async () => {
