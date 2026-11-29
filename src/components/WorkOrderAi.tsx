@@ -77,11 +77,12 @@ export function WorkOrderAiDictation({ onTranscript, disabled, t, userId }: Pick
   const recorder = useRef<MediaRecorder | null>(null);
   const timer = useRef<number>(0);
   const latest = useRef(onTranscript);
+  const canAppend = useRef(!disabled);
   const active = useRef(false);
   const [recording, setRecording] = useState(false);
   const [starting, setStarting] = useState(false);
   const { busy, error, run } = useAiRequest();
-  useEffect(() => { latest.current = onTranscript; }, [onTranscript]);
+  useEffect(() => { latest.current = onTranscript; canAppend.current = !disabled; }, [disabled, onTranscript]);
   useEffect(() => {
     active.current = true;
     return () => {
@@ -129,6 +130,7 @@ export function WorkOrderAiDictation({ onTranscript, disabled, t, userId }: Pick
             const { text } = await response.json() as { text: string };
             if (signal.aborted) return;
             if (!text) throw new Error("No speech was recognized.");
+            if (!canAppend.current) throw new Error("Wait for the current save before adding dictated text.");
             latest.current(text);
           });
         };
@@ -186,18 +188,10 @@ export function WorkOrderAiExport({ stem, title, fields, t }: {
   </div>;
 }
 
-export function WorkOrderAiGuide({ issue, equipment, stem, disabled, t, language, userId }: Labels & {
-  issue: string; equipment?: string; stem: string; disabled: boolean;
-}) {
-  const context = JSON.stringify({ issue, equipment });
-  const [manual, setManual] = useState<{ filename: string; text: string }>();
-  const [generated, setGenerated] = useState<{ context: string; manualText?: string; guide: string }>();
+function WorkOrderGuideAudio({ guide, language, userId, t }: Labels & { guide: string }) {
   const [playing, setPlaying] = useState(false);
   const audio = useRef<{ element: HTMLAudioElement; url: string } | null>(null);
-  const upload = useAiRequest();
-  const generation = useAiRequest();
-  const speech = useAiRequest();
-  const source = generated?.context === context && generated.manualText === manual?.text ? generated : undefined;
+  const { busy, cancel, error, run } = useAiRequest();
 
   function releaseAudio() {
     const current = audio.current;
@@ -207,9 +201,8 @@ export function WorkOrderAiGuide({ issue, equipment, stem, disabled, t, language
     URL.revokeObjectURL(current.url);
   }
   useEffect(() => () => releaseAudio(), []);
-  useEffect(() => () => releaseAudio(), [source]);
 
-  async function readAloud(guide: string, signal: AbortSignal) {
+  async function readAloud(signal: AbortSignal) {
     const chunks = guide.match(/[\s\S]{1,1800}(?:\s|$)|[\s\S]{1,1800}/g) || [];
     for (const text of chunks) {
       const response = await postAi("speak", JSON.stringify({ text, language }), signal, userId, "application/json");
@@ -230,6 +223,28 @@ export function WorkOrderAiGuide({ issue, equipment, stem, disabled, t, language
       } finally { releaseAudio(); }
     }
   }
+
+  return <>
+    <button type="button" className={buttonClass} onClick={() => {
+      if (busy) { cancel(); releaseAudio(); setPlaying(false); return; }
+      void run(async signal => {
+        try { await readAloud(signal); }
+        finally { if (!signal.aborted) setPlaying(false); }
+      });
+    }}>{t(playing ? "Stop Audio" : busy ? "Cancel Audio" : "Read Aloud")}</button>
+    {error && <p role="alert" className="text-xs text-red-300">{t(error)}</p>}
+  </>;
+}
+
+export function WorkOrderAiGuide({ issue, equipment, stem, disabled, t, language, userId }: Labels & {
+  issue: string; equipment?: string; stem: string; disabled: boolean;
+}) {
+  const context = JSON.stringify({ issue, equipment });
+  const [manual, setManual] = useState<{ filename: string; text: string }>();
+  const [generated, setGenerated] = useState<{ context: string; manualText?: string; guide: string }>();
+  const upload = useAiRequest();
+  const generation = useAiRequest();
+  const source = generated?.context === context && generated.manualText === manual?.text ? generated : undefined;
 
   return (
     <section aria-label={t("AI Troubleshooting")} className="my-2 space-y-2 rounded-lg border border-slate-700 p-2">
@@ -264,18 +279,13 @@ export function WorkOrderAiGuide({ issue, equipment, stem, disabled, t, language
         })}>{t(generation.busy ? "Generating guide…" : "Generate Troubleshooting Guide")}</button>
       {source && <>
         <p className="whitespace-pre-wrap break-words text-sm text-slate-200">{source.guide}</p>
-        <button type="button" className={buttonClass} onClick={() => {
-          if (speech.busy || playing) { speech.cancel(); releaseAudio(); setPlaying(false); return; }
-          void speech.run(async signal => {
-            try { await readAloud(source.guide, signal); }
-            finally { setPlaying(false); }
-          });
-        }}>{t(playing ? "Stop Audio" : speech.busy ? "Preparing audio…" : "Read Aloud")}</button>
+        <WorkOrderGuideAudio key={JSON.stringify([context, manual?.filename, source.guide])}
+          guide={source.guide} language={language} userId={userId} t={t} />
         <WorkOrderAiExport stem={stem + "-troubleshooting"} title={t("Troubleshooting Guide")} t={t}
           fields={[[t("Issue"), issue], ...(equipment ? [[t("Equipment"), equipment] as [string, string]] : []),
             ...(manual ? [[t("Manual"), manual.filename] as [string, string]] : []), [t("Guide"), source.guide]]} />
       </>}
-      {[upload.error, generation.error, speech.error].filter(Boolean).map((message, index) => <p key={index} role="alert" className="text-xs text-red-300">{t(message)}</p>)}
+      {[upload.error, generation.error].filter(Boolean).map((message, index) => <p key={index} role="alert" className="text-xs text-red-300">{t(message)}</p>)}
     </section>
   );
 }

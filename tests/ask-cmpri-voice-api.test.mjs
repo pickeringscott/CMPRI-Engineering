@@ -79,7 +79,6 @@ test("voice validates OpenAI choices, SDP, history roles and request bounds befo
   assert.equal(h.calls.length, 0);
   assert.equal(voices.askOpenAIVoice("Kore"), "marin", "legacy stored selections migrate to a supported native voice");
   assert.equal(voices.askOpenAIVoice("cedar"), "cedar");
-  assert.equal(voices.askGeminiVoice("Kore"), "Kore", "legacy speech route remains compatible");
 });
 
 test("voice negotiates native audio and tools without exposing credentials or elevating chat history", async () => {

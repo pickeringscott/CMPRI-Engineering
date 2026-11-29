@@ -1,14 +1,14 @@
 import "server-only";
 import { NextRequest, NextResponse } from "next/server";
 import { requireUserAttempt } from "./auth";
-import { profileAllows } from "./roles";
+import { allows } from "./access";
 import { WorkersAiError, workersStatusError } from "./cloudflare-ai";
 
 export async function authorizeWorkOrderAi(request: NextRequest) {
   const auth = await requireUserAttempt(request);
   if (!auth.ok || auth.mcp) throw new WorkersAiError("Sign in to use work-order AI.", 401);
-  const profile = auth.principal.profile;
-  if (!profileAllows(profile, "submit") && !profileAllows(profile, "edit_tickets") && !profileAllows(profile, "review_tickets")) {
+  const { principal } = auth;
+  if (!allows(principal, "submit") && !allows(principal, "edit_tickets") && !allows(principal, "review_tickets")) {
     throw new WorkersAiError("Your account cannot use work-order AI.", 403);
   }
 }

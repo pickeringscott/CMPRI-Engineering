@@ -550,6 +550,7 @@ export default function WorkOrdersPage() {
   const [draftsLoaded, setDraftsLoaded] = useState(false);
   const draftRequestRef = useRef(0);
   const [activeDraftId, setActiveDraftId] = useState("");
+  const [aiFormVersion, setAiFormVersion] = useState(0);
   const [activeDraftRevision, setActiveDraftRevision] = useState<number | null>(null);
   const [draftBusy, setDraftBusy] = useState(false);
   const draftSaveInFlight = useRef<symbol | null>(null);
@@ -1110,6 +1111,7 @@ export default function WorkOrdersPage() {
       try { sessionStorage.removeItem(`cmpri:unconfirmed-draft:${draftIdentityScope.current}`); } catch {}
       setUnconfirmedCreationId("");
     }
+    setAiFormVersion(version => version + 1);
     setActiveDraftId(draft.id);
     setActiveDraftRevision(draft.revision);
     setLastSavedDraftKey(draftFieldsKey(draft));
@@ -1516,6 +1518,7 @@ export default function WorkOrdersPage() {
       setCreationRecoveryConflict(null);
       setCreationSubmissionUncertain(false);
     }
+    setAiFormVersion(version => version + 1);
     attachmentPendingUploads.current = null;
     acknowledgedCreation.current = undefined;
     setAttachmentRecoveryFailed(false);
@@ -2609,7 +2612,7 @@ export default function WorkOrdersPage() {
               )}
             </label>
 
-            <WorkOrderAiDictation key={cmpriSession?.user.id} t={tx} userId={cmpriSession?.user.id} disabled={loading}
+            <WorkOrderAiDictation key={`${cmpriSession?.user.id}:${aiFormVersion}`} t={tx} userId={cmpriSession?.user.id} disabled={loading}
               onTranscript={text => handleIssueChange([issue.trim(), text].filter(Boolean).join(" "))} />
 
             <div className="grid gap-2 md:grid-cols-3">
@@ -2687,9 +2690,9 @@ export default function WorkOrdersPage() {
               />
             </label>
 
-            {canChoosePriority && <WorkOrderAiPriority key={cmpriSession?.user.id} t={tx} language={isSpanish ? "es" : "en"} userId={cmpriSession?.user.id}
+            {canChoosePriority && <WorkOrderAiPriority key={`${cmpriSession?.user.id}:${aiFormVersion}`} t={tx} language={isSpanish ? "es" : "en"} userId={cmpriSession?.user.id}
               issue={issue} priority={priority} disabled={loading} onApply={value => { setManualPriority(true); setPriority(value); }} />}
-            {canViewTroubleshootingGuide && <WorkOrderAiGuide key={`${cmpriSession?.user.id}:${assetId}`} t={tx} language={isSpanish ? "es" : "en"}
+            {canViewTroubleshootingGuide && <WorkOrderAiGuide key={`${cmpriSession?.user.id}:${aiFormVersion}:${assetId}`} t={tx} language={isSpanish ? "es" : "en"}
               userId={cmpriSession?.user.id} issue={issue} equipment={selectedCreateAsset?.name} stem="work-order" disabled={loading} />}
 
             {canViewTroubleshootingGuide && (

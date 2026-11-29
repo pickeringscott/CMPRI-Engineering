@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as ai from 'ai';
-import * as googleSdk from '@ai-sdk/google';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import * as zod from 'zod';
 import { loadTs } from './helpers/load-ts.mjs';
 
@@ -16,25 +16,31 @@ const catalog = loadTs('src/lib/server/ask-cmpri-native-catalog.ts', {
 const nativeQuery = loadTs('src/lib/ask-cmpri/native-query.ts', { '@/lib/loyalty-tier': loadTs('src/lib/loyalty-tier.ts') }, { Error });
 const nativeContext = loadTs('src/lib/ask-cmpri/native-context.ts');
 const answer = { title: 'Provider boundary', summary: 'The recorded provider response was parsed.', itemIds: [], format: 'default' };
-const providerResponse = parts => new Response(JSON.stringify({
-  candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP', index: 0 }],
-  usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 10, totalTokenCount: 30 }, modelVersion: 'gemini-provider-fixture',
-}), { status: 200, headers: { 'content-type': 'application/json' } });
-
-/** Actual SDK, Google provider and CMPRI schemas; only HTTP and native data/auth edges are substituted. */
+const providerResponse = parts => {
+  const call = parts.find(part => part.functionCall)?.functionCall;
+  return Response.json({
+    id: 'fixture-response', created: 1, model: 'workers-fixture',
+    choices: [{ index: 0, finish_reason: call ? 'tool_calls' : 'stop', message: {
+      role: 'assistant', content: parts.find(part => part.text)?.text ?? null,
+      ...(call ? { tool_calls: [{ id: 'fixture-call', type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }] } : {}),
+    } }],
+    usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
+  });
+};
 function fixture(respond = () => providerResponse([{ text: JSON.stringify(answer) }])) {
   const requests = [], nativeCalls = [];
   const unexpected = () => { throw new Error('Unexpected native edge'); };
   const dependencies = {
     'server-only': {}, 'node:crypto': { createHash }, ai, zod,
-    '@ai-sdk/google': { ...googleSdk, createGoogleGenerativeAI(options) {
-      assert.equal(options.apiKey, 'not-a-real-provider-key');
-      return googleSdk.createGoogleGenerativeAI({ ...options, fetch: async (url, init) => {
-        const call = { url: String(url), body: JSON.parse(init.body), headers: new Headers(init.headers) };
-        requests.push(call);
-        return respond(call, requests.length);
-      } });
+    './ask-cmpri-provider': { askWorkersModel(model = '@cf/zai-org/glm-4.7-flash') {
+      return createOpenAICompatible({ name: 'workers-ai', apiKey: 'not-a-real-provider-key', baseURL: 'https://fixture.invalid/ai/v1',
+        supportsStructuredOutputs: true, fetch: async (url, init) => {
+          const call = { url: String(url), body: JSON.parse(init.body), headers: new Headers(init.headers) };
+          requests.push(call);
+          return respond(call, requests.length);
+        } }).chatModel(model);
     } },
+    './cloudflare-ai': { TROUBLESHOOT_MODEL: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' },
     '@/lib/ask-cmpri/native-query': nativeQuery,
     '@/lib/ask-cmpri/native-context': nativeContext,
     './ask-cmpri-native-catalog': catalog,
@@ -48,7 +54,7 @@ function fixture(respond = () => providerResponse([{ text: JSON.stringify(answer
       },
     },
     './ask-cmpri-pm': { readAskPm: unexpected },
-    './ask-cmpri-gemini': { askGeminiKey: () => 'not-a-real-provider-key', publicAskQuery: unexpected, searchPublicAsk: unexpected },
+    './ask-cmpri-model': { askWorkersConfig: () => 'not-a-real-provider-key', publicAskQuery: unexpected, searchPublicAsk: unexpected },
     './ask-cmpri-public-search': { searchAskVendorDocuments: unexpected },
     './ask-cmpri-public-document': { askPublicDocumentUrl: value => new URL(value) },
     './ask-cmpri-vendor-document': { loadAskVendorAsset: unexpected, prepareAskVendorDocument: unexpected, readAskVendorEvidence: unexpected, reviewAskVendorDocument: unexpected },
@@ -69,17 +75,17 @@ function fixture(respond = () => providerResponse([{ text: JSON.stringify(answer
 
 const unavailable = () => new Response(JSON.stringify({ error: { code: 503, status: 'UNAVAILABLE', message: 'Service unavailable' } }), { status: 503, headers: { 'content-type': 'application/json' } });
 
-test('the first Gemini 503 makes one fallback request with the same authorized tool contract', async () => {
+test('the first Workers AI 503 makes one fallback request with the same authorized tool contract', async () => {
   const h = fixture((_request, count) => count === 1 ? unavailable() : providerResponse([{ text: JSON.stringify(answer) }]));
   const result = await h.run('What is CMPRI Engineering?');
   assert.equal(result.summary, answer.summary);
   assert.equal(h.nativeCalls.length, 0);
   assert.equal(h.requests.length, 2);
-  assert.match(h.requests[0].url, /\/models\/gemini-3\.6-flash:generateContent$/);
-  assert.match(h.requests[1].url, /\/models\/gemini-3\.5-flash-lite:generateContent$/);
-  assert.deepEqual(h.requests[0].body.contents, h.requests[1].body.contents);
+  assert.equal(h.requests[0].body.model, '@cf/zai-org/glm-4.7-flash');
+  assert.equal(h.requests[1].body.model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+  assert.deepEqual(h.requests[0].body.messages, h.requests[1].body.messages);
   assert.deepEqual(h.requests[0].body.tools, h.requests[1].body.tools);
-  assert.deepEqual(h.requests[0].body.generationConfig.responseJsonSchema, h.requests[1].body.generationConfig.responseJsonSchema);
+  assert.deepEqual(h.requests[0].body.response_format, h.requests[1].body.response_format);
 });
 
 test('two unavailable provider responses stop after the single fallback', async () => {
@@ -99,10 +105,10 @@ for (const status of [400, 401, 429]) {
 
 test('a 503 after a completed discovery tool must not restart the agent or switch models', async () => {
   const h = fixture((_request, count) => count === 1
-    ? providerResponse([{ functionCall: { name: 'discoverOperations', args: { query: 'room' } }, thoughtSignature: 'fixture-thought-1' }])
+    ? providerResponse([{ functionCall: { name: 'discoverOperations', args: { query: 'room' } } }])
     : unavailable());
   await assert.rejects(h.run(), error => error.statusCode === 503);
   assert.equal(h.requests.length, 2);
-  assert.ok(h.requests.every(request => /\/models\/gemini-3\.6-flash:generateContent$/.test(request.url)));
+  assert.ok(h.requests.every(request => request.body.model === '@cf/zai-org/glm-4.7-flash'));
   assert.equal(h.nativeCalls.length, 0);
 });

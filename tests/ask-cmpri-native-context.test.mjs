@@ -31,7 +31,7 @@ function handlerFixture({ confirmationResult, documents, files } = {}) {
     "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { askContextSchema, askPermittedSources: () => ["cmpri"],
       readAskSources: () => assert.fail("Native follow-ups must not read the legacy source projection") },
-    "@/lib/server/ask-cmpri-gemini": { askGeminiKey: () => "fixture-only", planAsk: async (_question, previous) => {
+    "@/lib/server/ask-cmpri-model": { askWorkersConfig: () => "fixture-only", planAsk: async (_question, previous) => {
       plannerCalls++; plannedPrevious.push(previous); return { sources: ["cmpri"], followUp: false };
     } },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}),

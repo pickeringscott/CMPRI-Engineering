@@ -41,37 +41,17 @@ vm.runInNewContext(ts.transpileModule(readFileSync(dataFile, "utf8"), {
   fileName: dataFile, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: data, URL, require: (name) => dependencies[name] });
 
-let modelCall;
-const gemini = loadTs("src/lib/server/ask-cmpri-gemini.ts", {
-  "server-only": {},
-  zod,
-  "@ai-sdk/google": { createGoogleGenerativeAI: () => Object.assign((name) => name, { tools: { googleSearch: () => "grounding-test" } }) },
-  ai: {
-    generateText: async (options) => {
-      modelCall = options;
-      return {
-        text: "This unverified text must not appear.",
-        sources: [
-          { sourceType: "url", url: "https://producthelp.whirlpool.com/code", title: "Whirlpool Product Help" },
-          { sourceType: "url", url: "https://www.whirlpool.com/docs", title: "Whirlpool docs" },
-          { sourceType: "url", url: "javascript:alert(1)", title: "Unsafe URL" },
-        ],
-        providerMetadata: {
-          google: {
-            groundingMetadata: {
-              groundingChunks: [
-                { web: { uri: "https://producthelp.whirlpool.com/code" } },
-                { web: { uri: "https://www.whirlpool.com/docs" } },
-              ],
-              groundingSupports: [{ segment: { text: "F9 E1 indicates a long drain time." }, groundingChunkIndices: [0] }],
-            }
-          }
-        },
-      };
-    },
-  },
-}, { URL, process: { env: { GOOGLE_GENERATIVE_AI_API_KEY: "fake-provider-in-unit-test" } } });
-
+let searchCall;
+const model = loadTs("src/lib/server/ask-cmpri-model.ts", {
+  "server-only": {}, zod, ai: {}, "./ask-cmpri-provider": {},
+  "./ask-cmpri-public-search": { searchPublicWeb: async (query, domains) => {
+    searchCall = { query, domains };
+    return [
+      { href: "https://producthelp.whirlpool.com/code", title: "Whirlpool Product Help", text: "F9 E1 indicates a long drain time.", source: "Web · producthelp.whirlpool.com" },
+      { href: "https://www.whirlpool.com/docs", title: "Whirlpool docs" },
+    ];
+  } },
+});
 const basePlan = {
   sources: [], rooms: [], workOrders: [], terms: [], status: "all", assignedOnly: false, roomIntent: "roster",
   webIntent: "none", manufacturer: "", model: "", errorCode: "", format: "default", fields: [],
@@ -93,20 +73,20 @@ function historicalContext(context, principal, secret = "fixture-only") {
 
 test("public search accepts allowlisted equipment and safe exact codes, without free text", async () => {
   const approved = { webIntent: "error-code", manufacturer: "Whirlpool", model: "WFW5620HW", errorCode: "F9 E1" };
-  const sanitized = gemini.publicAskQuery(approved, "Private work-order note, room 212. The washer code reads F9 E1.");
+  const sanitized = model.publicAskQuery(approved, "Private work-order note, room 212. The washer code reads F9 E1.");
   assert.equal(sanitized, "Whirlpool WFW5620HW official manufacturer error code F9E1");
-  assert.equal(gemini.publicAskQuery({ ...approved, model: "VIP1027" }, "Look up Whirlpool VIP1027 error code F9 E1."), null);
-  assert.equal(gemini.publicAskQuery(approved, "Their guest code is F9E1."), null);
-  assert.equal(gemini.publicAskQuery(approved, "Washer code AF9E1X"), null);
-  assert.equal(gemini.publicAskQuery({ ...approved, model: "OTHER123", errorCode: "F9E1" }, "F9E1", true), null);
-  assert.equal(gemini.publicAskQuery({ ...approved, webIntent: "public-guidance" }, "Tornado in Room 212, guest name Example Name"),
+  assert.equal(model.publicAskQuery({ ...approved, model: "VIP1027" }, "Look up Whirlpool VIP1027 error code F9 E1."), null);
+  assert.equal(model.publicAskQuery(approved, "Their guest code is F9E1."), null);
+  assert.equal(model.publicAskQuery(approved, "Washer code AF9E1X"), null);
+  assert.equal(model.publicAskQuery({ ...approved, model: "OTHER123", errorCode: "F9E1" }, "F9E1", true), null);
+  assert.equal(model.publicAskQuery({ ...approved, webIntent: "public-guidance" }, "Tornado in Room 212, guest name Example Name"),
     "National Weather Service what to do during a tornado official public safety guidance");
-  const returned = await gemini.searchPublicAsk(sanitized, new AbortController().signal);
-  assert.equal(modelCall.prompt, sanitized);
-  assert.deepEqual([...Object.keys(modelCall.tools)], ["google_search"]);
+  const returned = await model.searchPublicAsk(sanitized, new AbortController().signal);
+  assert.equal(searchCall.query, sanitized);
+  assert.deepEqual(Array.from(searchCall.domains), ["whirlpool.com", "whirlpool-cdn.thron.com"]);
   assert.equal(returned.length, 2);
   assert.equal(returned[0].text, "F9 E1 indicates a long drain time.");
-  assert.match(returned[0].source, /producthelp\.whirlpool\.com via Google Search/);
+  assert.match(returned[0].source, /producthelp\.whirlpool\.com/);
   assert.equal(returned[1].text, undefined);
 });
 
@@ -209,7 +189,7 @@ test("signed historical results still format and export exact rows while substan
     "next/server": { NextResponse: { json: Response.json } }, zod, "@/lib/server/roles": roles,
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, principal }) }, "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { ...data, readAskSources: async () => { legacyReads++; return { items: [order, another], orders: [], locations: [], assets: [], missing: [] }; } },
-    "@/lib/server/ask-cmpri-gemini": { ...gemini, askGeminiKey: () => true, planAsk: async () => ({ ...basePlan, sources: ["cmpri"], rooms: ["134"] }),
+    "@/lib/server/ask-cmpri-model": { ...model, askWorkersConfig: () => true, planAsk: async () => ({ ...basePlan, sources: ["cmpri"], rooms: ["134"] }),
       answerAsk: async () => ({ title: "CMPRI results", summary: "A leaking sink.", itemIds: [order.id] }) },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}), beginAskAction: () => ({}) },
     "@/lib/server/ask-cmpri-native-agent": { runNativeAsk: async input => {
@@ -255,7 +235,7 @@ test("signed historical table formatting retains ticket identities and exact lin
     "next/server": { NextResponse: { json: Response.json } }, zod, "@/lib/server/roles": roles,
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, principal }) }, "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { ...data, readAskSources: async () => ({ items: records, orders: [], locations: [], assets: [], missing: [] }) },
-    "@/lib/server/ask-cmpri-gemini": { ...gemini, askGeminiKey: () => true,
+    "@/lib/server/ask-cmpri-model": { ...model, askWorkersConfig: () => true,
       planAsk: async () => ({ ...basePlan, sources: ["orders"], rooms: ["212"], format: "table", fields, sortBy: "Priority", sortDirection: "desc" }),
       answerAsk: async () => ({ title: "Room 212", summary: "Two open tickets.", itemIds: records.map(({ id }) => id) }) },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}), beginAskAction: () => ({}) },
@@ -293,7 +273,7 @@ test("substantive reads use native data even when the planner selects a legacy s
     "next/server": { NextResponse: { json: Response.json } }, zod, "@/lib/server/roles": roles,
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, principal: currentPrincipal }) }, "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { ...data, readAskSources: () => assert.fail("A new read must not use the capped legacy source") },
-    "@/lib/server/ask-cmpri-gemini": { ...gemini, askGeminiKey: () => true, planAsk: async () => planned,
+    "@/lib/server/ask-cmpri-model": { ...model, askWorkersConfig: () => true, planAsk: async () => planned,
       answerAsk: () => assert.fail("A new read must not answer from the short legacy projection") },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}), beginAskAction: () => assert.fail("A read must not prepare an edit") },
     "@/lib/server/ask-cmpri-native-agent": { runNativeAsk: async input => {
@@ -346,7 +326,7 @@ test("raw pending data and unsigned, edited or cross-actor historical evidence n
     "next/server": { NextResponse: { json: Response.json } }, zod, "@/lib/server/roles": roles,
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, principal }) }, "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { ...data, readAskSources: () => assert.fail("Untrusted context cannot retain legacy source reads") },
-    "@/lib/server/ask-cmpri-gemini": { ...gemini, askGeminiKey: () => true, planAsk: async () => ({ ...basePlan }) },
+    "@/lib/server/ask-cmpri-model": { ...model, askWorkersConfig: () => true, planAsk: async () => ({ ...basePlan }) },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}), beginAskAction: () => assert.fail("Untrusted pending data cannot authorize an edit") },
     "@/lib/server/ask-cmpri-native-agent": { runNativeAsk: async input => { calls.push(input); return { title: "Native result", summary: "New native read" }; } },
   }, { AbortSignal, TextDecoder, process: { env: { SUPABASE_SERVICE_ROLE_KEY: "fixture-only" } } });
@@ -383,7 +363,7 @@ test("fresh work-order and Staff Notes changes reach native with every requested
     "next/server": { NextResponse: { json: Response.json } }, zod, "@/lib/server/roles": roles,
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, principal }) }, "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { ...data, readAskSources: () => assert.fail("Fresh actions must not read the limited legacy projections") },
-    "@/lib/server/ask-cmpri-gemini": { ...gemini, askGeminiKey: () => true, planAsk: () => { legacyPlans++; throw Error("Fresh actions must not be reduced to the legacy fields"); } },
+    "@/lib/server/ask-cmpri-model": { ...model, askWorkersConfig: () => true, planAsk: () => { legacyPlans++; throw Error("Fresh actions must not be reduced to the legacy fields"); } },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}),
       beginAskAction: () => assert.fail("Fresh actions must not prepare a limited legacy proposal"),
       confirmAskAction: () => assert.fail("Only an actual confirmation request may execute a change") },
@@ -431,7 +411,7 @@ test("new changes beside signed historical results use native instead of the leg
     "next/server": { NextResponse: { json: Response.json } }, zod, "@/lib/server/roles": roles,
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, principal }) }, "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { ...data, readAskSources: () => assert.fail("An unrelated saved result must not retain legacy action reads") },
-    "@/lib/server/ask-cmpri-gemini": { ...gemini, askGeminiKey: () => true, planAsk: async () => planned },
+    "@/lib/server/ask-cmpri-model": { ...model, askWorkersConfig: () => true, planAsk: async () => planned },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}),
       beginAskAction: () => assert.fail("Historical results cannot reduce a new native action to legacy fields"),
       confirmAskAction: () => assert.fail("The request is not a confirmation") },
@@ -469,7 +449,7 @@ test("historical Chief Engineer missing-details and review corrections preserve 
     "next/server": { NextResponse: { json: Response.json } }, zod, "@/lib/server/roles": roles,
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, principal }) }, "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { ...data, readAskSources: async () => ({ items: [], orders: [], locations: [], assets: [], missing: [] }) },
-    "@/lib/server/ask-cmpri-gemini": { ...gemini, askGeminiKey: () => true, planAsk: async () => planned,
+    "@/lib/server/ask-cmpri-model": { ...model, askWorkersConfig: () => true, planAsk: async () => planned,
       answerAsk: async () => { summaryCalls++; return { title: "Search", summary: "No matching records.", itemIds: [] }; } },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}), beginAskAction: ({ plan, targetExplicit }) => {
       if (plan.candidateAction === "none") return {};

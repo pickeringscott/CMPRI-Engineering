@@ -6,31 +6,28 @@ import { loadTs } from "./helpers/load-ts.mjs";
 const assetId = "7cb6ebce-9988-4374-b9fd-c6c99bfbd97b";
 const otherAsset = "619dd91e-f333-4b7a-9982-d456c8be8c6c";
 const original = "https://docs.vendorco.com/support/manual.pdf";
-const redirected = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/fixture";
 const document = loadTs("src/lib/server/ask-cmpri-public-document.ts", { "server-only": {} }, { URL, AbortSignal });
-const source = url => ({ sourceType: "url", url, title: "Original equipment support" });
+const source = url => ({ url, title: "Original equipment support" });
 const plain = value => JSON.parse(JSON.stringify(value));
 class NativeRequest extends Request { get nextUrl() { return new URL(this.url); } }
 
 function fixture() {
-  const calls = [], nativeReads = [], redirects = [];
+  const calls = [], nativeReads = [];
   const state = {
     assets: [{ id: assetId, manufacturer: "Friedrich", model_number: "PZE09K3SB", model_family: "PTAC", serial_number: "PRIVATE-SERIAL-123",
       name: "Private asset name", room: "212", issue: "Guest Jane saw F3E1", guest: "Jane", notes: "Private property maintenance note" }],
     status: 200, error: undefined, afterRead: undefined,
-    result: { sources: [source(original)], providerMetadata: { google: { groundingMetadata: {
-      groundingChunks: [{ web: { uri: original } }], groundingSupports: [{ groundingChunkIndices: [0], segment: { text: "The actual source supplies equipment support." } }],
-    } } } },
+    result: { sources: [{ ...source(original), description: "The actual source supplies equipment support." }] },
   };
   const transport = loadTs("src/lib/server/ask-cmpri-public-search.ts", {
-    "server-only": {},
-    "./ask-cmpri-gemini": { askGeminiKey: () => "fixture-google-key" },
-    "./ask-cmpri-public-document": document,
-    "@ai-sdk/google": { createGoogleGenerativeAI: () => Object.assign(model => model, { tools: { googleSearch: () => "actual-grounding-tool" } }) },
-    ai: { generateText: async options => { calls.push(options); if (state.error) throw state.error; return state.result; } },
+    "server-only": {}, "./ask-cmpri-public-document": document,
   }, {
-    URL, AbortSignal, process: { env: { CMPRI_GEMINI_MODEL: "fixture-model" } },
-    fetch: async (url, options) => { redirects.push({ url: String(url), options }); return new Response(null, { status: 302, headers: { location: original } }); },
+    URL, AbortSignal, process: { env: { BRAVE_SEARCH_API_KEY: "fixture-key" } },
+    fetch: async (url, options) => {
+      calls.push({ prompt: url.searchParams.get("q"), options });
+      if (state.error) throw state.error;
+      return Response.json({ web: { results: state.result.sources } });
+    },
   });
   const native = loadTs("src/lib/server/ask-cmpri-native-equipment-search.ts", {
     "server-only": {}, zod, "next/server": { NextRequest: NativeRequest },
@@ -47,7 +44,7 @@ function fixture() {
   const run = (params, userTurns = [], extra = {}) => native.searchAskNativeEquipment(request, params, {
     userTurns, signal: new AbortController().signal, ...extra,
   });
-  return { calls, nativeReads, redirects, state, run };
+  return { calls, nativeReads, state, run };
 }
 
 test("arbitrary real manufacturer/model formats use fixed public queries without legacy whitelists", async () => {
@@ -132,26 +129,15 @@ test("guest, reservation, room and serial labels do not become equipment error c
   assert.equal(f.calls.length, 0);
 });
 
-test("only retrieved public URL sources and source-matched grounded text survive", async () => {
-  const f = fixture(), fabricated = "https://vendorco.com/fabricated.pdf";
-  f.state.result = {
-    text: `Invented diagnosis and URL: ${fabricated}`,
-    sources: [source(redirected), source("http://vendorco.com/insecure"), source("https://127.0.0.1/private"), source("https://user:password@vendorco.com/private"), { sourceType: "document", url: fabricated }],
-    providerMetadata: { google: { groundingMetadataPerRequest: [{
-      groundingChunks: [{ web: { uri: redirected } }, { web: { uri: fabricated } }],
-      groundingSupports: [{ supportChunkIndices: [0], segment_text: "Actual source support." }, { supportChunkIndices: [1], segment_text: "Ungrounded invented diagnosis." }],
-    }] } },
-  };
+test("only retrieved public URLs and their search excerpts become evidence", async () => {
+  const f = fixture();
+  f.state.result = { sources: [{ ...source(original), description: "Actual source support." },
+    source("http://vendorco.com/insecure"), source("https://127.0.0.1/private"), source("https://user:password@vendorco.com/private")] };
   const answer = await f.run({ assetId, intent: "manufacturer" });
   assert.deepEqual(plain(answer.items.map(item => item.href)), [original]);
   assert.equal(answer.items[0].text, "Actual source support.");
-  assert.doesNotMatch(JSON.stringify(answer), /fabricated|Invented|Ungrounded|127\.0\.0|password/);
-  assert.equal(f.redirects.length, 1);
-  assert.equal(f.redirects[0].url, redirected);
-  assert.equal(f.redirects[0].options.method, "HEAD");
-  assert.equal(f.redirects[0].options.redirect, "manual");
-  assert.equal(f.redirects[0].options.credentials, "omit");
-  assert.equal(f.redirects[0].options.headers, undefined);
+  assert.doesNotMatch(JSON.stringify(answer), /127\.0\.0|password/);
+  assert.equal(f.calls.length, 1);
 });
 
 test("a vendor restriction needs observed public URL provenance and sends only the hostname", async () => {

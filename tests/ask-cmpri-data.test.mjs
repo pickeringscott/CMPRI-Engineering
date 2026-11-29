@@ -135,14 +135,15 @@ test("all six exact assets retain attached PDFs even during documentation revisi
 
 test("answer evidence includes record and document actions while omitting signed or private URLs", async () => {
   let call;
-  const gemini = loadTs("src/lib/server/ask-cmpri-gemini.ts", {
+  const model = loadTs("src/lib/server/ask-cmpri-model.ts", {
     "server-only": {}, zod,
-    "@ai-sdk/google": { createGoogleGenerativeAI: () => (name) => name },
+    "./ask-cmpri-provider": { askWorkersModel: () => "fixture-model" },
+    "./ask-cmpri-public-search": {},
     ai: { Output: { object: (value) => value }, generateText: async (options) => { call = options; return { output: {} }; } },
-  }, { URL, process: { env: { GOOGLE_GENERATIVE_AI_API_KEY: "fixture-key" } } });
-  assert.ok(gemini.planSchema.safeParse({ ...basePlan, sources: ["inventory"] }).success);
+  }, { URL, process: { env: { CLOUDFLARE_API_TOKEN: "fixture-key" } } });
+  assert.ok(model.planSchema.safeParse({ ...basePlan, sources: ["inventory"] }).success);
   assert.ok(loadData().askContextSchema.safeParse({ sources: ["inventory"], pending: { field: "create", needs: "review" } }).success);
-  await gemini.answerAsk({ question: "Show ticket and manual links", language: "en", chief: true, missing: [], signal: new AbortController().signal, items: [{
+  await model.answerAsk({ question: "Show ticket and manual links", language: "en", chief: true, missing: [], signal: new AbortController().signal, items: [{
     id: "order:" + id(1), title: "WO#1042", source: "CMPRI · Work orders", sourceType: "internal",
     record: { kind: "order", id: id(1), label: "WO#1042" },
     links: [{ kind: "file", id: id(300), assetId: id(10), label: "Navien NPE Parts List.pdf" }],

@@ -97,7 +97,7 @@ function routeFixture({ generate, loadError, response } = {}) {
     "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { askContextSchema: zod.z.object({}).passthrough(),
       readAskSources: () => assert.fail("A failed fresh request must not use legacy reads") },
-    "@/lib/server/ask-cmpri-gemini": { askGeminiKey: () => "fixture-key",
+    "@/lib/server/ask-cmpri-model": { askWorkersConfig: () => "fixture-key",
       planAsk: () => assert.fail("A fresh request must not use the legacy planner") },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}),
       beginAskAction: () => assert.fail("A failed request must not create a legacy action"),

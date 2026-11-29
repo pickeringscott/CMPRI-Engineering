@@ -72,7 +72,7 @@ function helpFixture() {
 function agentFixture(f, script) {
   const agent = loadServer("src/lib/server/ask-cmpri-native-agent.ts", {
     "server-only": {}, "node:crypto": { createHash }, zod,
-    "@ai-sdk/google": { createGoogleGenerativeAI: () => model => ({ model }) },
+    "./ask-cmpri-provider": { askWorkersModel: model => ({ model }) }, "./cloudflare-ai": {},
     ai: {
       tool: value => value, Output: { object: value => value }, isStepCount: value => value, hasToolCall: value => value,
       wrapLanguageModel: ({ model }) => model,
@@ -90,7 +90,7 @@ function agentFixture(f, script) {
     "@/lib/ask-cmpri/native-query": query,
     "@/lib/ask-cmpri/native-context": loadTs("src/lib/ask-cmpri/native-context.ts"),
     "./ask-cmpri-native-catalog": f.catalog, "./ask-cmpri-native": f.native,
-    "./ask-cmpri-pm": {}, "./ask-cmpri-gemini": { askGeminiKey: () => "fixture-key" },
+    "./ask-cmpri-pm": {}, "./ask-cmpri-model": { askWorkersConfig: () => "fixture-key" },
     "./ask-cmpri-public-document": {}, "./ask-cmpri-public-search": {}, "./ask-cmpri-vendor-document": {},
   }, { Date, Intl, Error, AbortSignal, process: { env: {} } });
   return question => agent.runNativeAsk({ request: request({ question }), auth: { ok: true, mcp: false, principal }, question,
@@ -276,7 +276,7 @@ test("fresh Room Ranker, Weather and Airport questions bypass legacy planning in
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, mcp: false, principal }) },
     "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { askContextSchema: zod.z.object({}).passthrough(), askPermittedSources: () => ["roomRank"] },
-    "@/lib/server/ask-cmpri-gemini": { askGeminiKey: () => "fixture-key", planAsk: async () => { planned++; throw Error("A fresh native domain reached the legacy planner"); } },
+    "@/lib/server/ask-cmpri-model": { askWorkersConfig: () => "fixture-key", planAsk: async () => { planned++; throw Error("A fresh native domain reached the legacy planner"); } },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}) },
     "@/lib/server/ask-cmpri-native-agent": { runNativeAsk: async input => {
       nativeQuestions.push(input.question); return { title: "Native result", summary: input.question, context: { native: { summary: input.question } } };

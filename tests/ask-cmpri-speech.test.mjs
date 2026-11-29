@@ -5,7 +5,6 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { loadTs } from "./helpers/load-ts.mjs";
 
-const voices = loadTs("src/lib/ask-cmpri/voices.ts");
 const roles = loadTs("src/lib/server/roles.ts");
 const wav = Buffer.alloc(46);
 wav.write("RIFF"); wav.writeUInt32LE(38, 4); wav.write("WAVE", 8); wav.write("fmt ", 12);
@@ -15,69 +14,68 @@ wav.write("data", 36); wav.writeUInt32LE(2, 40);
 
 function speechFixture() {
   const calls = [];
-  const settings = { auth: { ok: true, mcp: false, principal: { profile: { role: "chief_engineer" } } }, key: "fixture-server-key", status: 200, audio: wav.toString("base64") };
-  class NextResponse extends Response { static json = Response.json; }
-  const route = loadTs("src/app/api/ask-cmpri/speech/route.ts", {
-    "next/server": { NextResponse }, zod: { z }, "@/lib/ask-cmpri/voices": voices,
-    "@/lib/server/ask-cmpri-gemini": { askGeminiKey: () => settings.key },
-    "@/lib/server/auth": { requireUserAttempt: async () => settings.auth },
-    "@/lib/server/roles": roles,
-  }, {
-    AbortSignal, TextDecoder, process: { env: {} },
+  const env = { CLOUDFLARE_ACCOUNT_ID: "fixture-account", CLOUDFLARE_API_TOKEN: "fixture-server-key" };
+  const settings = { auth: { ok: true, mcp: false, principal: { profile: { role: "chief_engineer" } } }, status: 200, format: "audio/mpeg" };
+  const auth = { requireUserAttempt: async () => settings.auth };
+  const workers = loadTs("src/lib/server/cloudflare-ai.ts", { "server-only": {}, openai: {} }, {
+    process: { env }, Response, AbortSignal,
     fetch: async (url, options) => {
       calls.push({ url, options, body: JSON.parse(options.body) });
-      return Response.json(settings.status === 200
-        ? { steps: [{ type: "model_output", content: [{ type: "audio", data: settings.audio }] }] }
-        : { error: "Do not expose fixture-server-key" }, { status: settings.status });
+      return new Response(settings.status === 200 ? wav : "fixture-server-key", {
+        status: settings.status, headers: { "content-type": settings.format },
+      });
     },
   });
-  return { settings, calls, send: body => route.POST(new Request("https://cmpri.test/api/ask-cmpri/speech", { method: "POST", body: JSON.stringify(body) })) };
+  const request = loadTs("src/lib/server/work-order-ai-request.ts", {
+    "server-only": {}, "next/server": { NextResponse: Response },
+    "./auth": auth, "./access": {}, "./cloudflare-ai": workers,
+  }, { TextDecoder, Uint8Array });
+  const route = loadTs("src/app/api/ask-cmpri/speech/route.ts", {
+    zod: { z }, "@/lib/server/auth": auth, "@/lib/server/roles": roles,
+    "@/lib/server/cloudflare-ai": workers, "@/lib/server/work-order-ai-request": request,
+  });
+  return { settings, calls, env, send: body => route.POST(new Request("https://cmpri.test/api/ask-cmpri/speech", { method: "POST", body: JSON.stringify(body) })) };
 }
 
-test("speech authenticates before generation and rejects non-Gemini voices", async () => {
+test("speech authenticates before making any provider request and validates the text limit", async () => {
   const h = speechFixture();
   h.settings.auth = { ok: false };
-  assert.equal((await h.send({ text: "Reply", voice: "Kore" })).status, 401);
+  assert.equal((await h.send({ text: "Reply" })).status, 401);
   h.settings.auth = { ok: true, mcp: true };
-  assert.equal((await h.send({ text: "Reply", voice: "Kore" })).status, 401);
+  assert.equal((await h.send({ text: "Reply" })).status, 401);
   h.settings.auth = { ok: true, mcp: false, principal: { profile: { role: "system_admin" } } };
-  assert.equal((await h.send({ text: "Reply", voice: "Kore" })).status, 403);
+  assert.equal((await h.send({ text: "Reply" })).status, 403);
   h.settings.auth.principal.profile.role = "chief_engineer";
-  assert.equal((await h.send({ text: "Reply", voice: "Browser voice" })).status, 400);
-  assert.equal((await h.send({ text: "x".repeat(5001), voice: "Kore" })).status, 400);
+  assert.equal((await h.send({ text: "x".repeat(2001) })).status, 400);
   assert.equal(h.calls.length, 0);
 });
 
-test("selected Gemini voice generates private WAV audio from the exact reply", async () => {
+test("Spanish speech sends the exact reply and returns private audio", async () => {
   const h = speechFixture();
-  const response = await h.send({ text: "Quedan cuatro PMs.", voice: "Aoede", language: "es" });
+  const response = await h.send({ text: "Quedan cuatro PMs.", language: "es" });
   assert.equal(response.status, 200);
-  assert.equal(response.headers.get("content-type"), "audio/wav");
+  assert.equal(response.headers.get("content-type"), "audio/mpeg");
   assert.equal(response.headers.get("cache-control"), "private, no-store");
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), wav);
   assert.equal(h.calls.length, 1);
-  assert.equal(h.calls[0].url, "https://generativelanguage.googleapis.com/v1beta/interactions");
-  assert.equal(h.calls[0].options.headers["x-goog-api-key"], "fixture-server-key");
-  assert.equal(h.calls[0].body.model, "gemini-3.8-flash-lite-tts");
-  assert.equal(h.calls[0].body.store, false);
-  assert.equal(h.calls[0].body.input[0].content[0].text, "Quedan cuatro PMs.");
-  assert.deepEqual(h.calls[0].body.generation_config.speech_config, [{ voice: "Aoede" }]);
+  assert.match(h.calls[0].url, /fixture-account\/ai\/run\/@cf\/deepgram\/aura-2-es$/);
+  assert.equal(h.calls[0].options.headers.Authorization, "Bearer fixture-server-key");
+  assert.equal(h.calls[0].body.text, "Quedan cuatro PMs.");
 });
 
-test("speech failures and malformed audio remain explicit without exposing upstream data", async () => {
+test("speech failures remain explicit without exposing upstream data", async () => {
   const h = speechFixture();
-  h.settings.key = null;
-  assert.equal((await h.send({ text: "Reply", voice: "Kore" })).status, 503);
+  delete h.env.CLOUDFLARE_API_TOKEN;
+  assert.equal((await h.send({ text: "Reply" })).status, 503);
   assert.equal(h.calls.length, 0);
-  h.settings.key = "fixture-server-key";
+  h.env.CLOUDFLARE_API_TOKEN = "fixture-server-key";
   h.settings.status = 403;
-  let response = await h.send({ text: "Reply", voice: "Kore" });
-  assert.equal(response.status, 502);
+  const response = await h.send({ text: "Reply" });
+  assert.equal(response.status, 503);
   assert.doesNotMatch(await response.text(), /fixture-server-key/);
   h.settings.status = 200;
-  h.settings.audio = Buffer.from("not audio").toString("base64");
-  response = await h.send({ text: "Reply", voice: "Kore" });
-  assert.equal(response.status, 502);
+  h.settings.format = "application/json";
+  assert.equal((await h.send({ text: "Reply" })).status, 502);
 });
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://cmpri.test/engineering" });
@@ -129,7 +127,7 @@ async function voiceFixture() {
   };
 }
 
-test("Gemini speech is click initiated and stopped requests cannot play late audio", async () => {
+test("Speech is click initiated and stopped requests cannot play late audio", async () => {
   const h = await voiceFixture();
   try {
     assert.equal(h.requests.length, 0);
@@ -146,7 +144,7 @@ test("Gemini speech is click initiated and stopped requests cannot play late aud
   } finally { await h.close(); }
 });
 
-test("Gemini WAV playback stops and never substitutes a browser voice", async () => {
+test("Audio playback stops and never substitutes a browser voice", async () => {
   const h = await voiceFixture();
   try {
     await h.run(voice => voice.start());

@@ -2441,9 +2441,10 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
                 }} />}
               {["Completed", "Closed"].includes(order.status || "") && <WorkOrderAiExport
                 stem={`work-order-${order.display_id || order.id}`} title={t("Work Order")} t={t}
-                fields={[[t("Work Order"), String(order.display_id || order.id)], [t("Location"), order.room || ""],
+                fields={[[t("Work Order"), formatWorkOrder(order.display_id, order.id)], [t("Location"), order.room || ""],
                   [t("Issue"), order.issue || ""], [t("Equipment"), order.asset_name || ""], [t("Category"), order.category || ""],
-                  [t("Priority"), order.priority || ""], [t("Status"), order.status || ""], [t("Notes"), order.notes || ""]]} />}
+                  [t("Priority"), order.priority || ""], [t("Status"), order.status || ""], [t("Technician"), order.technician_name || ""],
+                  [t("Reporter Notes"), order.reporter_notes || ""], [t("Notes"), order.notes || ""], [t("Parts"), order.parts || ""]]} />}
 
               {order.can_correct_report && (
                 <div className="mt-2">

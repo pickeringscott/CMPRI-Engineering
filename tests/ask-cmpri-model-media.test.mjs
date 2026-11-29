@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { generateText } from "ai";
 import { loadTs } from "./helpers/load-ts.mjs";
 
 const media = loadTs("src/lib/server/ask-cmpri-model-media.ts", { "server-only": {} });
@@ -15,32 +13,26 @@ function wav() {
   bytes.writeUInt16LE(2, 32); bytes.writeUInt16LE(16, 34); bytes.write("data", 36); bytes.writeUInt32LE(4, 40); bytes.writeInt16LE(12, 44); bytes.writeInt16LE(-17, 46);
   return bytes;
 }
-function provider(requests, rejected = false) {
-  return createGoogleGenerativeAI({ apiKey: "offline-provider-fixture", baseURL: "https://fixture.invalid/v1beta", fetch: async (url, init) => {
-    assert.ok(String(url).startsWith("https://fixture.invalid/")); requests.push(JSON.parse(init.body));
-    return rejected ? Response.json({ error: { code: 413, message: "Original media request exceeds the provider limit", status: "INVALID_ARGUMENT" } }, { status: 413 })
-      : Response.json({ candidates: [{ content: { role: "model", parts: [{ text: "Fixture received the original media." }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 } });
-  } })("gemini-3.5-flash");
-}
-const messages = output => [
-  { role: "user", content: "Read this explicitly selected original." },
-  { role: "assistant", content: [{ type: "tool-call", toolCallId: "source-read-1", toolName: "inspectFile", input: { fileId: "file:actual-selected-original" }, providerOptions: { google: { thoughtSignature: "fixture-signature" } } }] },
-  { role: "tool", content: [{ type: "tool-result", toolCallId: "source-read-1", toolName: "inspectFile", output }] },
-];
-
-test("original image/audio bytes survive the installed AI SDK and Google tool-result conversion unchanged", async () => {
-  for (const source of [{ name: "Original report.png", mimeType: "image/png", bytes: png }, { name: "Original observation.wav", mimeType: "audio/wav", bytes: wav() }]) {
-    const prepared = media.prepareAskOriginalModelMedia({ ...source, sha256: digest(source.bytes) });
-    assert.equal(prepared.summary.status, "ready"); assert.equal(prepared.summary.complete, false);
-    assert.equal(prepared.summary.sha256, digest(source.bytes)); assert.equal(prepared.part.filename, source.name);
-    const output = media.askOriginalMediaToModelOutput({ snapshotId: "actual-source", complete: false }, prepared);
-    const requests = []; const result = await generateText({ model: provider(requests), maxRetries: 0, messages: messages(output) });
-    assert.match(result.text, /Fixture received/); assert.equal(requests.length, 1);
-    const responses = requests[0].contents.flatMap(content => content.parts).filter(part => part.functionResponse);
-    const inline = responses.flatMap(part => part.functionResponse.parts || []).map(part => part.inlineData).filter(Boolean);
-    assert.equal(inline.length, 1); assert.equal(inline[0].mimeType, source.mimeType); assert.deepEqual(Buffer.from(inline[0].data, "base64"), source.bytes);
-    assert.ok(!output.value[0].text.includes(source.bytes.toString("base64")), "Binary data must be a media part, never a JSON preview string");
-    assert.match(output.value[0].text, /not a verified transcript/); assert.equal(prepared.summary.complete, false);
+test("media inference receives exact original image and audio bytes", async () => {
+  const requests = [];
+  const workers = loadTs("src/lib/server/ask-cmpri-model-media.ts", {
+    "server-only": {},
+    "./cloudflare-ai": {
+      transcribeWithWorkers: async audio => { requests.push(Buffer.from(audio)); return "Spoken observation"; },
+      runWorkersModel: async (_model, body) => {
+        requests.push(Buffer.from(JSON.parse(body).image, "base64"));
+        return Response.json({ result: { response: "Visual observation" } });
+      },
+    },
+  }, { Response, Uint8Array });
+  for (const [name, mimeType, bytes, expected] of [["Original.png", "image/png", png, "Visual observation"],
+    ["Original.wav", "audio/wav", wav(), "Spoken observation"]]) {
+    const { summary } = media.prepareAskOriginalModelMedia({ name, mimeType, bytes, sha256: digest(bytes) });
+    assert.equal(summary.status, "ready");
+    assert.equal(summary.complete, false);
+    assert.equal(summary.sha256, digest(bytes));
+    assert.equal(await workers.inspectAskWorkersMedia(bytes, summary, new AbortController().signal), expected);
+    assert.deepEqual(requests.at(-1), bytes);
   }
 });
 
@@ -56,32 +48,20 @@ test("fake MIME, contradictory filenames, changed hashes and unsupported origina
   ];
   for (const [source, expected] of cases) {
     const prepared = media.prepareAskOriginalModelMedia(source);
-    assert.equal(prepared.summary.status, expected); assert.equal(prepared.part, undefined); assert.equal(prepared.summary.complete, false);
-    const output = media.askOriginalMediaToModelOutput({ snapshotId: "source-status" }, prepared);
-    assert.equal(output.value.length, 1); assert.equal(output.value[0].type, "text");
+    assert.equal(prepared.summary.status, expected); assert.equal(prepared.summary.complete, false);
   }
 });
 
 test("inline size budgets account for the whole run without truncating or recompressing originals", () => {
   const source = { name: "Actual map", mimeType: "image/png", bytes: png };
   const valid = media.prepareAskOriginalModelMedia(source, { remainingBytes: png.length });
-  assert.equal(valid.summary.status, "ready"); assert.deepEqual(Buffer.from(valid.part.data.data, "base64"), png);
+  assert.equal(valid.summary.status, "ready");
   const tooLarge = media.prepareAskOriginalModelMedia(source, { remainingBytes: png.length - 1 });
   assert.equal(tooLarge.summary.status, "too_large"); assert.equal(tooLarge.summary.size, png.length); assert.equal(tooLarge.summary.sha256, digest(png));
-  assert.equal(tooLarge.part, undefined); assert.equal(tooLarge.summary.complete, false); assert.match(tooLarge.summary.message, /not shortened or recompressed/);
+  assert.equal(tooLarge.summary.complete, false); assert.match(tooLarge.summary.message, /not shortened or recompressed/);
   const second = media.prepareAskOriginalModelMedia(source, { remainingBytes: 0 }); assert.equal(second.summary.status, "too_large");
   const oversized = Buffer.alloc(media.ASK_MODEL_MEDIA_BYTES + 1); png.copy(oversized);
   assert.equal(media.prepareAskOriginalModelMedia({ ...source, bytes: oversized }).summary.status, "too_large");
-});
-
-test("provider failure and failed native reads do not become successful image/audio inspection", async () => {
-  const prepared = media.prepareAskOriginalModelMedia({ name: "Original.png", mimeType: "image/png", bytes: png });
-  const failed = media.askOriginalMediaToModelOutput({ ok: false, error: "Current native access was denied" }, prepared);
-  assert.equal(failed.value.length, 1); assert.match(failed.value[0].text, /denied/);
-  const requests = [], output = media.askOriginalMediaToModelOutput({ snapshotId: "exact-source" }, prepared);
-  await assert.rejects(generateText({ model: provider(requests, true), maxRetries: 0, messages: messages(output) }), /provider limit/);
-  assert.equal(requests.length, 1); assert.equal(prepared.summary.complete, false);
-  assert.deepEqual(Buffer.from(prepared.part.data.data, "base64"), png);
 });
 
 test("common original audio containers use their verified signature and canonical media type", () => {
@@ -97,7 +77,7 @@ test("common original audio containers use their verified signature and canonica
   ];
   for (const [name, mimeType, bytes, canonical] of cases) {
     const prepared = media.prepareAskOriginalModelMedia({ name, mimeType, bytes });
-    assert.equal(prepared.summary.status, "ready", name); assert.equal(prepared.summary.kind, "audio"); assert.equal(prepared.part.mediaType, canonical);
-    assert.deepEqual(Buffer.from(prepared.part.data.data, "base64"), bytes); assert.equal(prepared.summary.complete, false);
+    assert.equal(prepared.summary.status, "ready", name); assert.equal(prepared.summary.kind, "audio"); assert.equal(prepared.summary.mimeType, canonical);
+    assert.equal(prepared.summary.complete, false);
   }
 });

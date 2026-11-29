@@ -69,7 +69,8 @@ function fixture({ operations, script, pmRead, originalFiles = {}, fileInspectio
   } } } };
   const agent = loadAgent({
     "server-only": {}, "node:crypto": { createHash }, zod,
-    "@ai-sdk/google": { createGoogleGenerativeAI: options => { assert.equal(options.apiKey, key); return model => ({ model }); } },
+    "./ask-cmpri-provider": { askWorkersModel: model => { assert.ok(key); return { model }; } },
+    "./cloudflare-ai": { TROUBLESHOOT_MODEL: "fixture-fallback" },
     ai: {
       tool: options => options, Output: { object: options => options },
       isStepCount: value => ({ steps: value }), hasToolCall: value => ({ tool: value }),
@@ -96,13 +97,13 @@ function fixture({ operations, script, pmRead, originalFiles = {}, fileInspectio
     "./ask-cmpri-native-catalog": catalog,
     "./ask-cmpri-native": native,
     "./ask-cmpri-pm": { readAskPm: pmRead || (() => { throw Error("Unexpected PM read"); }) },
-    "./ask-cmpri-gemini": { askGeminiKey: () => key, publicAskQuery: () => null, searchPublicAsk: () => { throw Error("Unexpected public search"); } },
+    "./ask-cmpri-model": { askWorkersConfig: () => key, publicAskQuery: () => null, searchPublicAsk: () => { throw Error("Unexpected public search"); } },
     "./ask-cmpri-public-document": { askPublicDocumentUrl: value => new URL(value) },
     "./ask-cmpri-public-search": { searchAskVendorDocuments: vendorSearch },
     "./ask-cmpri-vendor-document": vendorDocuments,
     "./ask-cmpri-file-staging": originalFiles.staging,
     "./ask-cmpri-file-inspection": fileInspection,
-    "./ask-cmpri-model-media": modelMedia,
+    "./ask-cmpri-model-media": { ...modelMedia, inspectAskWorkersMedia: async () => "Test media observation." },
   }, { Date, Intl, Error, AbortSignal, process: { env: {} } });
   const run = (question, previous, files) => agent.runNativeAsk({ request: request({ question }), auth, question, previous, files, language: "en", chief: true, signal: new AbortController().signal });
   return { native, auth, run, calls, storageWrites };
@@ -474,8 +475,7 @@ test("selected image inspection supplies authorized original bytes only in model
   assert.equal(originals.calls.filter(call => call.action === "download").length, 2, "Finalize and consumption each read the actual scoped original");
   assert.ok(originals.calls.length > before);
   const inspected = f.calls.find(call => call.name === "inspectFile");
-  const part = inspected.modelOutput.value.find(part => part.type === "file");
-  assert.equal(part.mediaType, "image/png"); assert.equal(part.filename, source.file.name); assert.deepEqual(Buffer.from(part.data.data, "base64"), bytes);
+  assert.match(inspected.modelOutput.value[0].text, /Test media observation/);
   assert.ok(!JSON.stringify(inspected.result).includes(bytes.toString("base64"))); assert.ok(!JSON.stringify(response).includes(bytes.toString("base64")));
   assert.equal(response.downloads, undefined); assert.equal(response.proposal, undefined);
   phase = "denied"; originals.state.denied = true; const callsBeforeDenial = originals.calls.length;
@@ -510,8 +510,8 @@ test("authorized native radar image reads attach exact visual media and report s
   const result = await f.run("Inspect the native radar images.");
   assert.equal(nativeReads, 3);
   const reads = f.calls.filter(call => call.name === "readCmpri");
-  const part = reads[0].modelOutput.value.find(part => part.type === "file");
-  assert.equal(part.filename, "Actual NOAA radar.png"); assert.deepEqual(Buffer.from(part.data.data, "base64"), bytes);
+  assert.match(reads[0].modelOutput.value[0].text, /Actual NOAA radar.png/);
+  assert.match(reads[0].modelOutput.value[0].text, /Test media observation/);
   assert.equal(reads[1].modelOutput.value.some(part => part.type === "file"), false); assert.equal(reads[2].modelOutput.value.some(part => part.type === "file"), false);
   assert.ok(!JSON.stringify(result.context).includes(bytes.toString("base64"))); assert.ok(!JSON.stringify(result.items).includes(bytes.toString("base64")));
   assert.equal(result.downloads.length, 2); assert.equal(result.downloads[0].content, bytes.toString("base64"));
@@ -628,7 +628,7 @@ test("native file inspection rejects invented and prior-request handles and neve
   assert.equal(denied.downloads, undefined); assert.equal(denied.proposal, undefined); assert.match(denied.summary, /role does not permit/);
 });
 
-test("property clock requests answer from Central Time without calling Gemini", async () => {
+test("property clock requests answer from Central Time without calling Workers AI", async () => {
   let keyChecks = 0, authorized = true;
   class FixedDate extends Date { constructor() { super("2026-11-24T14:21:00Z"); } }
   const handler = loadTs("src/app/api/ask-cmpri/route.ts", {
@@ -638,7 +638,7 @@ test("property clock requests answer from Central Time without calling Gemini", 
     "@/lib/server/auth": { requireUserAttempt: async () => authorized ? { ok: true, mcp: false, principal } : { ok: false } },
     "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { askContextSchema: zod.z.object({}).passthrough() },
-    "@/lib/server/ask-cmpri-gemini": { askGeminiKey: () => { keyChecks++; return null; } },
+    "@/lib/server/ask-cmpri-model": { askWorkersConfig: () => { keyChecks++; return null; } },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}) },
   }, { TextDecoder, AbortSignal, Error, Date: FixedDate, Intl, process: { env: { SUPABASE_SERVICE_ROLE_KEY: "fixture-signing-secret" } } });
   for (const [question, summary] of [
@@ -657,7 +657,7 @@ test("property clock requests answer from Central Time without calling Gemini", 
   assert.equal((await handler.POST(request({ question: "What time is it right now?" }))).status, 401);
 });
 
-test("the exact reported PM year-end question bypasses Gemini and returns the deterministic PM helper result", async () => {
+test("the exact reported PM year-end question bypasses Workers AI and returns the deterministic PM helper result", async () => {
   let keyChecks = 0, plannerCalls = 0;
   const pmCalls = [];
   const summary = "Fixture PM plan: 39 calendar days, 29 Monday–Friday weekdays, 3 room PMs per weekday.";
@@ -668,7 +668,7 @@ test("the exact reported PM year-end question bypasses Gemini and returns the de
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, mcp: false, principal }) },
     "@/lib/work-order-attribution": {},
     "@/lib/server/ask-cmpri-data": { askContextSchema: zod.z.object({}).passthrough() },
-    "@/lib/server/ask-cmpri-gemini": { askGeminiKey: () => { keyChecks++; return null; }, planAsk: () => { plannerCalls++; throw Error("PM must not call Gemini"); } },
+    "@/lib/server/ask-cmpri-model": { askWorkersConfig: () => { keyChecks++; return null; }, planAsk: () => { plannerCalls++; throw Error("PM must not call Workers AI"); } },
     "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}) },
     "@/lib/server/ask-cmpri-pm": { readAskPm: async (auth, input) => {
       assert.equal(auth.principal.identity.id, actor); pmCalls.push(input);

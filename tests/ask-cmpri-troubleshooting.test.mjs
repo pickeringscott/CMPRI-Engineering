@@ -46,9 +46,9 @@ function fixture(canRead = true, issue = "Washer shows error code F9E1. Private 
     "@/lib/uuid": { isUuid: value => /^[\da-f-]{36}$/i.test(value) },
     "@/lib/work-order-read-policy": { canReadWorkOrder: () => true },
     "@/lib/work-orders/troubleshooting-checklist": { deriveTroubleshootingChecklistContext: () => ({ steps: [{ id: "step-1", label: "Inspect the verified drain source.", sourcePages: [13] }] }) },
-    "@/lib/server/ask-cmpri-gemini": {
+    "@/lib/server/ask-cmpri-model": {
       answerAsk: async input => { answers.push(input); return { title: "Troubleshooting", summary: "See the documented drain checks." }; },
-      askGeminiKey: () => "unit-test-key",
+      askWorkersConfig: () => "unit-test-key",
       publicAskQuery: (plan, question, verified) => { publicQueries.push({ plan, question, verified }); return "synthetic safe public search"; },
       searchPublicAsk: async () => [{ id: "web-1", title: "Whirlpool Product Help", href: "https://producthelp.whirlpool.com/", source: "Whirlpool", sourceType: "web" }],
     },
