@@ -51,17 +51,19 @@
     "test:notepad": "node --import ./tests/helpers/resolve-ts.mjs --experimental-strip-types --test tests/notepad-*.test.mjs"
   },
   "dependencies": {
-    "@ai-sdk/google": "4.0.124",
+    "@ai-sdk/openai-compatible": "^3.0.96",
     "@napi-rs/canvas": "1.0.9",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.116.0",
     "@tesseract.js-data/eng": "1.0.0",
     "@vercel/functions": "3.11.4",
+    "@xmldom/xmldom": "0.8.15",
     "adm-zip": "^0.6.1",
     "ai": "7.0.179",
     "astronomy-engine": "2.1.19",
     "mammoth": "^1.12.3",
     "next": "^16.3.5",
+    "openai": "^7.65.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.3.289",
     "react": "19.2.8",
@@ -69,9 +71,9 @@
     "sharp": "^0.35.5",
     "tesseract.js": "7.0.0",
     "tesseract.js-core": "7.0.0",
+    "unpdf": "^2.2.3",
     "web-push": "^3.6.7",
-    "zod": "4.6.7",
-    "@xmldom/xmldom": "0.8.15"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",

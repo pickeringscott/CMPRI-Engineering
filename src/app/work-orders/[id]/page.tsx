@@ -1,4 +1,5 @@
 "use client";
+import { WorkOrderAiDictation, WorkOrderAiExport, WorkOrderAiGuide, WorkOrderAiPriority } from "@/components/WorkOrderAi";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 import { useTimeFormat } from "@/components/TimeFormatProvider";
 import type { TimeFormat } from "@/lib/profile-preferences";
@@ -2432,6 +2433,18 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
                 <button type="button" disabled={!canEditField("issue") || saving} onClick={() => setEditingIssue(true)} aria-label={t("Edit reported issue")} className="w-full whitespace-pre-wrap break-words p-0 text-left text-lg font-bold leading-tight text-slate-200">{issue || t("No issue")}</button>
               )}
 
+              {canEditField("issue") && <WorkOrderAiDictation key={`${cmpriSession?.user.id}:${order.id}`} t={t}
+                userId={cmpriSession?.user.id} disabled={saving} onTranscript={text => {
+                  const updated = [issue.trim(), text].filter(Boolean).join(" ");
+                  setIssue(updated);
+                  void saveReportedIssue(updated);
+                }} />}
+              {["Completed", "Closed"].includes(order.status || "") && <WorkOrderAiExport
+                stem={`work-order-${order.display_id || order.id}`} title={t("Work Order")} t={t}
+                fields={[[t("Work Order"), String(order.display_id || order.id)], [t("Location"), order.room || ""],
+                  [t("Issue"), order.issue || ""], [t("Equipment"), order.asset_name || ""], [t("Category"), order.category || ""],
+                  [t("Priority"), order.priority || ""], [t("Status"), order.status || ""], [t("Notes"), order.notes || ""]]} />}
+
               {order.can_correct_report && (
                 <div className="mt-2">
                   <label htmlFor="report-location" className="text-xs font-semibold text-slate-400">{t("Room/Location")}{pendingField("locationId")}</label>
@@ -2481,6 +2494,9 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
                     <div className="cmpri-ticket-metadata-field min-w-0" data-changed={metadataSelectionChanged("priority", priority, order.priority || "Medium")}>
                       <label htmlFor="ticket-priority" className="mb-1 block text-xs font-semibold text-slate-400">{t("Priority")}{order.ranker_base_priority && order.ranker_base_priority !== order.priority && <span className="text-red-500" aria-label={t("Raised by Room Ranker")}> !</span>}{pendingField("priority")}</label>
                       <select id="ticket-priority" value={priority} onChange={event => saveMetadataSelection("priority", event.target.value)} disabled={saving || !canEditField("priority")} className="cmpri-ticket-select">{priorityOptions.map(option => <option key={option.value} value={option.value}>{t(option.label)}</option>)}</select>
+                      {canEditField("priority") && <WorkOrderAiPriority key={`${cmpriSession?.user.id}:${order.id}`} t={t} language={language}
+                        userId={cmpriSession?.user.id} issue={issue} priority={priority} disabled={saving || metadataSaving}
+                        onApply={value => { void saveMetadataSelection("priority", value); }} />}
                       {canEditFrontDeskPriority && ticketReady && !metadataSaving && priority !== (order.priority || "Medium") && (
                         <button type="button" disabled={saving} className="mt-1 text-xs underline" onClick={() => void saveMetadataSelection("priority", priority)}>{t("Retry")}</button>
                       )}
@@ -2548,6 +2564,10 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
                 <h2 className="text-base font-bold leading-tight tracking-tight text-amber-400">
                   <WorkOrderSectionIcon section="troubleshooting" />{t("Suggested Troubleshooting")} </h2>
               </summary>
+
+              {ticketReady && (canEditTicket || canReviewCurrentTicket) && <WorkOrderAiGuide
+                key={`${cmpriSession?.user.id}:${order.id}:${assetId}`} t={t} language={language} userId={cmpriSession?.user.id}
+                issue={issue} equipment={selectedAsset?.name} stem={`work-order-${order.display_id || order.id}`} disabled={saving} />}
 
               {chief && selectedAsset && cmpriSession?.capabilities.includes("view_dashboard") && cmpriSession.capabilities.includes("view_pm") &&
                 (selectedAsset.id === order.asset_id && !checklistContextUnsaved

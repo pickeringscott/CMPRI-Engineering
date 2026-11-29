@@ -16,7 +16,7 @@ import { formatWorkOrder, workOrderNumber, workOrderReferences } from "@/lib/wor
 import { workOrderSearchExpression } from "@/lib/work-order-search";
 import { isUuid } from "@/lib/uuid";
 import { listRegisteredAssetFiles } from "@/lib/server/asset-file-register";
-import type { AskPlan } from "./ask-cmpri-gemini";
+import type { AskPlan } from "./ask-cmpri-model";
 
 type Authorized = Extract<AuthAttempt, { ok: true }>;
 type Data = Record<string, unknown>;

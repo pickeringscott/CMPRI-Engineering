@@ -6,7 +6,7 @@ import { profileIsChiefEngineer, profileIsEstablishedHoursChief } from "@/lib/se
 import { requireUserAttempt } from "@/lib/server/auth";
 import { validFirstName } from "@/lib/work-order-attribution";
 import { applyAskContext, askContextSchema, askPermittedSources, asksToReformat, askText, explicitAskOrders, readAskSources, validAskRoom } from "@/lib/server/ask-cmpri-data";
-import { answerAsk, askGeminiKey, canonicalAskManufacturer, knownPublicAskEquipment, planAsk, publicAskQuery, searchPublicAsk, type AskPlan } from "@/lib/server/ask-cmpri-gemini";
+import { askWorkersConfig, answerAsk, canonicalAskManufacturer, knownPublicAskEquipment, planAsk, publicAskQuery, searchPublicAsk, type AskPlan } from "@/lib/server/ask-cmpri-model";
 import { askPhotoSchema, beginAskAction, confirmAskAction } from "@/lib/server/ask-cmpri-actions";
 import { reportAskFailure, type AskFailurePhase } from "@/lib/server/ask-cmpri-error";
 
@@ -378,7 +378,7 @@ export async function POST(request: NextRequest) {
     } satisfies AskResponse, { headers });
   }
   // The reported year-end PM rate question is a deterministic CMPRI calculation.
-  // It must not fail merely because the text planner omits a PM source or Gemini is unavailable.
+  // It must not fail merely because the text planner omits a PM source or Workers AI is unavailable.
   if (language === "en" && /\b(?:PMs?|prevent(?:ive|ative) maintenance)\b/i.test(parsed.data.question)
     && /\b(?:per day|a day|each day|daily|per weekday)\b/i.test(parsed.data.question)
     && /\b(?:end of (?:the )?year|year[- ]end)\b/i.test(parsed.data.question)
@@ -391,7 +391,7 @@ export async function POST(request: NextRequest) {
       context: attest({ question: parsed.data.question.slice(0, 650), language, sources: ["preventiveMaintenance"], rooms }, auth.principal),
     } satisfies AskResponse, { headers });
   }
-  if (!askGeminiKey()) return NextResponse.json({ error: "Ask CMPRI is not configured for this environment." }, { status: 503, headers });
+  if (!askWorkersConfig()) return NextResponse.json({ error: "Ask CMPRI is unavailable. Configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the server." }, { status: 503, headers });
   const usesAttachments = !parsed.data.question && Boolean(parsed.data.attachments?.length) && previous?.pending?.needs === "photo";
   const input = { ...parsed.data, previous, question: parsed.data.question || (usesAttachments ? "" : language === "es" ? "Usa los archivos adjuntos en esta conversación." : "Use the attached files in this conversation.") };
   let es = language === "es";

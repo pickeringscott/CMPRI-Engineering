@@ -16,7 +16,7 @@ import { isSupportedWorkOrderMedia } from "@/lib/work-order-media";
 import { STAFF_FILE_BUCKET } from "@/lib/staff-note-media";
 import { TICKET_MEDIA_ES } from "@/lib/i18n/ticket-media";
 import { askOrderItem, askText, type AskLocation, type AskOrder } from "./ask-cmpri-data";
-import type { AskPlan } from "./ask-cmpri-gemini";
+import type { AskPlan } from "./ask-cmpri-model";
 
 type Authorized = Extract<AuthAttempt, { ok: true }>;
 const priorities = ["Low", "Medium", "High", "Urgent"] as const;

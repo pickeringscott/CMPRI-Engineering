@@ -1,5 +1,7 @@
 import "server-only";
-import { createGoogleGenerativeAI, type GoogleProviderMetadata } from "@ai-sdk/google";
+import { askWorkersModel } from "./ask-cmpri-provider";
+export { askWorkersConfig } from "./ask-cmpri-provider";
+import { searchPublicWeb } from "./ask-cmpri-public-search";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import type { AskContext, AskLanguage, AskResultItem, AskSource } from "@/lib/ask-cmpri/types";
@@ -51,24 +53,9 @@ const answerSchema = z.object({
   itemIds: z.array(z.string().max(125)).max(30),
 });
 
-export function askGeminiKey() {
-  return process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() || null;
-}
-
-function askGoogle() {
-  const apiKey = askGeminiKey();
-  if (!apiKey) throw new Error("CMPRI Gemini is not configured.");
-  return createGoogleGenerativeAI({ apiKey });
-}
-
-function modelId() {
-  return process.env.CMPRI_GEMINI_MODEL?.trim() || "gemini-3.5-flash";
-}
-
 export async function planAsk(question: string, previous: AskContext | undefined, language: AskLanguage, permitted: AskSource[], chief: boolean, signal: AbortSignal) {
-  const google = askGoogle();
   const { output } = await generateText({
-    model: google(modelId()),
+    model: askWorkersModel(),
     abortSignal: signal,
     maxRetries: 0,
     maxOutputTokens: 2200,
@@ -81,9 +68,8 @@ export async function planAsk(question: string, previous: AskContext | undefined
 }
 
 export async function answerAsk(input: { question: string; language: AskLanguage; chief: boolean; items: AskResultItem[]; missing: string[]; signal: AbortSignal }) {
-  const google = askGoogle();
   const { output } = await generateText({
-    model: google(modelId()),
+    model: askWorkersModel(),
     abortSignal: input.signal,
     maxRetries: 0,
     maxOutputTokens: 1500,
@@ -187,42 +173,9 @@ export async function searchPublicAsk(query: string, signal: AbortSignal): Promi
   const domains = weather ? ["weather.gov", "ready.gov"] : maker ? manufacturerDomains[maker] : [];
   const equipment = maker && query.slice(maker.length + 1).match(/^([A-Z0-9][A-Z0-9._-]{2,31}) (?:official owner or service manual|official manufacturer specifications and recommended replacement|official manufacturer error code [A-Z0-9]{2,12})$/)?.[1];
   if (!domains.length || !weather && !equipment) return [];
-  const google = askGoogle();
-  const result = await generateText({
-    model: google(modelId()),
-    abortSignal: signal,
-    maxRetries: 0,
-    maxOutputTokens: 1000,
-    system: "Search for official manufacturers or government guidance for exactly the provided public equipment or safety query. Prefer official sources. State only facts supported by retrieved pages and avoid claiming model compatibility or inventing page numbers.",
-    prompt: query,
-    tools: { google_search: google.tools.googleSearch({}) },
-  });
-  const grounding = (result.providerMetadata?.google as GoogleProviderMetadata | undefined)?.groundingMetadata;
-  const links = (await Promise.all(result.sources.slice(0, 14).map(async (entry) => {
-    if (entry.sourceType !== "url") return [];
-    try {
-      let url = new URL(entry.url);
-      if (url.protocol !== "https:" || url.username || url.password || url.port) return [];
-      if (url.hostname === "vertexaisearch.cloud.google.com" && url.pathname.startsWith("/grounding-api-redirect/")) {
-        const redirect = await fetch(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(1300)]) });
-        const target = redirect.headers.get("location");
-        if (!target) return [];
-        url = new URL(target);
-      }
-      if (url.protocol !== "https:" || url.username || url.password || url.port || !domains.some((domain) => url.hostname === domain || url.hostname.endsWith("." + domain))) return [];
-      const citedChunks = grounding?.groundingChunks?.flatMap((chunk, index) => chunk.web?.uri === entry.url ? [index] : []) || [];
-      const support = grounding?.groundingSupports?.filter((part) =>
-        (part.groundingChunkIndices || part.supportChunkIndices || []).some((index) => citedChunks.includes(index)))
-        .map((part) => part.segment?.text || part.segment_text || "").filter(Boolean) || [];
-      return [{ url: url.href, host: url.hostname, title: entry.title?.slice(0, 180) || url.hostname, text: [...new Set(support)].join(" ").slice(0, 950) }];
-    } catch { return []; }
-  }))).flat();
-  const official = [...new Map(links.map((entry) => [entry.url, entry])).values()];
-  if (!official.length && weather) return [{ id: "web-nws-tornado", title: "Tornado safety", source: "Web · National Weather Service", sourceType: "web", href: "https://www.weather.gov/safety/tornado", hrefLabel: "Open official guidance" }];
+  const items = await searchPublicWeb(query, domains, signal);
+  if (items.length) return items.slice(0, 5);
+  if (weather) return [{ id: "web-nws-tornado", title: "Tornado safety", source: "Web · National Weather Service", sourceType: "web", href: "https://www.weather.gov/safety/tornado", hrefLabel: "Open official guidance" }];
   const known = equipment && knownManufacturerPages[maker + ":" + equipment];
-  if (!official.length && known) return [{ id: "web-manufacturer", title: `${maker} ${equipment} support`, source: `Web · ${maker}`, sourceType: "web", href: known, hrefLabel: "Open manufacturer support" }];
-  return official.slice(0, 5).map((entry, index) => ({
-    id: "web-" + index, title: entry.title, ...(entry.text ? { text: entry.text } : {}),
-    source: "Web · " + entry.host + " via Google Search", sourceType: "web", href: entry.url, hrefLabel: "Open source",
-  }));
+  return known ? [{ id: "web-manufacturer", title: `${maker} ${equipment} support`, source: `Web · ${maker}`, sourceType: "web", href: known, hrefLabel: "Open manufacturer support" }] : [];
 }

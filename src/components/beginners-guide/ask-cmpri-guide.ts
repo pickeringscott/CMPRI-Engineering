@@ -12,14 +12,14 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
       directions: [
         [
           "Search field",
-          "Click to the right of the Gemini star. Type a question like the one in the preview."
+          "Click to the right of the Ask CMPRI star. Type a question like the one in the preview."
         ],
         [
-          "Enter or Gemini star",
+          "Enter or Ask CMPRI star",
           "Press Enter or click the star to run the question you typed."
         ],
         [
-          "Gemini star with an empty field",
+          "Ask CMPRI star with an empty field",
           "To start inside the Ask CMPRI window, leave the dashboard field empty and click the star."
         ],
         [
@@ -32,7 +32,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         src: "/beginners-guide/captures/ask-cmpri/ask-launch-text.webp",
         width: 370,
         height: 73,
-        alt: "The updated desktop search pill with a typed question and its Gemini star"
+        alt: "The updated desktop search pill with a typed question and its Ask CMPRI star"
       },
       target: [
         96,
@@ -46,7 +46,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         directions: [
           [
             "Ask CMPRI button",
-            "Tap the button with the Gemini star."
+            "Tap the button with the Ask CMPRI star."
           ],
           [
             "Search field",
@@ -79,7 +79,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           "Clear the desktop field if it contains text, then click the microphone on the right. Allow access if asked and speak your question."
         ],
         [
-          "Gemini star",
+          "Ask CMPRI star",
           "While the call is active, click the star to open Search and read the transcript."
         ]
       ],
@@ -101,7 +101,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         directions: [
           [
             "Microphone",
-            "In Search, tap the microphone next to the Gemini star. Allow microphone access if asked."
+            "In Search, tap the microphone next to the Ask CMPRI star. Allow microphone access if asked."
           ],
           [
             "Voice",
@@ -113,7 +113,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           src: "/beginners-guide/captures/ask-cmpri/ask-voice-mic-mobile.webp",
           width: 374,
           height: 75,
-          alt: "The mobile Ask CMPRI search pill showing the microphone to the left of the Gemini star"
+          alt: "The mobile Ask CMPRI search pill showing the microphone to the left of the Ask CMPRI star"
         },
         target: [
           6,
@@ -190,7 +190,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
       directions: [
         [
           "Search field",
-          "Click next to the Gemini star and type your question."
+          "Click next to the Ask CMPRI star and type your question."
         ],
         [
           "Paperclip",
@@ -219,7 +219,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         directions: [
           [
             "Search field",
-            "Tap next to the Gemini star and type your question."
+            "Tap next to the Ask CMPRI star and type your question."
           ],
           [
             "Paperclip",
@@ -234,7 +234,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           src: "/beginners-guide/captures/ask-cmpri/ask-search-tools-mobile.webp",
           width: 374,
           height: 131,
-          alt: "The mobile Gemini search bar with the paperclip, circular magnifying glass, Take a Picture on the left, and Attach File on the right"
+          alt: "The mobile Ask CMPRI search bar with the paperclip, circular magnifying glass, Take a Picture on the left, and Attach File on the right"
         },
         target: [
           135,

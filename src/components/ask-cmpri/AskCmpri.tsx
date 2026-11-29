@@ -1143,7 +1143,7 @@ export default function AskCmpri() {
     data-positioned={windowRect ? "true" : undefined} aria-labelledby="ask-cmpri-title" style={style}
     onCancel={event => { event.preventDefault(); if (voice.active) voice.stop(); else dismiss(); }} {...drop.dropProps}>
     <header className="ask-titlebar cmpri-desktop-titlebar" onPointerDown={startDrag} onPointerMove={moveDrag} onLostPointerCapture={() => { drag.current = null; }}>
-      <div className="cmpri-title-content" id="ask-cmpri-title" role="heading" aria-level={2}><i className="ask-gemini-mark" aria-hidden="true" />{t("Ask CMPRI")}</div>
+      <div className="cmpri-title-content" id="ask-cmpri-title" role="heading" aria-level={2}><i className="ask-cmpri-mark" aria-hidden="true" />{t("Ask CMPRI")}</div>
       <div className="ask-title-actions">
         <div className="ask-tabs" role="tablist" aria-label={t("Ask CMPRI views")} onKeyDown={tabsKey}>
           {views.map(tab => <button type="button" role="tab" key={tab.id} id={`ask-cmpri-${tab.id}-tab`} aria-controls={tab.panel}
@@ -1175,7 +1175,7 @@ export default function AskCmpri() {
       </section>}
       <div id="ask-cmpri-search-view" className="ask-search-view" role="tabpanel" aria-labelledby="ask-cmpri-search-tab" hidden={view !== "search"}>
         {(!canSearch || !turns.length) ? <div className="ask-welcome">
-          <i className="ask-gemini-mark welcome-mark" aria-hidden="true" />
+          <i className="ask-cmpri-mark welcome-mark" aria-hidden="true" />
           <h3>{t("What can I help you find?")}</h3>
           <p>{t("Ask in your own words about CMPRI records you can access or manufacturer information. You can ask a follow-up or choose how to see the answer.")}</p>
         </div> : <div role="log" aria-label={t("Search conversation")} className="ask-thread">
@@ -1254,7 +1254,7 @@ export default function AskCmpri() {
       {canSearch && <AskCmpriAttachmentDrafts files={draftFiles} onRemove={index => updateDraftFiles(draftFilesRef.current.filter((_, i) => i !== index))} disabled={saving} locale={language} />}
       <form className="ask-search-pill" onSubmit={(event: FormEvent) => { event.preventDefault(); submit(textRef.current); }}>
         {engaged ? <button type="button" className="ask-pill-icon ask-new" aria-label={t(voice.active ? "New topic" : "New search")} disabled={saving} onClick={startNew}>+</button> : mic}
-        <div className="ask-query-box"><i className="ask-gemini-mark" aria-hidden="true" />
+        <div className="ask-query-box"><i className="ask-cmpri-mark" aria-hidden="true" />
           <label className="sr-only" htmlFor="ask-cmpri-query">{t("Ask CMPRI")}</label>
           <textarea ref={field} id="ask-cmpri-query" rows={1} maxLength={650} enterKeyHint="search" placeholder={t("Ask CMPRI")}
             value={query} disabled={saving} onChange={event => queryText(event.target.value)} onKeyDown={event => {

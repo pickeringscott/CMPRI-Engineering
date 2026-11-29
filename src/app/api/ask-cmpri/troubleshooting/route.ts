@@ -4,7 +4,7 @@ import type { AskResponse, AskResultItem } from "@/lib/ask-cmpri/types";
 import { normalizeManualKnowledge } from "@/lib/manual-knowledge";
 import { reportedDiagnosticCode } from "@/lib/manual-source";
 import { allows } from "@/lib/server/access";
-import { answerAsk, askGeminiKey, publicAskQuery, searchPublicAsk } from "@/lib/server/ask-cmpri-gemini";
+import { askWorkersConfig, answerAsk, publicAskQuery, searchPublicAsk } from "@/lib/server/ask-cmpri-model";
 import { requireUserAttempt } from "@/lib/server/auth";
 import { isRecognizedChiefEngineer, roleKey } from "@/lib/server/roles";
 import { loadUploadedAssetGuide } from "@/lib/server/uploaded-asset-guide";
@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return NextResponse.json({ error: "Select the saved work order and equipment." }, { status: 400, headers });
   const { workOrderId, assetId, language, web } = parsed.data;
   const es = language === "es";
-  if (!askGeminiKey()) return NextResponse.json({ error: es ? "Ask CMPRI no está configurado en este entorno." : "Ask CMPRI is not configured for this environment." }, { status: 503, headers });
+  if (!askWorkersConfig()) return NextResponse.json({ error: es ? "Ask CMPRI no está configurado en este entorno." : "Ask CMPRI is unavailable. Configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the server." }, { status: 503, headers });
 
   try {
     const order = await admin.from("work_orders").select("id,hotel_id,asset_id,location_id,issue,reporter_notes,notes,action_root_cause,technician_name")

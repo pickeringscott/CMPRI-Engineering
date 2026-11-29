@@ -188,7 +188,7 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
   form.className = 'desktop-ask-search';
 
   form.innerHTML = '<canvas class="desktop-ask-outline" aria-hidden="true"></canvas>' +
-    '<button class="desktop-ask-star" type="submit" data-cmpri-ask-launcher="star" aria-haspopup="dialog"><i class="desktop-ask-gemini" aria-hidden="true"></i></button>' +
+    '<button class="desktop-ask-star" type="submit" data-cmpri-ask-launcher="star" aria-haspopup="dialog"><i class="desktop-ask-cmpri-mark" aria-hidden="true"></i></button>' +
     '<div class="desktop-ask-entry"><textarea id="desktop-ask-query" rows="1" wrap="off" maxlength="700" enterkeyhint="search" autocomplete="off"></textarea>' +
     '<span class="desktop-ask-hint" aria-hidden="true"><span class="desktop-ask-hint-line"></span><span class="desktop-ask-hint-line desktop-ask-hint-incoming"></span></span>' +
     '<span class="desktop-ask-voice-draft" aria-hidden="true" hidden></span></div>' +
@@ -203,7 +203,7 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
   mobile.dataset.cmpriAskLauncher = 'mobile';
   mobile.dataset.layoutKey = 'ask-cmpri::mobile';
   mobile.setAttribute('aria-haspopup', 'dialog');
-  mobile.innerHTML = '<i class="desktop-ask-gemini" aria-hidden="true"></i><span></span>';
+  mobile.innerHTML = '<i class="desktop-ask-cmpri-mark" aria-hidden="true"></i><span></span>';
   shelf.append(mobile);
   const input = form.querySelector('textarea');
   const star = form.querySelector('.desktop-ask-star');

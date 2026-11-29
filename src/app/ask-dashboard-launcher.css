@@ -6,7 +6,7 @@
 
 .desktop-ask-search [hidden] { display: none !important; }
 
-.desktop-ask-gemini {
+.desktop-ask-cmpri-mark {
   display: inline-block;
   flex: none;
   width: 14px;
@@ -197,7 +197,7 @@
     height: 1px;
     background: var(--cmpri-palette-gold);
   }
-  .desktop-ask-star .desktop-ask-gemini {
+  .desktop-ask-star .desktop-ask-cmpri-mark {
     width: 15px;
     height: 15px;
     pointer-events: none;

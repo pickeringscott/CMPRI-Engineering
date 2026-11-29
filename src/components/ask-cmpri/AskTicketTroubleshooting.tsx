@@ -46,7 +46,7 @@ export default function AskTicketTroubleshooting({ workOrderId, assetId, assetLa
   }, [active, load]);
 
   return <section className="mt-1 rounded-xl border border-slate-700 bg-slate-950 p-2 text-sm" aria-label={t("Ask CMPRI troubleshooting", "Diagnóstico con Ask CMPRI")}>
-    <h3 className="flex items-center gap-1 font-semibold"><i className="ask-gemini-mark" aria-hidden="true" />Ask CMPRI</h3>
+    <h3 className="flex items-center gap-1 font-semibold"><i className="ask-cmpri-mark" aria-hidden="true" />Ask CMPRI</h3>
     <p>{t("Selected equipment", "Equipo seleccionado")} · {assetLabel}</p>
     {pending && <p role="status">{t("Checking equipment sources…", "Consultando las fuentes del equipo…")}</p>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}

@@ -174,7 +174,7 @@ body:has([data-cmpri-weather-wallpaper]) .cmpri-guide-launcher {
 .cmpri-guide-handoff li p { color: var(--guide-muted); font-size: .94em; line-height: 1.38; }
 .cmpri-guide-handoff .cmpri-guide-ask-handoff { grid-column: 1 / -1; padding-inline-start: 1.28rem; }
 .cmpri-guide-handoff .cmpri-guide-ask-handoff::before { content: none; }
-.cmpri-guide-gemini-star {
+.cmpri-guide-ask-cmpri-star {
   position: absolute;
   inset-inline-start: 0;
   top: .12em;

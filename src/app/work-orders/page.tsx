@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkOrderAiDictation, WorkOrderAiGuide, WorkOrderAiPriority } from "@/components/WorkOrderAi";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 import { useTimeFormat } from "@/components/TimeFormatProvider";
 import { timeFormatOptions } from "@/lib/ui/time-format";
@@ -2608,6 +2609,9 @@ export default function WorkOrdersPage() {
               )}
             </label>
 
+            <WorkOrderAiDictation key={cmpriSession?.user.id} t={tx} userId={cmpriSession?.user.id} disabled={loading}
+              onTranscript={text => handleIssueChange([issue.trim(), text].filter(Boolean).join(" "))} />
+
             <div className="grid gap-2 md:grid-cols-3">
               <label className="block md:col-span-1">
                 <span className="mb-1 block text-sm font-medium"> {tx("Asset / Equipment", "Equipo / Activo")} </span>
@@ -2682,6 +2686,11 @@ export default function WorkOrdersPage() {
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm outline-none focus:border-amber-400"
               />
             </label>
+
+            {canChoosePriority && <WorkOrderAiPriority key={cmpriSession?.user.id} t={tx} language={isSpanish ? "es" : "en"} userId={cmpriSession?.user.id}
+              issue={issue} priority={priority} disabled={loading} onApply={value => { setManualPriority(true); setPriority(value); }} />}
+            {canViewTroubleshootingGuide && <WorkOrderAiGuide key={`${cmpriSession?.user.id}:${assetId}`} t={tx} language={isSpanish ? "es" : "en"}
+              userId={cmpriSession?.user.id} issue={issue} equipment={selectedCreateAsset?.name} stem="work-order" disabled={loading} />}
 
             {canViewTroubleshootingGuide && (
               <section aria-label={tx("Troubleshooting Guide")} className="rounded-xl border border-amber-500/30 bg-slate-950/70 p-2">

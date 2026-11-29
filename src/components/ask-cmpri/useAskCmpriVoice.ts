@@ -82,7 +82,7 @@ const VOICE_TEXT = {
     recognitionEnded: "Browser dictation ended before detecting speech.",
     ended: "Voice call ended.",
     topic: "New voice topic.",
-    speechError: "Gemini voice could not play this reply. The reply is available as text.",
+    speechError: "Voice playback could not play this reply. The reply is available as text.",
   },
   es: {
     listen: "Escuchando. Di «adiós» para finalizar la llamada.",
@@ -94,7 +94,7 @@ const VOICE_TEXT = {
     recognitionEnded: "El dictado del navegador terminó antes de detectar voz.",
     ended: "Llamada de voz finalizada.",
     topic: "Nuevo tema de voz.",
-    speechError: "No se pudo reproducir la voz de Gemini. La respuesta está disponible como texto.",
+    speechError: "No se pudo reproducir la voz. La respuesta está disponible como texto.",
   },
 };
 
@@ -448,7 +448,7 @@ function createVoiceController({ onTranscript, onInterruptedTranscript, onEnd, l
     };
     speechTimer = window.setTimeout(failed, 25_000);
     void (async () => {
-      if (!synthesizeSpeech) throw new Error("Gemini voice is unavailable");
+      if (!synthesizeSpeech) throw new Error("Voice playback is unavailable");
       const bytes = await synthesizeSpeech(answer, current.controller.signal);
       if (spokenAudio !== current || !state.active || disposed) return;
       const context = await prepareAudio();
@@ -504,7 +504,7 @@ export function useAskCmpriVoice(options: AskCmpriVoiceOptions) {
       onEnd: () => callbacks.current.onEnd?.(),
       synthesizeSpeech: (text, signal) => {
         const synthesize = callbacks.current.synthesizeSpeech;
-        return synthesize ? synthesize(text, signal) : Promise.reject(new Error("Gemini voice is unavailable"));
+        return synthesize ? synthesize(text, signal) : Promise.reject(new Error("Voice playback is unavailable"));
       },
     }, setState);
     controller.current = current;
