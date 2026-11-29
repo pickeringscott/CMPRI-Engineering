@@ -559,7 +559,6 @@ export default function AskCmpri() {
       }
       if (fromVoice && call?.active) {
         const summary = result.summary || result.title;
-        const detail = result.items?.find(item => typeof item.text === "string" && item.text && item.text.trim() !== summary.trim())?.text;
         const replyLanguage = result.context?.language || language;
         const review = result.proposal ? (replyLanguage === "es"
           ? "Es una propuesta; no se ha aplicado. Revisa la confirmación en Ask CMPRI. "
