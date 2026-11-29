@@ -42,6 +42,7 @@ function fixture(canRead = true, issue = "Washer shows error code F9E1. Private 
     "@/lib/manual-source": { reportedDiagnosticCode: input => /\bcode F9E1\b/i.test(input) ? "F9E1" : null },
     "@/lib/server/access": { allows: () => canRead },
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, mcp: false, principal, admin }) },
+    "@/lib/server/cloudflare-ai": loadTs("src/lib/server/cloudflare-ai.ts", { "server-only": {}, openai: {} }),
     "@/lib/server/roles": roles,
     "@/lib/server/uploaded-asset-guide": { loadUploadedAssetGuide: async () => verifiedManual ? { documentation_status: "verified", manualKnowledge: { source: { verified: true } } } : null },
     "@/lib/server/work-order-reader": { workOrderReader: () => ({}) },
@@ -83,6 +84,7 @@ test("initial troubleshooting opens approved manufacturer guidance and supplies 
   assert.deepEqual(f.queries.at(-1).filters, [["hotel_id", hotel], ["id", assetId]]);
   assert.deepEqual(JSON.parse(JSON.stringify(f.publicQueries)), [{ verified: true, question: "Error code F9E1", plan: { manufacturer: "Whirlpool", model: "WFW5620HW", webIntent: "error-code", errorCode: "F9E1" } }]);
   assert.equal(f.answers.at(-1).items[0].facts[0].value, "13");
+  assert.equal(f.answers.at(-1).model, "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
   assert.doesNotMatch(JSON.stringify(f.answers.at(-1).items), /Private unscoped note/);
   assert.match(f.answers.at(-1).items.at(-1).text, /Drain test ran for three minutes/);
   assert.doesNotMatch(JSON.stringify(f.publicQueries), /private|Tried the filter|Drain test/i);

@@ -7,6 +7,7 @@ import { allows } from "@/lib/server/access";
 import { askWorkersConfig, answerAsk, publicAskQuery, searchPublicAsk } from "@/lib/server/ask-cmpri-model";
 import { PublicSearchUnavailableError } from "@/lib/server/ask-cmpri-public-search";
 import { requireUserAttempt } from "@/lib/server/auth";
+import { TROUBLESHOOT_MODEL } from "@/lib/server/cloudflare-ai";
 import { isRecognizedChiefEngineer, roleKey } from "@/lib/server/roles";
 import { loadUploadedAssetGuide } from "@/lib/server/uploaded-asset-guide";
 import { workOrderReader } from "@/lib/server/work-order-reader";
@@ -96,7 +97,8 @@ export async function POST(request: NextRequest) {
       `Equipment: ${asset.data.manufacturer || ""} ${asset.data.model_number || ""}`,
       `Reported symptom: ${String(order.data.issue || "").slice(0, 650)}`,
     ].join("\n");
-    const answer = await answerAsk({ question, language, chief, items: [...manualItems, ...webItems, ...findingsItem], missing: [], signal: budget });
+    const answer = await answerAsk({ question, language, chief, model: TROUBLESHOOT_MODEL,
+      items: [...manualItems, ...webItems, ...findingsItem], missing: [], signal: budget });
     const summary = [answer.summary, webSearchUnavailable].filter(Boolean).join("\n\n");
     const display = [...findingsItem, ...webItems];
     return NextResponse.json({ title: answer.title, summary, ...(display.length ? { items: display } : {}) } satisfies AskResponse, { headers });

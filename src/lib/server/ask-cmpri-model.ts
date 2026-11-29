@@ -68,9 +68,9 @@ export async function planAsk(question: string, previous: AskContext | undefined
   return output;
 }
 
-export async function answerAsk(input: { question: string; language: AskLanguage; chief: boolean; voice?: boolean; items: AskResultItem[]; missing: string[]; signal: AbortSignal }): Promise<z.infer<typeof answerSchema> & { spokenDetail?: string }> {
+export async function answerAsk(input: { question: string; language: AskLanguage; chief: boolean; voice?: boolean; model?: string; items: AskResultItem[]; missing: string[]; signal: AbortSignal }): Promise<z.infer<typeof answerSchema> & { spokenDetail?: string }> {
   const { output } = await generateText({
-    model: askWorkersModel(),
+    model: askWorkersModel(input.model),
     abortSignal: input.signal,
     maxRetries: 0,
     maxOutputTokens: 1500,
