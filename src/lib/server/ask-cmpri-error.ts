@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { APICallError, RetryError } from "ai";
 import type { AskLanguage } from "@/lib/ask-cmpri/types";
 
-export type AskFailurePhase = "native-load" | "native-generate" | "native-response" | "legacy";
+export type AskFailurePhase = "native-load" | "native-generate" | "native-response" | "legacy" | "work-order-read";
 type Category = "ai_request_rejected" | "ai_configuration" | "ai_quota" | "ai_connection" | "timeout" | "cancelled" | "ai_response_invalid" | "unexpected";
 type Classification = { category: Category; errorName: string; providerStatus?: number; providerReason?: string };
 
@@ -84,7 +84,7 @@ const messages: Record<Category, { status: number; en: string; es: string }> = {
 export function reportAskFailure(error: unknown, options: { language: AskLanguage; phase: AskFailurePhase }) {
   const failure = classifyAskFailure(error);
   const requestId = randomUUID();
-  const phase = ["native-load", "native-generate", "native-response", "legacy"].includes(options.phase) ? options.phase : "unknown";
+  const phase = ["native-load", "native-generate", "native-response", "legacy", "work-order-read"].includes(options.phase) ? options.phase : "unknown";
   // Provider errors contain prompts, URLs, headers and full response bodies.
   // Only this newly constructed allowlisted object may reach application logs.
   console.error("ask_cmpri_failure", { requestId, phase, ...failure });

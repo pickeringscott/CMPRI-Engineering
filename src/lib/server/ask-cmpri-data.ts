@@ -300,7 +300,7 @@ function nextDay(value: string) {
   return date.toISOString().slice(0, 10);
 }
 
-export async function askOrders(auth: Authorized, plan: OrderSelection): Promise<AskOrder[]> {
+export async function askOrders(auth: Authorized, plan: OrderSelection, createdWithin?: { from: string; through: string }): Promise<AskOrder[]> {
   const reader = workOrderReader(auth.principal);
   if (!reader.canRead || plan.assignedOnly && !reader.technicianName) return [];
   const query = () => {
@@ -332,6 +332,7 @@ export async function askOrders(auth: Authorized, plan: OrderSelection): Promise
     const from = dateBound(plan.fromDate), to = dateBound(plan.toDate);
     if (from) request = request.gte("created_at", dateEdge(from));
     if (to) request = request.lt("created_at", dateEdge(nextDay(to)));
+    if (createdWithin) request = request.gte("created_at", createdWithin.from).lte("created_at", createdWithin.through);
     const result = await request.order("created_at", { ascending: false }).limit(maxItems + 10);
     if (result.error) throw new Error("Orders unavailable");
     values.push(result.data as AskOrder[] || []);

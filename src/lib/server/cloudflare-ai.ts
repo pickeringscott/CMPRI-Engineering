@@ -60,8 +60,12 @@ export async function speakWithWorkers(text: string, signal: AbortSignal, langua
 }
 
 export async function transcribeWithWorkers(audio: ArrayBuffer, signal: AbortSignal) {
-  const response = await runWorkersModel(TRANSCRIBE_MODEL, audio, "application/octet-stream", signal);
-  const data = await response.json() as { success?: boolean; result?: { text?: unknown } };
-  if (data.success === false || typeof data.result?.text !== "string") throw workersStatusError();
-  return data.result.text.trim();
+  // Whisper Turbo's JSON input has a base64-encoded audio field.
+  const body = JSON.stringify({ audio: Buffer.from(audio).toString("base64") });
+  const response = await runWorkersModel(TRANSCRIBE_MODEL, body, "application/json", signal);
+  const data: unknown = await response.json();
+  if (!data || typeof data !== "object" || ("success" in data && data.success === false)) throw workersStatusError();
+  const result = "result" in data ? data.result : data;
+  if (!result || typeof result !== "object" || !("text" in result) || typeof result.text !== "string") throw workersStatusError();
+  return result.text.trim();
 }

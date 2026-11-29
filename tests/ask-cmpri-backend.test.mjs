@@ -140,6 +140,31 @@ test("assigned tickets are restricted by the authenticated technician name and p
   assert.deepEqual(fields, [["hotel_id", "property"], ["technician_name", "Signed In"]]);
 });
 
+test("recent Open work-order reads filter the property, status, and rolling creation window at the database", async () => {
+  const filters = [];
+  const query = {
+    select() { return query; },
+    eq(field, value) { filters.push(["eq", field, value]); return query; },
+    in(field, values) { filters.push(["in", field, Array.from(values)]); return query; },
+    gte(field, value) { filters.push(["gte", field, value]); return query; },
+    lte(field, value) { filters.push(["lte", field, value]); return query; },
+    order(field, options) { filters.push(["order", field, options.ascending]); return query; },
+    limit() { return Promise.resolve({ data: [], error: null }); },
+  };
+  const principal = {
+    identity: { id: "actor" }, profile: { id: "actor", role: "Chief Engineer", active: true }, hotelId: "property",
+    membership: { user_id: "actor", hotel_id: "property", role: "admin", active: true }, permissions: [],
+  };
+  const from = "2026-11-26T07:30:00.000Z";
+  const through = "2026-11-29T07:30:00.000Z";
+  await data.askOrders({ principal, admin: { from() { return query; } } },
+    { ...basePlan, ticketStatus: "Open" }, { from, through });
+  assert.deepEqual(filters, [
+    ["eq", "hotel_id", "property"], ["in", "status", ["Open"]],
+    ["gte", "created_at", from], ["lte", "created_at", through], ["order", "created_at", false],
+  ]);
+});
+
 test("exact work order identifiers are matched before limits and alphanumeric room numbers survive", async () => {
   let expression;
   const order = { id: "ticket", display_id: "WO#1042", room: "Room 103B", hotel_id: "property" };

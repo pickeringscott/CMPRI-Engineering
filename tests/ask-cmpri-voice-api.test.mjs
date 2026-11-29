@@ -51,7 +51,7 @@ test("voice transcription requires a signed-in Chief Engineer with app authentic
   assert.equal(h.calls.length, 0);
 });
 
-test("voice sends the original recording to Workers AI and returns the transcript privately", async () => {
+test("voice encodes the original recording for Whisper Turbo and returns the transcript privately", async () => {
   const h = fixture();
   const response = await h.send(recording, { "Content-Type": "audio/webm; codecs=opus" });
   assert.equal(response.status, 200);
@@ -60,8 +60,16 @@ test("voice sends the original recording to Workers AI and returns the transcrip
   assert.equal(h.calls.length, 1);
   assert.equal(h.calls[0].url, "https://api.cloudflare.com/client/v4/accounts/fixture-account/ai/run/@cf/openai/whisper-large-v3-turbo");
   assert.equal(h.calls[0].options.headers.Authorization, "Bearer fixture-secret");
-  assert.equal(h.calls[0].options.headers["Content-Type"], "application/octet-stream");
-  assert.deepEqual(new Uint8Array(h.calls[0].options.body), recording);
+  assert.equal(h.calls[0].options.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(h.calls[0].options.body), { audio: Buffer.from(recording).toString("base64") });
+});
+
+test("voice accepts the model's direct transcription response, including silence", async () => {
+  const h = fixture();
+  h.settings.reply = { text: "  " };
+  const response = await h.send();
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { text: "" });
 });
 
 test("voice rejects non-audio, empty, and oversized requests before calling Workers AI", async () => {
@@ -88,5 +96,7 @@ test("voice returns safe error responses for missing credentials, quota, and inv
   assert.doesNotMatch(await response.text(), /fixture-secret|Upstream diagnostics/);
   h.settings.status = 200;
   h.settings.reply = { success: true, result: { text: {} } };
+  assert.equal((await h.send()).status, 502);
+  h.settings.reply = { success: false, result: { text: "Do not return this." } };
   assert.equal((await h.send()).status, 502);
 });

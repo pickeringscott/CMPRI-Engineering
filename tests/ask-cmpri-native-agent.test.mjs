@@ -657,6 +657,62 @@ test("property clock requests answer from Central Time without calling Workers A
   assert.equal((await handler.POST(request({ question: "What time is it right now?" }))).status, 401);
 });
 
+test("recent open work orders use a scoped rolling date filter and skip Workers AI", async () => {
+  const through = "2026-11-24T14:21:00.000Z";
+  class FixedDate extends Date { static now() { return Date.parse(through); } }
+  const order = { id: ticketId, hotel_id: hotel, display_id: "WO#121", status: "Open", issue: "Fixture sink leak" };
+  const reads = [];
+  let keyChecks = 0, authorized = true;
+  const handler = loadTs("src/app/api/ask-cmpri/route.ts", {
+    "@/lib/server/ask-cmpri-error": { reportAskFailure: () => assert.fail("Unexpected recent work-order failure") },
+    "next/server": { NextResponse: { json: Response.json } }, zod,
+    "@/lib/server/roles": { profileIsChiefEngineer: () => true, profileIsEstablishedHoursChief: () => false },
+    "@/lib/server/auth": { requireUserAttempt: async () => authorized ? { ok: true, mcp: false, principal } : { ok: false } },
+    "@/lib/work-order-attribution": {},
+    "@/lib/server/ask-cmpri-data": {
+      askContextSchema: zod.z.object({}).passthrough(), askPermittedSources: current => { assert.equal(current, principal); return ["orders"]; },
+      askOrders: async (auth, plan, createdWithin) => {
+        assert.equal(auth.principal.hotelId, order.hotel_id);
+        assert.equal(auth.principal.identity.id, actor);
+        reads.push(plain({ plan, createdWithin }));
+        return [order];
+      },
+      askOrderItem: row => ({
+        id: "order:" + row.id, title: row.display_id, text: row.issue, source: "CMPRI · Work orders", sourceType: "internal",
+        record: { kind: "order", id: row.id, label: row.display_id },
+      }),
+    },
+    "@/lib/server/ask-cmpri-model": { askWorkersConfig: () => { keyChecks++; return null; } },
+    "@/lib/server/ask-cmpri-actions": { askPhotoSchema: zod.z.object({}) },
+  }, { TextDecoder, AbortSignal, Buffer, Error, Date: FixedDate, Intl, process: { env: { SUPABASE_SERVICE_ROLE_KEY: "fixture-signing-secret" } } });
+
+  const question = "Show me open work orders from the last 3 days.";
+  const response = await handler.POST(request({ question }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result.items.map(item => item.record), [{ kind: "order", id: ticketId, label: "WO#121" }]);
+  assert.equal(result.items[0].text, order.issue);
+  assert.ok(result.context.contextProof);
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].plan.ticketStatus, "Open");
+  assert.equal(reads[0].plan.assignedOnly, false);
+  assert.deepEqual(reads[0].createdWithin, { from: "2026-11-21T14:21:00.000Z", through });
+  assert.equal(keyChecks, 0);
+
+  for (const input of [
+    { question, files: [{ id: "fixture-file", name: "orders.txt", type: "text/plain", size: 4, text: "text" }] },
+    { question: "Close the open work orders from the last 3 days." },
+    { question: "Show me open work orders from the last 3 days and close them." },
+  ]) {
+    assert.equal((await handler.POST(request(input))).status, 503);
+  }
+  assert.equal(reads.length, 1);
+  assert.equal(keyChecks, 3, "other requests still check the existing Workers AI configuration");
+  authorized = false;
+  assert.equal((await handler.POST(request({ question }))).status, 401);
+  assert.equal(reads.length, 1);
+});
+
 test("the exact reported PM year-end question bypasses Workers AI and returns the deterministic PM helper result", async () => {
   let keyChecks = 0, plannerCalls = 0;
   const pmCalls = [];

@@ -47,6 +47,7 @@ type Authorized = { headers: Record<string, string>; scope: string };
 type Attachments = NonNullable<AskTurn["attachments"]>;
 type Call = { id: string; active: boolean; origin: "launcher" | "modal"; disclose: boolean; scope?: string; ready?: Promise<Authorized> };
 type Submission = { turn: AskTurn; voice: boolean; delegationId?: string; call?: Call; scope?: string; draft: File[] };
+type AskAlert = string | { text: string; turnId: string };
 const noFileStatus: AskCmpriFilesStatus = { pending: 0, error: null };
 const emptyAnswer: AskResponse = { title: "", summary: "" };
 const defaultVoices = { en: ASK_CLOUDFLARE_VOICES.en[0], es: ASK_CLOUDFLARE_VOICES.es[0] };
@@ -111,7 +112,7 @@ export default function AskCmpri() {
   const [expandedHistory, setExpandedHistory] = useState("");
   const [pending, setPending] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [alert, setAlert] = useState("");
+  const [alert, setAlert] = useState<AskAlert>("");
   const [manualLink, setManualLink] = useState<{ href: string; name: string }>();
   const [authProblem, setAuthProblem] = useState("");
   const [draftFiles, setDraftFiles] = useState<File[]>([]);
@@ -565,7 +566,7 @@ export default function AskCmpri() {
           updateTurn(turn.id, { waiting: false, outcome: description }, auth.scope, call?.id);
           if (fromVoice && call?.active) voice.speak(description, submission.delegationId);
         }
-        setAlert(description);
+        setAlert({ text: description, turnId: turn.id });
       }
     } finally {
       if (search.current?.controller === controller) {
@@ -1138,6 +1139,9 @@ export default function AskCmpri() {
   const engaged = !!turns.length || voice.active || callEngaged;
   const canSearch = practice || verified;
   const working = pending || saving;
+  const visibleTurns = view === "history" ? history.find(entry => entry.id === expandedHistory)?.turns : turns;
+  const hasInlineAlert = view !== "files" && canSearch && typeof alert !== "string"
+    && visibleTurns?.some(turn => turn.id === alert.turnId && turn.outcome === alert.text);
   const mic = <button type="button" className="ask-pill-icon ask-mic" aria-label={t("Start voice call")}
     aria-describedby="ask-cmpri-mic-tip" disabled={!verified || practice || saving}
     onFocus={() => { void voice.refreshMicrophone(); }} onPointerEnter={() => { void voice.refreshMicrophone(); }}
@@ -1172,7 +1176,9 @@ export default function AskCmpri() {
         <button type="button" className="ask-quiet" onClick={() => void authorize(undefined, authRef.current?.scope)
           .then(auth => openVerified({ tab: "search" }, false, auth)).catch(sessionProblem)}>{t("Try again")}</button>
       </div>}
-      {alert && !authProblem && <p className="ask-request-status" role="alert">{alert}</p>}
+      {alert && !authProblem && !hasInlineAlert && <p className="ask-request-status" role="alert">
+        {typeof alert === "string" ? alert : alert.text}
+      </p>}
       {verified && manualLink && <p className="ask-request-status"><a className="ask-text-action" href={manualLink.href} target="_blank" rel="noopener noreferrer">{manualLink.name}</a></p>}
       {verified && recoveries.length > 0 && <section className="ask-recoveries" aria-label={t("Attachment recovery")}>
         {recoveries.map(batch => <div key={batch.id}>

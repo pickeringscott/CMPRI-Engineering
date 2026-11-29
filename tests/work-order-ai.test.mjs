@@ -87,14 +87,14 @@ test("troubleshooting uses Llama and clips the uploaded reference without splitt
   assert.equal(prompt.manualText, "x".repeat(11999));
 });
 
-test("transcription preserves binary data and speech returns an audio response", async () => {
+test("transcription encodes the recording for Whisper Turbo and speech returns an audio response", async () => {
   const h = fixture();
   const audio = new Uint8Array([26, 69, 223, 163]);
   const response = await h.send("transcribe", audio, "application/octet-stream");
   assert.deepEqual(await response.json(), { text: "Water under the sink." });
   assert.match(h.calls[0].path, /@cf\/openai\/whisper-large-v3-turbo$/);
-  assert.equal(h.calls[0].headers.get("content-type"), "application/octet-stream");
-  assert.deepEqual(new Uint8Array(h.calls[0].body), audio);
+  assert.equal(h.calls[0].headers.get("content-type"), "application/json");
+  assert.deepEqual(JSON.parse(h.calls[0].body), { audio: Buffer.from(audio).toString("base64") });
   const speech = await h.json("speak", { text: "Check the sink." });
   assert.equal(speech.headers.get("content-type"), "audio/mpeg");
   assert.equal(speech.headers.get("cache-control"), "private, no-store");

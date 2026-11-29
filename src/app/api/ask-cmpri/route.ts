@@ -5,7 +5,7 @@ import type { AskContext, AskLanguage, AskResponse, AskResultItem, AskSource, As
 import { profileIsChiefEngineer, profileIsEstablishedHoursChief } from "@/lib/server/roles";
 import { requireUserAttempt } from "@/lib/server/auth";
 import { validFirstName } from "@/lib/work-order-attribution";
-import { applyAskContext, askContextSchema, askPermittedSources, asksToReformat, askText, explicitAskOrders, readAskSources, validAskRoom } from "@/lib/server/ask-cmpri-data";
+import { applyAskContext, askContextSchema, askOrderItem, askOrders, askPermittedSources, asksToReformat, askText, explicitAskOrders, readAskSources, validAskRoom } from "@/lib/server/ask-cmpri-data";
 import { askWorkersConfig, answerAsk, canonicalAskManufacturer, knownPublicAskEquipment, planAsk, publicAskQuery, searchPublicAsk, type AskPlan } from "@/lib/server/ask-cmpri-model";
 import { askPhotoSchema, beginAskAction, confirmAskAction } from "@/lib/server/ask-cmpri-actions";
 import { reportAskFailure, type AskFailurePhase } from "@/lib/server/ask-cmpri-error";
@@ -136,6 +136,19 @@ function questionLanguage(question: string, fallback: AskLanguage) {
   if (/(?:[¿¡]|\b(?:habitaci[oó]n|inodoro|ducha|aver[ií]a|revisa|gotea|orden de trabajo|quiero|puedes|falla|fuga|arregl[oa]|notas del personal|no calienta|no funciona|busca|ubicaci[oó]n)\b)/i.test(question)) return "es";
   if (/^(?:in english|please respond in english)|\b(?:where is|what is|show me|which rooms|find the|create a work order)\b/i.test(question)) return "en";
   return fallback;
+}
+
+const englishDayWords = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const spanishDayWords = ["uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez"];
+
+function recentOpenOrderDays(question: string) {
+  const normalized = question.trim().toLowerCase().replace(/^[¿¡]\s*|[?!.]+\s*$/g, "").replace(/\s+/g, " ");
+  const english = /^(?:(?:show(?: me)?|list|find|what are|which are) )?(?:the )?open work orders? (?:from |for |in )?(?:the )?(?:last|past) ([a-z]+|[1-9]\d{0,2}) days?$/.exec(normalized);
+  const spanish = /^(?:(?:muestra(?:me)?|lista|busca|dime) )?(?:las )?[oó]rdenes de trabajo abiertas (?:de |en )?(?:los )?[uú]ltimos ([a-z]+|[1-9]\d{0,2}) d[ií]as?$/.exec(normalized);
+  const match = english || spanish;
+  if (!match) return undefined;
+  const days = Number(match[1]) || (english ? englishDayWords : spanishDayWords).indexOf(match[1]) + 1;
+  return days >= 1 && days <= 365 ? { days, language: english ? "en" as const : "es" as const } : undefined;
 }
 
 function fileItems(input: SearchInput): AskResultItem[] {
@@ -390,6 +403,34 @@ export async function POST(request: NextRequest) {
       items: pm.items.map(item => ({ ...item, record: { kind: "module" as const, id: "/engineering/preventive-maintenance", label: "Open Preventive Maintenance" } })),
       context: attest({ question: parsed.data.question.slice(0, 650), language, sources: ["preventiveMaintenance"], rooms }, auth.principal),
     } satisfies AskResponse, { headers });
+  }
+  const recentOrders = !parsed.data.files?.length && !parsed.data.attachments?.length
+    ? recentOpenOrderDays(parsed.data.question) : undefined;
+  if (recentOrders) {
+    const { days, language } = recentOrders;
+    const spanish = language === "es";
+    if (!askPermittedSources(auth.principal).includes("orders")) {
+      return NextResponse.json({ error: spanish ? "Se requiere acceso a las órdenes de trabajo." : "Work-order access is required." }, { status: 403, headers });
+    }
+    try {
+      const now = Date.now();
+      const rows = await askOrders(auth, { rooms: [], workOrders: [], terms: [], assignedOnly: false, status: "all", ticketStatus: "Open" },
+        { from: new Date(now - days * 86_400_000).toISOString(), through: new Date(now).toISOString() });
+      const items = rows.map(row => askOrderItem(row));
+      const period = spanish ? `en ${days === 1 ? "las últimas 24 horas" : `los últimos ${days} días`}` : `in the last ${days === 1 ? "24 hours" : `${days} days`}`;
+      const summary = items.length
+        ? spanish ? `Se muestran ${items.length} órdenes abiertas creadas ${period}.`
+          : `Showing ${items.length} open work ${items.length === 1 ? "order" : "orders"} created ${period}.`
+        : spanish ? `No encontré órdenes abiertas creadas ${period}.` : `I found no open work orders created ${period}.`;
+      return NextResponse.json({
+        title: spanish ? "Órdenes de trabajo abiertas" : "Open work orders", summary, items,
+        context: attest({ question: parsed.data.question, language, sources: ["orders"], ticketStatus: "Open",
+          evidence: items.map(item => item.id) }, auth.principal),
+      } satisfies AskResponse, { headers });
+    } catch (error) {
+      const failure = reportAskFailure(error, { language, phase: "work-order-read" });
+      return NextResponse.json(failure.body, { status: failure.status, headers: { ...headers, ...failure.headers } });
+    }
   }
   if (!askWorkersConfig()) return NextResponse.json({ error: "Ask CMPRI is unavailable. Configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the server." }, { status: 503, headers });
   const usesAttachments = !parsed.data.question && Boolean(parsed.data.attachments?.length) && previous?.pending?.needs === "photo";

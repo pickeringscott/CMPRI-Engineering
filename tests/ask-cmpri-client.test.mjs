@@ -244,6 +244,29 @@ test("ordinary reopen selects Search even with history and explicit History rema
   } finally { await h.close(); }
 });
 
+test("an Ask timeout appears once in the current view", async () => {
+  const h = await fixture();
+  const timeout = "Ask CMPRI took too long to respond. Try again.";
+  const globalAlert = () => h.container.querySelector(".ask-request-status[role=alert]");
+  try {
+    h.queue({ error: timeout }, 504);
+    await h.submit("Find room 212.");
+    assert.equal(h.container.querySelector(".ask-outcome").textContent, timeout);
+    assert.equal(globalAlert(), null);
+    await h.click("History");
+    assert.equal(globalAlert().textContent, timeout);
+    await act(async () => {
+      const entry = h.container.querySelector(".ask-history-entry");
+      entry.open = true;
+      entry.dispatchEvent(new dom.window.Event("toggle"));
+      await flush();
+    });
+    assert.equal(globalAlert(), null);
+    await h.click("Search");
+    assert.equal(globalAlert(), null);
+  } finally { await h.close(); }
+});
+
 test("Cloudflare voice picker offers tagged English voices and hides while typing", async () => {
   const oldPreference = "cmpri:ask-live-voice:v1:hotel-fixture:chief-fixture";
   window.localStorage.setItem(oldPreference, "marin");
