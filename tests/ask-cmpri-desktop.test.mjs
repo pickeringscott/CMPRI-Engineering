@@ -102,7 +102,11 @@ test("a wide no-hover dashboard positions the full Ask launcher and submits the 
     assert.ok(parseFloat(h.document.body.style.getPropertyValue("--ask-launcher-clearance")) > 0);
     h.input.value = "Which rooms have late checkouts?";
     h.input.dispatchEvent(new h.window.InputEvent("input", { bubbles: true, inputType: "insertText" }));
-    h.input.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const enter = { key: "Enter", bubbles: true, cancelable: true };
+    h.input.dispatchEvent(new h.window.KeyboardEvent("keydown", enter));
+    const repeat = new h.window.KeyboardEvent("keydown", { ...enter, repeat: true });
+    h.input.dispatchEvent(repeat);
+    assert.equal(repeat.defaultPrevented, true);
     assert.equal(h.opens.length, 1);
     assert.equal(h.opens[0].query, "Which rooms have late checkouts?");
     assert.equal(h.opens[0].tab, "search");
@@ -110,6 +114,19 @@ test("a wide no-hover dashboard positions the full Ask launcher and submits the 
     h.opens[0].onQuestionSent();
     assert.equal(h.input.value, "");
     assert.equal(h.launcher.getState().query, "");
+  } finally { h.close(); }
+});
+
+test("the desktop microphone launches the Ask dialog in voice mode", () => {
+  const h = fixture();
+  try {
+    const mic = h.form.querySelector("#desktop-ask-mic");
+    assert.equal(mic.getAttribute("aria-haspopup"), "dialog");
+    mic.click();
+    assert.equal(h.opens.length, 1);
+    assert.equal(h.opens[0].opener, mic);
+    assert.equal(h.opens[0].voice, true);
+    assert.equal(h.opens[0].query, undefined);
   } finally { h.close(); }
 });
 

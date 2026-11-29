@@ -48,8 +48,6 @@ type Attachments = NonNullable<AskTurn["attachments"]>;
 type Call = {
   id: string;
   active: boolean;
-  origin: "launcher" | "modal";
-  disclose: boolean;
   receivedCaptures: Set<string>;
   scope?: string;
   ready?: Promise<Authorized>;
@@ -621,13 +619,9 @@ export default function AskCmpri() {
       onSent: clearSentQuestion });
   }
 
-  function startVoice(origin: Call["origin"]) {
+  function startVoice() {
     if (practiceRef.current || callRef.current?.active || voice.active || confirmation.current) return;
-    if (origin === "launcher") {
-      closeProposals(t("Proposal closed."));
-      clearSearch();
-    }
-    const call: Call = { id: crypto.randomUUID(), active: true, origin, disclose: origin === "launcher", receivedCaptures: new Set() };
+    const call: Call = { id: crypto.randomUUID(), active: true, receivedCaptures: new Set() };
     callRef.current = call;
     call.ready = authorize(undefined, authRef.current?.scope).then(auth => {
       if (callRef.current === call) call.scope = auth.scope;
@@ -663,13 +657,13 @@ export default function AskCmpri() {
     pickSample();
   }
 
-  async function openVerified(detail: NormalizedOpenDetail, carry: boolean, auth: Authorized) {
+  async function openVerified(detail: NormalizedOpenDetail, auth: Authorized) {
     const ticket = ++opening.current;
     const recent = historyRef.current[0];
     currentView(detail.tab || "search");
     if (detail.tab === "history" && recent) setExpandedHistory(recent.id);
     if (detail.query) submit(detail.query, false, detail.onQuestionSent);
-    else if (!carry && detail.voice) startVoice("modal");
+    else if (detail.voice) startVoice();
     if (!detail.voice) requestAnimationFrame(() => {
       if (ticket !== opening.current || !openRef.current || dialog.current?.querySelector('[aria-modal="true"]')) return;
       focusAfterLayout(viewRef.current === "search" ? field.current : document.getElementById(`ask-cmpri-${viewRef.current}-tab`));
@@ -692,10 +686,6 @@ export default function AskCmpri() {
     }
     if (!authorized || authRef.current?.scope !== authorized.scope) return;
     const detail: NormalizedOpenDetail = { ...request, tab: notebookRequest ? "search" : request.tab as View | undefined };
-    if (detail.voice && !detail.practice && !openRef.current) {
-      startVoice("launcher");
-      return;
-    }
     if (detail.practice) {
       closeProposals(t("Proposal closed."));
       voice.stop();
@@ -710,21 +700,14 @@ export default function AskCmpri() {
       return;
     }
     if (practiceRef.current) return;
-    const wasOpen = openRef.current;
-    const carry = !!callRef.current?.disclose;
-    if (!wasOpen) {
+    if (!openRef.current) {
       setAuthProblem("");
-      if (!carry) {
-        closeProposals(t("Proposal closed."));
-        clearSearch();
-        setCallEngaged(false);
-        setDraftNote("");
-        setRecap([]);
-        setReviewDraft(false);
-      } else {
-        callRef.current!.disclose = false;
-        queryText("");
-      }
+      closeProposals(t("Proposal closed."));
+      clearSearch();
+      setCallEngaged(false);
+      setDraftNote("");
+      setRecap([]);
+      setReviewDraft(false);
       currentView(detail.tab || "search");
       prepareOpen(detail);
     }
@@ -732,7 +715,7 @@ export default function AskCmpri() {
       currentView("search");
       queryText(detail.query);
     }
-    void openVerified(detail, carry, authorized).catch(sessionProblem);
+    void openVerified(detail, authorized).catch(sessionProblem);
     void voice.refreshMicrophone();
   }
 
@@ -830,10 +813,9 @@ export default function AskCmpri() {
     if (practice) focusAfterLayout(field.current);
   }, [opened, practice]);
   useEffect(() => {
-    const launcherCall = callRef.current?.origin === "launcher" && !opened;
     window.dispatchEvent(new CustomEvent("cmpri-ask-state", { detail: {
-      open: opened, voiceActive: voice.active && launcherCall, voiceDraft: "", voiceStatus: voice.status,
-      voiceFallback: voice.typingFallback && launcherCall,
+      open: opened, voiceActive: voice.active && !opened, voiceDraft: "", voiceStatus: voice.status,
+      voiceFallback: voice.typingFallback && !opened,
     } }));
   }, [opened, voice.active, voice.status, voice.typingFallback]);
   useLayoutEffect(() => {
@@ -1162,7 +1144,7 @@ export default function AskCmpri() {
   const mic = <button type="button" className="ask-pill-icon ask-mic" aria-label={t("Start voice call")}
     aria-describedby="ask-cmpri-mic-tip" disabled={!verified || practice || saving}
     onFocus={() => { void voice.refreshMicrophone(); }} onPointerEnter={() => { void voice.refreshMicrophone(); }}
-    onClick={() => startVoice("modal")}><i aria-hidden="true" /></button>;
+    onClick={startVoice}><i aria-hidden="true" /></button>;
   const askSample = <div className="ask-sample-question">
     <p>{t("Sample question")}</p>
     <button type="button" onClick={() => submit(sample)} disabled={(!canSearch && !authProblem) || working}>{t(sample)}</button>
@@ -1191,7 +1173,7 @@ export default function AskCmpri() {
       {authProblem && <div className="ask-request-status" role="alert">
         <p>{authProblem}</p>
         <button type="button" className="ask-quiet" onClick={() => void authorize(undefined, authRef.current?.scope)
-          .then(auth => openVerified({ tab: "search" }, false, auth)).catch(sessionProblem)}>{t("Try again")}</button>
+          .then(auth => openVerified({ tab: "search" }, auth)).catch(sessionProblem)}>{t("Try again")}</button>
       </div>}
       {alert && !authProblem && !hasInlineAlert && <p className="ask-request-status" role="alert">
         {typeof alert === "string" ? alert : alert.text}
@@ -1272,7 +1254,12 @@ export default function AskCmpri() {
     </div>
     {view === "search" && <footer ref={footer} className="ask-footer">
       {verified && (voice.active || voice.typingFallback || reviewDraft) && <div className="ask-voice-panel">
-        {(voice.active || voice.typingFallback) && <div className="ask-voice-meta"><strong>{t("Voice call")}</strong><span role="status">{voice.status}</span></div>}
+        {(voice.active || voice.typingFallback) && <div className="ask-voice-meta">
+          <strong>{t("Voice call")}</strong><span role="status">{voice.muted ? t("Microphone muted.") : voice.status}</span>
+          {voice.connected && <button type="button" className="ask-text-action" onClick={voice.toggleMute}>
+            {t(voice.muted ? "Unmute microphone" : "Mute microphone")}
+          </button>}
+        </div>}
         {voice.typingFallback && <button type="button" className="ask-text-action" onClick={() => focusAfterLayout(field.current)}>{t("Type a question")}</button>}
         {voice.speaking && <button type="button" className="ask-text-action" onClick={voice.skipSpeech}>{t("Skip audio")}</button>}
         {voice.reply && <p aria-label={language === "es" ? "Respuesta hablada" : "Spoken reply"}>{voice.reply}</p>}

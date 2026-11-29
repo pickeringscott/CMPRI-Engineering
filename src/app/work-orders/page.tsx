@@ -2696,11 +2696,11 @@ export default function WorkOrdersPage() {
               userId={cmpriSession?.user.id} issue={issue} equipment={selectedCreateAsset?.name} stem="work-order" disabled={loading} />}
 
             {canViewTroubleshootingGuide && (
-              <section aria-label={tx("Troubleshooting Guide")} className="rounded-xl border border-amber-500/30 bg-slate-950/70 p-2">
+              <section aria-label={tx("Troubleshooting Guide")} className="cmpri-troubleshooting-guide rounded-xl bg-slate-950/70 p-2">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-lg font-bold text-amber-300">{tx("Suggested Troubleshooting")}</h2>
-                    <p className="mt-1 text-xs text-slate-400">{tx("Only instructions from this equipment's approved uploaded document are shown. No AI-generated instructions.")}</p>
+                    <h2 className="text-lg font-bold">{tx("Suggested Troubleshooting")}</h2>
+                    <p className="mt-1 text-xs">{tx("Only instructions from this equipment's approved uploaded document are shown. No AI-generated instructions.")}</p>
                   </div>
                   {troubleshootingLoading && <span className="text-xs text-slate-400">{tx("Loading equipment guidance...")}</span>}
                 </div>
@@ -2714,12 +2714,12 @@ export default function WorkOrdersPage() {
                 {troubleshootingError && <p role="status" className="mt-3 text-xs text-amber-200">{troubleshootingError}</p>}
                 {trustedTroubleshootingKnowledge && troubleshootingReason && <p role="status" className="mt-2 text-xs text-amber-200">{troubleshootingReason}</p>}
                 {troubleshootingSteps.length > 0
-                  ? <ol className="mt-2 space-y-1 text-sm text-slate-300">
+                  ? <ol className="mt-2 space-y-1 text-sm">
                     {troubleshootingSteps.map((step, index) => {
                       const semantics = sourceSemantics(step);
                       return (
                       <li key={`${step}-${index}`} className="flex gap-2">
-                        <span className="font-semibold text-amber-400">{index + 1}.</span>
+                        <span className="font-semibold">{index + 1}.</span>
                         <div className="min-w-0">
                           <span>{step}</span>{semantics && <span data-source-semantics={semantics.kind} aria-label={tx("Source label: {value1}", { value1: semantics.label })} className="ml-1 inline-block rounded-sm border px-1 align-middle text-[10px] leading-3" style={{ color: semantics.color, borderColor: semantics.color }}>{semantics.label}</span>}
                           {selectedCreateAsset && troubleshootingUserId && trustedTroubleshootingKnowledge?.source?.sha256 && (

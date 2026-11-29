@@ -12,15 +12,15 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
       directions: [
         [
           "Search field",
-          "Click to the right of the Ask CMPRI star. Type a question like the one in the preview."
+          "Click to the right of the Cloudflare icon. Type a question like the one in the preview."
         ],
         [
-          "Enter or Ask CMPRI star",
-          "Press Enter or click the star to run the question you typed."
+          "Enter or Cloudflare icon",
+          "Press Enter or click the icon to run the question you typed."
         ],
         [
-          "Ask CMPRI star with an empty field",
-          "To start inside the Ask CMPRI window, leave the dashboard field empty and click the star."
+          "Cloudflare icon with an empty field",
+          "To start inside the Ask CMPRI window, leave the dashboard field empty and click the icon."
         ],
         [
           "Weather modal",
@@ -32,7 +32,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         src: "/beginners-guide/captures/ask-cmpri/ask-launch-text.webp",
         width: 370,
         height: 73,
-        alt: "The updated desktop search pill with a typed question and its Ask CMPRI star"
+        alt: "The desktop search pill with a typed question"
       },
       target: [
         96,
@@ -46,7 +46,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         directions: [
           [
             "Ask CMPRI button",
-            "Tap the button with the Ask CMPRI star."
+            "Tap the button with the Cloudflare icon."
           ],
           [
             "Search field",
@@ -83,11 +83,11 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           "Ask one question and pause. Cloudflare transcribes your question and Ask CMPRI reads the answer aloud. Start speaking to stop playback and ask a follow-up."
         ],
         [
-          "Ask CMPRI star",
-          "While the call is active, click the star to open Search and read the transcript. Select Skip audio to stop playback and ask a follow-up sooner."
+          "Search",
+          "The microphone opens Ask CMPRI. The transcript appears in Search. Select Skip audio to stop playback and ask a follow-up."
         ]
       ],
-      result: "The microphone shows a listening status and plays the spoken ready message when the line is quiet. The red Stop button replaces the mic. Opening Search shows the transcript and keeps the same call connected.",
+      result: "Ask CMPRI opens, shows the listening status, and plays the spoken ready message when the line is quiet. The red Stop button ends the call.",
       screenshot: {
         src: "/beginners-guide/captures/ask-cmpri/ask-launch-mic.webp",
         width: 254,
@@ -105,7 +105,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         directions: [
           [
             "Microphone",
-            "In Search, tap the microphone next to the Ask CMPRI star. Allow microphone access if asked."
+            "In Search, tap the microphone next to the Cloudflare icon. Allow microphone access if asked."
           ],
           [
             "Voice",
@@ -121,7 +121,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           src: "/beginners-guide/captures/ask-cmpri/ask-voice-mic-mobile.webp",
           width: 374,
           height: 75,
-          alt: "The mobile Ask CMPRI search pill showing the microphone to the left of the Ask CMPRI star"
+          alt: "The mobile Ask CMPRI search pill showing the microphone"
         },
         target: [
           6,
@@ -198,7 +198,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
       directions: [
         [
           "Search field",
-          "Click next to the Ask CMPRI star and type your question."
+          "Click next to the Cloudflare icon and type your question."
         ],
         [
           "Paperclip",
@@ -227,7 +227,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         directions: [
           [
             "Search field",
-            "Tap next to the Ask CMPRI star and type your question."
+            "Tap next to the Cloudflare icon and type your question."
           ],
           [
             "Paperclip",

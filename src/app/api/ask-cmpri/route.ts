@@ -398,6 +398,29 @@ export async function POST(request: NextRequest) {
       context: attest(trusted && prior ? { ...prior, language } : { language }, auth.principal),
     } satisfies AskResponse, { headers });
   }
+  if (!hasAttachments && /^(?:(?:show(?: me)?|list|find) )?(?:the )?available rooms with urgent work orders[?!.]?$/i.test(parsed.data.question.replace(/\s+/g, " "))) {
+    const { readAvailableUrgentWorkOrders } = await import("@/lib/server/ask-cmpri-available-urgent");
+    const result = await readAvailableUrgentWorkOrders(request, language);
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status, headers });
+    const { rooms, items, missingStatus } = result;
+    const spanish = language === "es";
+    const roomCount = rooms.length, orderCount = items.length;
+    const found = spanish
+      ? roomCount === 0 ? "No encontré habitaciones disponibles con órdenes de trabajo urgentes."
+        : `Hay ${roomCount} ${roomCount === 1 ? "habitación disponible" : "habitaciones disponibles"} con ${orderCount} ${orderCount === 1 ? "orden de trabajo urgente" : "órdenes de trabajo urgentes"}.`
+      : roomCount === 0 ? "No rooms marked Available have urgent work orders."
+        : `${roomCount} available ${roomCount === 1 ? "room has" : "rooms have"} ${orderCount} urgent work ${orderCount === 1 ? "order" : "orders"}.`;
+    const incomplete = missingStatus ? spanish
+      ? ` No se conoce el estado de ${missingStatus} ${missingStatus === 1 ? "habitación" : "habitaciones"} con órdenes urgentes.`
+      : ` Availability was not reported for ${missingStatus} ${missingStatus === 1 ? "room" : "rooms"} with urgent work orders.` : "";
+    return NextResponse.json({
+      title: spanish ? "Habitaciones disponibles con órdenes urgentes" : "Available rooms with urgent work orders",
+      summary: found + incomplete,
+      items,
+      context: attest({ question: parsed.data.question, language, sources: ["orders", "rooms"], rooms: rooms.slice(0, 8),
+        roomIntent: "availability", roomAvailability: "available", evidence: items.slice(0, 75).map(item => item.id) }, auth.principal),
+    } satisfies AskResponse, { headers });
+  }
   // The reported year-end PM rate question is a deterministic CMPRI calculation.
   // It must not fail merely because the text planner omits a PM source or Workers AI is unavailable.
   if (language === "en" && /\b(?:PMs?|prevent(?:ive|ative) maintenance)\b/i.test(parsed.data.question)

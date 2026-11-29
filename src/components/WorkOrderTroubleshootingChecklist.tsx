@@ -316,7 +316,7 @@ export default function WorkOrderTroubleshootingChecklist({ workOrderId, session
                 <span aria-hidden="true" data-troubleshooting-box className={styles.box} style={{ borderColor: color, color, backgroundColor: visual === "empty" ? "transparent" : `${color}18` }}>{visual !== "empty" && <svg className={styles.tick} viewBox="0 0 16 16"><path d="m3 8.5 3.25 3 6.75-7" /></svg>}</span>
               </button>
               <div className="min-w-0 flex-1">
-                <p className="text-sm leading-4 text-slate-200">{chart?.detail || step.label}{semantics && <span data-source-semantics={semantics.kind} aria-label={t("Source label: {label}", {label: semantics.label})} className="ml-1 inline-block rounded-sm border px-1 align-middle text-[10px] leading-3" style={{ color: semantics.color, borderColor: semantics.color }}>{semantics.label}</span>}</p>
+                <p className="text-sm leading-4">{chart?.detail || step.label}{semantics && <span data-source-semantics={semantics.kind} aria-label={t("Source label: {label}", {label: semantics.label})} className="ml-1 inline-block rounded-sm border px-1 align-middle text-[10px] leading-3" style={{ color: semantics.color, borderColor: semantics.color }}>{semantics.label}</span>}</p>
                 <p className="text-xs text-slate-400">{t("Tried", "Intentado")}</p>
                 <p id={`troubleshooting-status-${step.id}`} className={showStatus ? "text-[10px] leading-3 text-slate-400" : "sr-only"}>{busy === step.id ? t("Saving…") : t(status)}{state?.workerName ? ` · ${t("Completed by {name}", {name: state.workerName})}` : ""}{state?.reviewedBy ? ` · ${t("Reviewed by {name}", {name: state.reviewedBy})}` : ""}</p>
                 {state && canSaveTroubleshootingAttempt(display, state)

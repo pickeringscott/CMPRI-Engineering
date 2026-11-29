@@ -186,6 +186,10 @@
 [data-ticket-layout] .cmpri-ticket-accordion-title{flex-wrap:wrap}
 
 /* Compact reading applies to the troubleshooting guide, including its source text. */
+.cmpri-troubleshooting-guide {color:#fff;text-shadow:none;-webkit-text-stroke:0}
+html[data-theme="light"] .cmpri-troubleshooting-guide:not([data-cmpri-modal-theme="true"] *) {color:var(--foreground)}
+.cmpri-troubleshooting-guide [data-pdf-html-page] {color:inherit}
+[data-ticket-layout] [data-ticket-accordion="troubleshooting"]>summary:focus-visible{outline-color:var(--cmpri-palette-link,#7dd3fc)}
 [data-ticket-layout] [data-ticket-accordion="troubleshooting"],
 [data-ticket-layout] [data-ticket-accordion="troubleshooting"] *{line-height:1.15!important}
 [data-ticket-layout] [data-ticket-accordion="troubleshooting"] :is(p,li,h2,h3){margin-block:0!important}

@@ -306,9 +306,9 @@ export default function BeginnerGuide({ user }: { user: GuideUser }) {
               <p>{description}</p>
             </li>)}
             <li className="cmpri-guide-ask-handoff">
-              <span className="cmpri-guide-ask-cmpri-star" aria-hidden="true" />
+              <span className="cmpri-guide-ask-cmpri-mark" aria-hidden="true" />
               <strong>Ask CMPRI</strong>
-              <p>Select the Ask CMPRI star and ask “What’s the status of WO#4218?” to find the reported issue, current status, and notes your role can see.</p>
+              <p>Select the Cloudflare icon and ask “What’s the status of WO#4218?” to find the reported issue, current status, and notes your role can see.</p>
             </li>
           </ul>
           <p className="cmpri-guide-example-ticket">WO#4218 · Room 204 · Bathroom sink drains slowly</p>

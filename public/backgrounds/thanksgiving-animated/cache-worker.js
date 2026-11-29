@@ -1,7 +1,7 @@
 /* Generated allowlist: cache only immutable Thanksgiving artwork, never app data. */
 (() => {
-  const cacheName = 'cmpri-thanksgiving-a794159e57b08503';
-  const files = ["/backgrounds/thanksgiving-animated/assets/turkey.8934e07aa880f4d4.png","/backgrounds/thanksgiving-animated/assets/greeting.bd3767aa5f2b6ee9.png","/backgrounds/thanksgiving-animated/assets/pumpkin-orange.dde1dc2fa1952c57.png","/backgrounds/thanksgiving-animated/assets/pumpkin-pale.6c7612e4bcfe7c30.png","/backgrounds/thanksgiving-animated/scene.bfc89175a05bbced.css","/backgrounds/thanksgiving-animated/leaves.f9f04fd53642d9eb.js","/backgrounds/thanksgiving-animated/scene.55a797cde8e69a4f.js","/backgrounds/thanksgiving-animated/index.310eb2cb80db71af.html"];
+  const cacheName = 'cmpri-thanksgiving-8f3363e8ba481312';
+  const files = ["/backgrounds/thanksgiving-animated/assets/turkey.271bb7dd2058b765.webp","/backgrounds/thanksgiving-animated/assets/greeting.8048ea8f34837278.webp","/backgrounds/thanksgiving-animated/assets/pumpkin-orange.a534c8daec93b6a0.webp","/backgrounds/thanksgiving-animated/assets/pumpkin-pale.c0ca1e7cba80f0f9.webp","/backgrounds/thanksgiving-animated/scene.bfc89175a05bbced.css","/backgrounds/thanksgiving-animated/leaves.f9f04fd53642d9eb.js","/backgrounds/thanksgiving-animated/scene.55a797cde8e69a4f.js","/backgrounds/thanksgiving-animated/index.b9a432779fee0397.html"];
   const allowed = new Set(files.map(path => new URL(path, self.location.origin).href));
   const pending = new Map();
   self.addEventListener('install', event => {

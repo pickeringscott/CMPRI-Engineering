@@ -2560,9 +2560,9 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
             </details>
 
 
-            <details data-ticket-accordion="troubleshooting" onToggle={event => { setTroubleshootingOpen(event.currentTarget.open); if (event.currentTarget.open) troubleshootingOpened.current = true; else if (troubleshootingOpened.current) { troubleshootingOpened.current = false; void finishTroubleshootingSection(); } }} className="rounded-2xl border border-slate-800 bg-slate-900 p-1">
-              <summary className="cmpri-ticket-accordion-title cursor-pointer text-amber-400">
-                <h2 className="text-base font-bold leading-tight tracking-tight text-amber-400">
+            <details data-ticket-accordion="troubleshooting" onToggle={event => { setTroubleshootingOpen(event.currentTarget.open); if (event.currentTarget.open) troubleshootingOpened.current = true; else if (troubleshootingOpened.current) { troubleshootingOpened.current = false; void finishTroubleshootingSection(); } }} className="cmpri-troubleshooting-guide rounded-2xl bg-slate-900 p-1">
+              <summary className="cmpri-ticket-accordion-title cursor-pointer">
+                <h2 className="text-base font-bold leading-tight tracking-tight">
                   <WorkOrderSectionIcon section="troubleshooting" />{t("Suggested Troubleshooting")} </h2>
               </summary>
 
@@ -2654,13 +2654,13 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
 
                 {displayedSteps.length > 0 && (
                   <div className="mt-1">
-                    <h3 className="text-sm font-semibold text-amber-300">{t("General issue-based checks")}</h3>
-                    <ol className="mt-1 space-y-0 text-sm text-slate-300">
+                    <h3 className="text-sm font-semibold">{t("General issue-based checks")}</h3>
+                    <ol className="mt-1 space-y-0 text-sm">
                       {displayedSteps.map((step, index) => {
                         return (
                           <li key={`${step}-${index}`} className="rounded-lg border border-slate-800 bg-slate-950/60 p-0.5">
                             <div className="flex gap-0.5">
-                              <span className="font-semibold text-amber-400">{index + 1}.</span>
+                              <span className="font-semibold">{index + 1}.</span>
                               <span className="flex-1">{step}</span>
                             </div>
                           </li>

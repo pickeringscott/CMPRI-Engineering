@@ -18,6 +18,12 @@ function fixture({ locale = "en-US", supported = true } = {}) {
   let nextTimer = 0, now = 0, level = 0, ended = 0, closedAudio = 0;
   window.setInterval = (callback) => { timers.set(++nextTimer, callback); return nextTimer; };
   window.clearInterval = id => timers.delete(id);
+  window.setTimeout = (callback, delay) => {
+    const id = ++nextTimer, deadline = now + delay;
+    timers.set(id, () => { if (now >= deadline && timers.delete(id)) callback(); });
+    return id;
+  };
+  window.clearTimeout = window.clearInterval;
   Object.defineProperty(window.performance, "now", { value: () => now });
   class Recorder {
     static isTypeSupported = type => type.startsWith("audio/webm");
@@ -281,6 +287,103 @@ test("caller speech stops the active voice before the follow-up plays", async ()
     assert.equal(h.sources[1].started, true);
     h.controller.skipSpeech();
     assert.equal(h.sources[1].stopped, true);
+    assert.equal(h.ended, 0);
+  } finally { h.close(); }
+});
+
+test("mute discards unsubmitted microphone audio and unmute resumes the same call", async () => {
+  const h = fixture();
+  try {
+    const start = h.controller.start();
+    assert.equal(h.state.connected, false);
+    h.controller.toggleMute();
+    assert.equal(h.state.muted, false);
+    const track = await h.grant();
+    await start;
+    assert.equal(h.state.connected, true);
+    h.tick(250, 0.11);
+    h.controller.toggleMute();
+    assert.equal(h.state.muted, true);
+    assert.equal(track.enabled, false);
+    assert.equal(track.stopped, false);
+    assert.equal(h.recorders[0].state, "inactive");
+    h.tick(350, 0.11);
+    assert.equal(h.syntheses.length, 0);
+    h.tick(50, 0.11);
+    assert.equal(h.syntheses[0].message, "Connected to Ask CMPRI. I'm listening.");
+    h.syntheses[0].resolve(new ArrayBuffer(4));
+    await flush();
+    assert.equal(h.sources[0].started, true);
+    await h.say();
+    assert.equal(h.transcriptions.length, 0);
+    assert.equal(h.syntheses.length, 1);
+    assert.equal(h.sources[0].stopped, false);
+    h.sources[0].onended();
+    assert.equal(h.recorders.length, 1);
+
+    h.controller.toggleMute();
+    assert.equal(h.state.muted, false);
+    assert.equal(track.enabled, true);
+    await h.say();
+    assert.equal(h.transcriptions.length, 1);
+    h.controller.toggleMute();
+    assert.equal(h.transcriptions[0].signal.aborted, true);
+    h.transcriptions[0].resolve("Discard this turn.");
+    await flush();
+    assert.equal(h.transcripts.length, 0);
+    assert.equal(h.state.active, true);
+    assert.equal(h.ended, 0);
+    assert.equal(h.captures.length, 1);
+    h.controller.stop();
+    assert.equal(h.state.connected, false);
+    assert.equal(h.state.muted, false);
+    assert.equal(track.stopped, true);
+  } finally { h.close(); }
+});
+
+test("muting during greeting synthesis still plays one ready message", async () => {
+  const h = fixture();
+  try {
+    const track = await h.startListening();
+    h.tick(400);
+    assert.equal(h.syntheses.length, 1);
+    h.controller.toggleMute();
+    assert.equal(track.enabled, false);
+    h.syntheses[0].resolve(new ArrayBuffer(4));
+    await flush();
+    h.tick(350);
+    assert.equal(h.sources.length, 0);
+    h.tick(50);
+    assert.equal(h.sources[0].started, true);
+    assert.equal(h.syntheses.length, 1);
+    await h.say();
+    assert.equal(h.sources[0].stopped, false);
+    assert.equal(h.transcriptions.length, 0);
+  } finally { h.close(); }
+});
+
+test("mute lets a submitted answer play and unmute restores spoken interruption", async () => {
+  const h = fixture();
+  try {
+    const track = await h.startListening();
+    await h.say();
+    h.transcriptions[0].resolve("First question");
+    await flush();
+    h.controller.toggleMute();
+    h.controller.speak("First answer.", h.transcripts[0].id);
+    h.tick(250, 0.11);
+    h.syntheses[0].resolve(new ArrayBuffer(4));
+    await flush();
+    assert.equal(h.sources[0].started, true);
+    assert.equal(track.enabled, false);
+    await h.say();
+    assert.equal(h.sources[0].stopped, false);
+    assert.equal(h.transcriptions.length, 1);
+    h.controller.toggleMute();
+    assert.equal(track.enabled, true);
+    await h.say();
+    assert.equal(h.sources[0].stopped, true);
+    assert.equal(h.transcriptions.length, 2);
     assert.equal(h.ended, 0);
   } finally { h.close(); }
 });

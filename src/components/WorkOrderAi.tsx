@@ -247,8 +247,8 @@ export function WorkOrderAiGuide({ issue, equipment, stem, disabled, t, language
   const source = generated?.context === context && generated.manualText === manual?.text ? generated : undefined;
 
   return (
-    <section aria-label={t("AI Troubleshooting")} className="my-2 space-y-2 rounded-lg border border-slate-700 p-2">
-      <label className="block text-xs font-semibold text-slate-300">
+    <section aria-label={t("AI Troubleshooting")} className="cmpri-troubleshooting-guide my-2 space-y-2 rounded-lg p-2">
+      <label className="block text-xs font-semibold">
         {t("Manual or reference file")}
         <input type="file" accept=".pdf,.txt,.md,.csv" className="mt-1 block max-w-full text-xs"
           disabled={disabled || upload.busy} onChange={event => {
@@ -278,7 +278,7 @@ export function WorkOrderAiGuide({ issue, equipment, stem, disabled, t, language
           if (!signal.aborted) setGenerated({ context, manualText: manual?.text, guide });
         })}>{t(generation.busy ? "Generating guide…" : "Generate Troubleshooting Guide")}</button>
       {source && <>
-        <p className="whitespace-pre-wrap break-words text-sm text-slate-200">{source.guide}</p>
+        <p className="whitespace-pre-wrap break-words text-sm">{source.guide}</p>
         <WorkOrderGuideAudio key={JSON.stringify([context, manual?.filename, source.guide])}
           guide={source.guide} language={language} userId={userId} t={t} />
         <WorkOrderAiExport stem={stem + "-troubleshooting"} title={t("Troubleshooting Guide")} t={t}

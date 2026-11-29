@@ -17,6 +17,8 @@ export interface AskCmpriLiveVoiceOptions {
 
 interface VoiceState {
   active: boolean;
+  connected: boolean;
+  muted: boolean;
   reply: string;
   speaking: boolean;
   status: string;
@@ -72,7 +74,7 @@ const MAX_RECORDING_MS = 40_000;
 function languageFor(locale?: string) { return /^es(?:-|$)/i.test(locale || "") ? "es" : "en"; }
 
 function initialState(locale?: string): VoiceState {
-  return { active: false, reply: "", speaking: false, status: "", typingFallback: false,
+  return { active: false, connected: false, muted: false, reply: "", speaking: false, status: "", typingFallback: false,
     microphone: { state: "checking", text: MESSAGES[languageFor(locale)].checking } };
 }
 
@@ -91,6 +93,7 @@ type VoiceCall = {
   playbackMonitor?: number;
   releaseVoice?: () => void;
   greeting?: { audio?: AudioBuffer };
+  mutedGreetingTimer?: number;
   version: number;
   waitingFor?: string;
 };
@@ -215,12 +218,13 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
     const call = current;
     if (!call) return;
     current = undefined;
+    window.clearTimeout(call.mutedGreetingTimer);
     cancelOperation(call);
     endRecording(call);
     for (const track of call.stream?.getTracks() || []) track.stop();
     if (call.audio.state !== "closed") void call.audio.close().catch(() => {});
     call.releaseVoice?.();
-    update({ active: false, speaking: false, status: text.ended, typingFallback: false });
+    update({ active: false, connected: false, muted: false, speaking: false, status: text.ended, typingFallback: false });
     options.onEnd?.();
   }
 
@@ -231,6 +235,7 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
   }
 
   async function submitAudio(call: VoiceCall, audio: Blob) {
+    if (state.muted) return;
     if (!audio.size) {
       listen(call, text.empty);
       return;
@@ -262,7 +267,7 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
   }
 
   function listen(call: VoiceCall, status = text.listening, interrupted = false) {
-    if (current !== call || !call.stream || !call.analyser) return;
+    if (current !== call || state.muted || !call.stream || !call.analyser) return;
     const version = ++call.version;
     const analyser = call.analyser;
     const samples = new Float32Array(analyser.fftSize);
@@ -301,16 +306,7 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
           }
         } else {
           recording.speechFrames = 0;
-          if (call.greeting && !heardSpeech && now - lastVoice >= GREETING_QUIET_MS) {
-            const audio = call.greeting.audio;
-            if (audio) {
-              call.greeting = undefined;
-              update({ speaking: true, status: text.greeting });
-              playBuffer(call, audio, analyser, samples);
-              return;
-            }
-            if (!call.operation) void play(call, text.connected, languageFor(options.locale), true);
-          }
+          if (!heardSpeech && now - lastVoice >= GREETING_QUIET_MS && readyGreeting(call, analyser, samples)) return;
         }
         if (heardSpeech && (now - lastVoice >= PAUSE_MS || now - started >= MAX_RECORDING_MS)) {
           update({ status: text.transcribing, reply: "" });
@@ -357,12 +353,25 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
       let consecutive = 0;
       call.playbackMonitor = window.setInterval(() => {
         if (current !== call || call.playback !== playback) return;
-        consecutive = inputLevel(analyser, samples) >= INTERRUPT_LEVEL ? consecutive + 1 : 0;
+        consecutive = !state.muted && inputLevel(analyser, samples) >= INTERRUPT_LEVEL ? consecutive + 1 : 0;
         if (consecutive >= 3) resumeListening(call, text.listening, true);
       }, INTERRUPT_SAMPLE_MS);
     } catch (error) {
       recoverPlayback(call, error);
     }
+  }
+
+  function readyGreeting(call: VoiceCall, analyser: AnalyserNode, samples: Float32Array<ArrayBuffer>) {
+    if (!call.greeting) return false;
+    const { audio } = call.greeting;
+    if (!audio) {
+      if (!call.operation) void play(call, text.connected, languageFor(options.locale), true);
+      return false;
+    }
+    call.greeting = undefined;
+    update({ speaking: true, status: text.greeting });
+    playBuffer(call, audio, analyser, samples);
+    return true;
   }
 
   async function play(call: VoiceCall, answer: string, language?: VoiceLanguage, greeting = false) {
@@ -379,12 +388,15 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
 
       // The listener waits for quiet again before playing a prepared greeting.
       if (greeting) {
-        if (call.greeting) call.greeting.audio = buffer;
+        if (call.greeting) {
+          call.greeting.audio = buffer;
+          if (state.muted && call.mutedGreetingTimer === undefined) readyGreeting(call, analyser, new Float32Array(analyser.fftSize));
+        }
         return;
       }
       // Give speech detected during reply synthesis priority.
       const samples = new Float32Array(analyser.fftSize);
-      if (call.recording?.speechFrames || inputLevel(analyser, samples) >= INTERRUPT_LEVEL) {
+      if (!state.muted && (call.recording?.speechFrames || inputLevel(analyser, samples) >= INTERRUPT_LEVEL)) {
         resumeListening(call);
         return;
       }
@@ -442,6 +454,7 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
       session.analyser = analyser;
       setMicrophone("ready");
       listen(session);
+      if (current === session) update({ connected: true });
     } catch (error) {
       if (disposed || current !== call) return;
       if (error instanceof Error && ["NotAllowedError", "SecurityError"].includes(error.name)) {
@@ -451,6 +464,32 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
         setMicrophone("missing");
         fail(text.missing);
       } else fail(text.failed);
+    }
+  }
+
+  function toggleMute() {
+    const call = current;
+    const analyser = call?.analyser;
+    if (!call?.stream || !analyser || !state.connected) return;
+    const muted = !state.muted;
+    for (const track of call.stream.getAudioTracks()) track.enabled = !muted;
+    update({ muted });
+    if (muted) {
+      endRecording(call);
+      // Discard any unsent turn without interrupting a pending answer or its playback.
+      if (!state.speaking && !call.waitingFor) {
+        call.version += 1;
+        cancelOperation(call);
+      }
+      // Muting stops the recorder. The ready message still plays after quiet.
+      if (call.greeting) call.mutedGreetingTimer = window.setTimeout(() => {
+        call.mutedGreetingTimer = undefined;
+        if (current === call && state.muted) readyGreeting(call, analyser, new Float32Array(analyser.fftSize));
+      }, GREETING_QUIET_MS);
+    } else {
+      window.clearTimeout(call.mutedGreetingTimer);
+      call.mutedGreetingTimer = undefined;
+      if (!call.playback) listen(call, state.speaking || call.waitingFor ? state.status : text.listening);
     }
   }
 
@@ -490,7 +529,7 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
     stop();
   }
 
-  return { start, stop, speak, skipSpeech, newTopic, endFromText, refreshMicrophone, dispose };
+  return { start, stop, toggleMute, speak, skipSpeech, newTopic, endFromText, refreshMicrophone, dispose };
 }
 
 export function useAskCmpriLiveVoice(options: AskCmpriLiveVoiceOptions) {
@@ -525,6 +564,7 @@ export function useAskCmpriLiveVoice(options: AskCmpriLiveVoiceOptions) {
     ...(enabled ? state : initialState(locale)),
     start: useCallback(() => controller.current?.start(), []),
     stop: useCallback(() => controller.current?.stop(), []),
+    toggleMute: useCallback(() => controller.current?.toggleMute(), []),
     newTopic: useCallback(() => controller.current?.newTopic(), []),
     endFromText: useCallback((text: string) => controller.current?.endFromText(text) ?? false, []),
     speak: useCallback((text: string, turnId?: string, language?: VoiceLanguage) => controller.current?.speak(text, turnId, language), []),

@@ -9,10 +9,9 @@
 .desktop-ask-cmpri-mark {
   display: inline-block;
   flex: none;
-  width: 14px;
+  width: 18px;
   height: 14px;
-  background: conic-gradient(from -20deg, #3185ff, #4d63ff 24%, #aa53fc 46%, #ed4f9d 57%, #f9ab36 71%, #31c288 85%, #3185ff);
-  clip-path: polygon(50% 0,57% 21%,63% 35%,79% 43%,100% 50%,79% 57%,63% 65%,57% 79%,50% 100%,43% 79%,37% 65%,21% 57%,0 50%,21% 43%,37% 35%,43% 21%);
+  background: url("/ask-cmpri-cloud.webp") center / contain no-repeat;
 }
 
 .desktop-ask-mic-icon {
@@ -198,7 +197,7 @@
     background: var(--cmpri-palette-gold);
   }
   .desktop-ask-star .desktop-ask-cmpri-mark {
-    width: 15px;
+    width: 18px;
     height: 15px;
     pointer-events: none;
   }

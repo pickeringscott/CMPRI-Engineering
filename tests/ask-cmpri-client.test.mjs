@@ -23,7 +23,7 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-async function fixture({ actualUploads = false, language = "en" } = {}) {
+async function fixture({ actualUploads = false, language = "en", autoOpen = true } = {}) {
   const t = makeUiTranslator(language);
   const container = document.createElement("div");
   document.body.append(container);
@@ -54,9 +54,11 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
   const empty = () => null;
   const spoken = [];
   let voiceOptions;
+  let redrawVoice;
   const spokenLanguages = [];
-  const voice = { active: false, speaking: false, microphone: { text: "Microphone" }, refreshMicrophone: async () => {},
-    stop() { if (voice.active) { voice.active = false; voiceOptions.onEnd?.(); } },
+  const voice = { active: false, connected: false, muted: false, speaking: false, microphone: { text: "Microphone" }, refreshMicrophone: async () => {},
+    stop() { if (voice.active) { voice.active = voice.connected = voice.muted = false; voiceOptions.onEnd?.(); redrawVoice(); } },
+    toggleMute() { voice.muted = !voice.muted; redrawVoice(); },
     start() { voice.active = true; }, speak(text, _id, language) { spoken.push(text); spokenLanguages.push(language); }, newTopic() {}, skipSpeech() {}, endFromText: () => false };
   dom.window.open = () => {
     if (popupBlocked) return null;
@@ -156,16 +158,23 @@ async function fixture({ actualUploads = false, language = "en" } = {}) {
       },
     },
     "./ask-attachment-recovery": { readAskAttachmentRecoveries: async () => [] },
-    "./useAskCmpriLiveVoice": { useAskCmpriLiveVoice: options => { voiceOptions = options; return voice; } }, "./ask-cmpri.css": {},
+    "./useAskCmpriLiveVoice": { useAskCmpriLiveVoice: options => {
+      const [, redraw] = React.useReducer(previous => previous + 1, 0);
+      voiceOptions = options;
+      redrawVoice = redraw;
+      return voice;
+    } }, "./ask-cmpri.css": {},
   }, globals).default;
   await act(async () => { root.render(React.createElement(component)); await flush(); });
-  await act(async () => {
-    window.dispatchEvent(new CustomEvent("cmpri-ask-open", { detail: {} }));
+  const launch = detail => act(async () => {
+    window.dispatchEvent(new CustomEvent("cmpri-ask-open", { detail }));
     await flush(); await flush();
   });
+  if (autoOpen) await launch({});
   const button = label => [...container.querySelectorAll("button")].find(item => item.textContent === label);
   return {
-    container, requests, voiceRequests, lookups, navigated, popups, button, openedModules, spoken, spokenLanguages, invalidations, stagedOriginals, removedOriginals, preferenceUpdates, uploadRequests, revokedFiles,
+    container, requests, voiceRequests, lookups, navigated, popups, button, openedModules, spoken, spokenLanguages, invalidations, stagedOriginals, removedOriginals, preferenceUpdates, uploadRequests, revokedFiles, launch,
+    connectVoice: () => act(async () => { voice.connected = true; redrawVoice(); }),
     profile: value => { profile = value; },
     async attach(files) { await act(async () => { attachmentPicker.onSelect(files); await flush(); }); },
     async select(files) { await act(async () => { selectedFiles.onFilesChange(files, { pending: 0, error: null }); await flush(); }); },
@@ -254,6 +263,43 @@ test("sending a typed question clears the composer and keeps the question visibl
     assert.equal(h.container.querySelector("#ask-cmpri-query").value, "");
     assert.equal(h.requests.at(-1).question, question);
     assert.match(h.container.querySelector(".ask-question").textContent, /Show me open work orders/);
+  } finally { await h.close(); }
+});
+
+test("a dashboard question opens the modal, submits once, and clears both composers", async () => {
+  const h = await fixture({ autoOpen: false });
+  try {
+    const question = "Which work orders are open?";
+    let launcherDraft = question;
+    let acknowledgments = 0;
+    h.queue({ title: "Open work orders", summary: "One work order." });
+    await h.launch({ query: launcherDraft, tab: "search", onQuestionSent() { acknowledgments++; launcherDraft = ""; } });
+    assert.equal(h.container.querySelector("#ask-cmpri").open, true);
+    assert.deepEqual(h.requests.map(request => request.question), [question]);
+    assert.equal(h.container.querySelector(".ask-thread .ask-question").textContent, question);
+    assert.equal(h.container.querySelector("#ask-cmpri-query").value, "");
+    assert.equal(launcherDraft, "");
+    assert.equal(acknowledgments, 1);
+  } finally { await h.close(); }
+});
+
+test("a dashboard microphone opens the modal and mute appears after connection", async () => {
+  const h = await fixture({ autoOpen: false });
+  try {
+    await h.launch({ voice: true });
+    assert.equal(h.container.querySelector("#ask-cmpri").open, true);
+    assert.ok(h.button("Stop"));
+    assert.equal(h.button("Mute microphone"), undefined);
+    assert.deepEqual(h.requests, []);
+    await h.connectVoice();
+    await h.click("Mute microphone");
+    assert.equal(h.container.querySelector(".ask-voice-meta [role=status]").textContent, "Microphone muted.");
+    assert.ok(h.button("Unmute microphone"));
+    assert.ok(h.button("Stop"));
+    await h.click("Unmute microphone");
+    assert.ok(h.button("Mute microphone"));
+    await h.click("Stop");
+    assert.equal(h.button("Mute microphone"), undefined);
   } finally { await h.close(); }
 });
 

@@ -217,6 +217,7 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
   const measure = document.createElement('canvas').getContext('2d');
   star.dataset.layoutKey = 'ask-cmpri::star';
   mic.dataset.layoutKey = 'ask-cmpri::mic';
+  mic.setAttribute('aria-haspopup', 'dialog');
   function setPresentation(t) {
     legend.textContent = t('Ask CMPRI');
     legend.title = t('Ask CMPRI search. Drag to move along the dashboard.');
@@ -579,7 +580,7 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
   on(input, 'keydown', (event) => {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
     event.preventDefault();
-    open(star, false, 'search');
+    if (!event.repeat) open(star, false, 'search');
   });
   on(input, 'beforeinput', () => {
     beforeEdit = { start: input.selectionStart, end: input.selectionEnd };
