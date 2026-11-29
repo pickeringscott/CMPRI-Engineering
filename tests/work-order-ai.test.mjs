@@ -9,7 +9,7 @@ import { loadTs } from "./helpers/load-ts.mjs";
 function fixture() {
   const calls = [];
   const env = { CLOUDFLARE_ACCOUNT_ID: "fixture-account", CLOUDFLARE_API_TOKEN: "fixture-secret" };
-  const settings = { authenticated: true, allowed: true, upstreamStatus: 200, badPriority: false };
+  const settings = { authenticated: true, allowed: true, upstreamStatus: 200, badPriority: false, refuseGlmFormat: false };
   const upstream = async (url, init) => {
     const path = new URL(url).pathname;
     calls.push({ path, headers: new Headers(init.headers), body: init.body });
@@ -18,7 +18,10 @@ function fixture() {
     }
     if (path.endsWith("/chat/completions")) {
       const body = JSON.parse(init.body);
-      const content = body.response_format
+      if (settings.refuseGlmFormat && body.response_format) {
+        return Response.json({ error: { message: "JSON mode is unsupported for this model" } }, { status: 400 });
+      }
+      const content = body.model === "@cf/zai-org/glm-4.7-flash"
         ? JSON.stringify({ priority: settings.badPriority ? "Urgent" : "High", reason: "Active water damage." })
         : "1. Check nearby drains for visible obstructions.\n2. Confirm the replacement strainer size.";
       return Response.json({ choices: [{ message: { content } }] });
@@ -61,6 +64,16 @@ test("priority sends JSON mode to GLM and rejects an invalid model decision", as
   h.settings.badPriority = true;
   response = await h.json("work-order", { action: "priority", issue: "A sink is overflowing" });
   assert.equal(response.status, 502);
+});
+
+test("priority still uses GLM and validates JSON when Workers AI rejects JSON Mode", async () => {
+  const h = fixture();
+  h.settings.refuseGlmFormat = true;
+  const response = await h.json("work-order", { action: "priority", issue: "A sink is overflowing" });
+  assert.deepEqual(await response.json(), { priority: "High", reason: "Active water damage." });
+  assert.equal(h.calls.length, 2);
+  assert.equal(JSON.parse(h.calls[1].body).model, "@cf/zai-org/glm-4.7-flash");
+  assert.equal(JSON.parse(h.calls[1].body).response_format, undefined);
 });
 
 test("troubleshooting uses Llama and clips the uploaded reference without splitting a surrogate pair", async () => {

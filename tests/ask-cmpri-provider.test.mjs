@@ -32,14 +32,18 @@ function fixture(respond = () => providerResponse([{ text: JSON.stringify(answer
   const unexpected = () => { throw new Error('Unexpected native edge'); };
   const dependencies = {
     'server-only': {}, 'node:crypto': { createHash }, ai, zod,
-    './ask-cmpri-provider': { askWorkersModel(model = '@cf/zai-org/glm-4.7-flash') {
-      return createOpenAICompatible({ name: 'workers-ai', apiKey: 'not-a-real-provider-key', baseURL: 'https://fixture.invalid/ai/v1',
-        supportsStructuredOutputs: true, fetch: async (url, init) => {
-          const call = { url: String(url), body: JSON.parse(init.body), headers: new Headers(init.headers) };
-          requests.push(call);
-          return respond(call, requests.length);
-        } }).chatModel(model);
-    } },
+    './ask-cmpri-provider': loadTs('src/lib/server/ask-cmpri-provider.ts', {
+      'server-only': {},
+      './cloudflare-ai': {
+        PRIORITY_MODEL: '@cf/zai-org/glm-4.7-flash',
+        cloudflareConfig: () => ({ apiKey: 'not-a-real-provider-key', baseURL: 'https://fixture.invalid/ai' }),
+      },
+      '@ai-sdk/openai-compatible': { createOpenAICompatible: options => createOpenAICompatible({ ...options, fetch: async (url, init) => {
+        const call = { url: String(url), body: JSON.parse(init.body), headers: new Headers(init.headers) };
+        requests.push(call);
+        return respond(call, requests.length);
+      } }) },
+    }),
     './cloudflare-ai': { TROUBLESHOOT_MODEL: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' },
     '@/lib/ask-cmpri/native-query': nativeQuery,
     '@/lib/ask-cmpri/native-context': nativeContext,
@@ -80,7 +84,9 @@ test('the Workers AI-compatible provider serializes native tools and the structu
   const { url, body, headers } = h.requests[0];
   assert.match(url, /chat\/completions$/);
   assert.equal(body.model, '@cf/zai-org/glm-4.7-flash');
-  assert.equal(body.response_format.json_schema.schema.type, 'object');
+  assert.equal(body.response_format, undefined);
+  assert.match(body.messages[0].content, /return only a JSON object matching this schema/);
+  assert.match(body.messages[0].content, /"itemIds"/);
   const declarations = body.tools.map(tool => tool.function);
   assert.ok(declarations.length >= 14);
   assert.ok(declarations.every(tool => tool.parameters.type === 'object'));
