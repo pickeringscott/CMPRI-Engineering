@@ -13,7 +13,7 @@ import { clampWindowRect, moveWindowRect, RESIZE_EDGES, resizeWindowRect, type R
 import { animateWindowTelescope, captureWindowLauncher, currentWindowLauncher, type WindowLauncher } from "@/lib/ui/window-telescope";
 import { workOrderMediaDigest } from "@/lib/work-order-media";
 import { uploadWorkOrderAttachment } from "@/lib/work-order-attachment-upload";
-import { AskCmpriAnswer } from "./AskCmpriAnswer";
+import { AskCmpriAnswer, AskCmpriProposalValue } from "./AskCmpriAnswer";
 import { ASK_MAX_ATTACHMENT_BYTES, ASK_MAX_FILES, AskCmpriFiles, isAskCmpriTicketMedia, readAskCmpriFileExcerpt, type AskCmpriFilesStatus, type AskCmpriLocalFile } from "./AskCmpriFiles";
 import { AskCmpriAttachments, AskCmpriAttachmentDrafts, AskCmpriAttachmentDropIndicator, AskCmpriDownloadList, AskCmpriFileList, useAskCmpriAttachmentDrop } from "./AskCmpriAttachments";
 import { askHistoryStorageChanged, deleteAskHistoryEntry, readAskHistory, savedAskTurn, toggleAskHistoryKept, updateAskHistoryEntry, type AskHistoryEntry, type AskTurn } from "./ask-history";
@@ -1214,11 +1214,21 @@ export default function AskCmpri() {
               : !!turn.attachmentNames?.length && <ul className="ask-sent-files" aria-label={t("Attachments")}>{turn.attachmentNames.map((name, i) => <li key={i}>{name}</li>)}</ul>}
             {turn.waiting ? <p className="ask-request-status" role="status">{t("Searching…")}</p> : <AskCmpriAnswer result={turn.result} openRecord={openRecord} />}
             {!practice && <AskCmpriDownloadList downloads={turn.result.downloads} scopeKey={scope} locale={language} authorize={authorize} />}
-            {!practice && turn.result.proposal && <section className="ask-proposal">
-              <h4>{turn.result.proposal.label}</h4>
-              {turn.result.proposal.from && <p>{t("Current")} · {turn.result.proposal.from}</p>}
-              <p>{t("Proposed")} · {turn.result.proposal.to}</p>
-              {turn.result.proposal.effects?.map(effect => <p key={effect}>{effect}</p>)}
+            {!practice && turn.result.proposal && <section className="ask-proposal" aria-label={turn.result.proposal.label}>
+              {turn.result.proposal.label.trim() !== turn.result.summary?.trim() && <h4>{turn.result.proposal.label}</h4>}
+              <dl className="ask-proposal-comparison">
+                {turn.result.proposal.from && <div>
+                  <dt>{t("Current")}</dt>
+                  <dd><AskCmpriProposalValue value={turn.result.proposal.from} /></dd>
+                </div>}
+                <div className="ask-proposal-proposed">
+                  <dt>{t("Proposed")}</dt>
+                  <dd><AskCmpriProposalValue value={turn.result.proposal.to} format={turn.result.proposal.field === "cmpri" ? "cmpri" : undefined} /></dd>
+                </div>
+              </dl>
+              {!!turn.result.proposal.effects?.length && <ul className="ask-proposal-effects">
+                {turn.result.proposal.effects.map(effect => <li key={effect}>{effect}</li>)}
+              </ul>}
               <div className="ask-proposal-actions">
                 <button type="button" className="ask-confirm" disabled={working} onClick={() => { void confirmTurn(turn); }}>
                   {turn.result.proposal.field === "create" && turn.result.context?.language === "es" ? "Confirmar y enviar"
@@ -1246,8 +1256,8 @@ export default function AskCmpri() {
             {turn.question && <p className="ask-question">{turn.question}</p>}
             <AskCmpriAnswer result={turn.result} openRecord={openRecord} />
             <AskCmpriDownloadList downloads={turn.result.downloads} scopeKey={scope} locale={language} authorize={authorize} />
-            {turn.attachmentNames?.map(name => <p key={name}>{name}</p>)}
-            {(turn.outcome || turn.waiting) && <p>{turn.outcome || t("No answer was recorded.")}</p>}
+            {!!turn.attachmentNames?.length && <ul className="ask-sent-files" aria-label={t("Attachments")}>{turn.attachmentNames.map((name, i) => <li key={i}>{name}</li>)}</ul>}
+            {(turn.outcome || turn.waiting) && <p className="ask-outcome">{turn.outcome || t("No answer was recorded.")}</p>}
           </section>)}
           <div className="ask-history-actions">
             <button type="button" className="ask-quiet" disabled={saving} onClick={() => { void resume(entry); }}>{t("Resume search")}</button>

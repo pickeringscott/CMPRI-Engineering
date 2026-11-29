@@ -45,13 +45,13 @@ export default function AskTicketTroubleshooting({ workOrderId, assetId, assetLa
     };
   }, [active, load]);
 
-  return <section className="mt-1 rounded-xl border border-slate-700 bg-slate-950 p-2 text-sm" aria-label={t("Ask CMPRI troubleshooting", "Diagnóstico con Ask CMPRI")}>
-    <h3 className="flex items-center gap-1 font-semibold"><i className="ask-cmpri-mark" aria-hidden="true" />Ask CMPRI</h3>
-    <p>{t("Selected equipment", "Equipo seleccionado")} · {assetLabel}</p>
-    {pending && <p role="status">{t("Checking equipment sources…", "Consultando las fuentes del equipo…")}</p>}
-    {error && <p role="alert" className="text-amber-200">{error}</p>}
+  return <section className="ask-ticket-panel" aria-label={t("Ask CMPRI troubleshooting", "Diagnóstico con Ask CMPRI")}>
+    <h3 className="ask-ticket-heading"><i className="ask-cmpri-mark" aria-hidden="true" />Ask CMPRI</h3>
+    <p className="ask-ticket-equipment">{t("Selected equipment", "Equipo seleccionado")} · <strong>{assetLabel}</strong></p>
+    {pending && <p className="ask-request-status" role="status">{t("Checking equipment sources…", "Consultando las fuentes del equipo…")}</p>}
+    {error && <p className="ask-request-status" role="alert">{error}</p>}
     {result && <AskCmpriAnswer result={result} openRecord={() => {}} />}
-    <button type="button" onClick={() => void load(true)} disabled={!active || pending} className="mt-1 rounded border border-sky-500 px-2 py-1 text-sky-200">
+    <button type="button" onClick={() => void load(true)} disabled={!active || pending} className="ask-quiet ask-ticket-refresh">
       {t("Search manufacturer sources", "Buscar fuentes del fabricante")}
     </button>
   </section>;

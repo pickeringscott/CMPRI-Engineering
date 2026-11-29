@@ -372,7 +372,7 @@ export function AskCmpriDownloadList({ downloads, scopeKey, locale, authorize }:
   authorize: AuthorizeDownload;
 }) {
   if (!downloads?.length) return null;
-  return <ul className={styles.files} aria-label={labels(locale).received}>
+  return <ul className={styles.files} data-result-downloads aria-label={labels(locale).received}>
     {downloads.map((item) => <li key={`${scopeKey}:${item.id}`}>
       <DownloadableFile name={item.name} openBlob={signal => responseDownload(item, scopeKey, authorize, signal)} locale={locale} scopeKey={scopeKey} />
     </li>)}

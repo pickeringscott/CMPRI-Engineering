@@ -59,6 +59,7 @@ const MESSAGES = {
   },
 };
 const SAMPLE_MS = 50;
+const GREETING_QUIET_MS = 400;
 const PAUSE_MS = 1_400;
 const SPEECH_LEVEL = 0.015;
 const INTERRUPT_LEVEL = 0.035;
@@ -89,7 +90,7 @@ type VoiceCall = {
   playback?: AudioBufferSourceNode;
   playbackMonitor?: number;
   releaseVoice?: () => void;
-  greetingPending: boolean;
+  greeting?: { audio?: AudioBuffer };
   version: number;
   waitingFor?: string;
 };
@@ -248,6 +249,7 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
         stop();
         return;
       }
+      call.greeting = undefined;
       const turnId = crypto.randomUUID();
       call.waitingFor = turnId;
       listen(call, text.waiting);
@@ -286,7 +288,6 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
       recording.timer = window.setInterval(() => {
         const now = window.performance.now();
         if (inputLevel(analyser, samples) >= SPEECH_LEVEL) {
-          call.greetingPending = false;
           recording.speechFrames += 1;
           lastVoice = now;
           if (!heardSpeech && recording.speechFrames >= 3) {
@@ -300,9 +301,15 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
           }
         } else {
           recording.speechFrames = 0;
-          if (call.greetingPending && now - started >= 250) {
-            call.greetingPending = false;
-            void play(call, text.connected, undefined, true);
+          if (call.greeting && !heardSpeech && now - lastVoice >= GREETING_QUIET_MS) {
+            const audio = call.greeting.audio;
+            if (audio) {
+              call.greeting = undefined;
+              update({ speaking: true, status: text.greeting });
+              playBuffer(call, audio, analyser, samples);
+              return;
+            }
+            if (!call.operation) void play(call, text.connected, languageFor(options.locale), true);
           }
         }
         if (heardSpeech && (now - lastVoice >= PAUSE_MS || now - started >= MAX_RECORDING_MS)) {
@@ -320,60 +327,72 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
     }
   }
 
-  async function play(call: VoiceCall, answer: string, language?: VoiceLanguage, greeting = false) {
-    const analyser = call.analyser;
-    if (!analyser) return;
-    const operation = new AbortController();
-    call.operation = operation;
-    update({ speaking: true, status: greeting ? text.greeting : text.speaking, ...(greeting ? {} : { reply: answer }) });
-    const resume = () => {
-      cancelOperation(call);
-      update({ speaking: false, status: text.listening });
-      if (!call.recording) listen(call);
-    };
-    try {
-      const bytes = await options.synthesizeSpeech(answer, operation.signal, language);
-      if (current !== call || call.operation !== operation) return;
-      const buffer = await call.audio.decodeAudioData(bytes);
-      if (current !== call || call.operation !== operation) return;
+  function resumeListening(call: VoiceCall, status = text.listening, interrupted = false) {
+    cancelOperation(call);
+    update({ speaking: false, status });
+    if (!call.recording) listen(call, status, interrupted);
+  }
 
-      // Keep the microphone active during synthesis. Give speech detected on
-      // this frame priority even if it hasn't yet passed the regular gate.
-      const samples = new Float32Array(analyser.fftSize);
-      if (call.recording?.speechFrames || inputLevel(analyser, samples) >= INTERRUPT_LEVEL) {
-        resume();
-        return;
-      }
+  function recoverPlayback(call: VoiceCall, error: unknown) {
+    const detail = error instanceof Error && error.message.startsWith("Workers AI") ? error.message : "";
+    resumeListening(call, [detail, text.playback].filter(Boolean).join(" "));
+  }
+
+  function playBuffer(call: VoiceCall, buffer: AudioBuffer, analyser: AnalyserNode, samples: Float32Array<ArrayBuffer>) {
+    try {
       // Monitor the echo-cancelled microphone while playing, but discard the
       // listening recording so the assistant's outgoing audio is never sent.
       endRecording(call);
       const playback = call.audio.createBufferSource();
       playback.buffer = buffer;
-      playback.connect(call.audio.destination);
       call.playback = playback;
+      playback.connect(call.audio.destination);
       playback.onended = () => {
         if (current !== call || call.playback !== playback) return;
         call.playback = undefined;
         playback.disconnect();
-        resume();
+        resumeListening(call);
       };
       playback.start();
       let consecutive = 0;
       call.playbackMonitor = window.setInterval(() => {
         if (current !== call || call.playback !== playback) return;
         consecutive = inputLevel(analyser, samples) >= INTERRUPT_LEVEL ? consecutive + 1 : 0;
-        if (consecutive < 3) return;
-        cancelOperation(call);
-        update({ speaking: false, status: text.listening });
-        listen(call, text.listening, true);
+        if (consecutive >= 3) resumeListening(call, text.listening, true);
       }, INTERRUPT_SAMPLE_MS);
     } catch (error) {
+      recoverPlayback(call, error);
+    }
+  }
+
+  async function play(call: VoiceCall, answer: string, language?: VoiceLanguage, greeting = false) {
+    const analyser = call.analyser;
+    if (!analyser) return;
+    const operation = new AbortController();
+    call.operation = operation;
+    update({ speaking: true, status: greeting ? text.greeting : text.speaking, ...(greeting ? {} : { reply: answer }) });
+    try {
+      const bytes = await options.synthesizeSpeech(answer, operation.signal, language);
+      if (current !== call || call.operation !== operation) return;
+      const buffer = await call.audio.decodeAudioData(bytes);
+      if (current !== call || call.operation !== operation) return;
+
+      // The listener waits for quiet again before playing a prepared greeting.
+      if (greeting) {
+        if (call.greeting) call.greeting.audio = buffer;
+        return;
+      }
+      // Give speech detected during reply synthesis priority.
+      const samples = new Float32Array(analyser.fftSize);
+      if (call.recording?.speechFrames || inputLevel(analyser, samples) >= INTERRUPT_LEVEL) {
+        resumeListening(call);
+        return;
+      }
+      playBuffer(call, buffer, analyser, samples);
+    } catch (error) {
       if (current === call && call.operation === operation) {
-        cancelOperation(call);
-        const detail = error instanceof Error && error.message.startsWith("Workers AI") ? error.message : "";
-        const status = [detail, text.playback].filter(Boolean).join(" ");
-        update({ speaking: false, status });
-        if (!call.recording) listen(call, status);
+        if (greeting) call.greeting = undefined;
+        recoverPlayback(call, error);
       }
     }
   }
@@ -397,7 +416,7 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
 
     let call: VoiceCall | undefined;
     try {
-      const session: VoiceCall = { audio: new Audio(), version: 0, greetingPending: true };
+      const session: VoiceCall = { audio: new Audio(), version: 0, greeting: {} };
       call = current = session;
       update({ active: true, reply: "", status: text.starting, typingFallback: false });
       // Resume from the user's click before awaiting microphone permission.
@@ -446,9 +465,8 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
 
   function skipSpeech() {
     if (current && state.speaking) {
-      cancelOperation(current);
-      update({ speaking: false, status: text.listening });
-      if (!current.recording) listen(current);
+      current.greeting = undefined;
+      resumeListening(current);
     }
   }
 

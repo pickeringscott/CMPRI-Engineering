@@ -129,11 +129,13 @@ test("voice makes its spoken ready confirmation interruptible and captures only 
     assert.equal(h.recorders.length, 1);
     assert.match(h.state.status, /Microphone on.*Listening/);
     assert.equal(h.syntheses.length, 0);
-    h.tick(250);
+    h.tick(400);
     assert.equal(h.syntheses.length, 1);
-    assert.match(h.syntheses[0].message, /Connected to Ask CMPRI/);
+    assert.equal(h.syntheses[0].message, "Connected to Ask CMPRI. I'm listening.");
+    assert.equal(h.syntheses[0].language, "en");
     h.syntheses[0].resolve(new ArrayBuffer(4));
     await flush();
+    h.tick(50);
     assert.equal(h.sources[0].started, true);
     assert.equal(track.enabled, true);
     await h.say();
@@ -145,6 +147,33 @@ test("voice makes its spoken ready confirmation interruptible and captures only 
     await flush();
     assert.equal(h.transcriptions.length, 1, "silent recordings stay on the device");
     assert.equal(h.syntheses.length, 1, "the ready message is once per call");
+  } finally { h.close(); }
+});
+
+test("startup noise delays the spoken ready confirmation without losing the selected greeting", async () => {
+  const h = fixture({ locale: "es-US" });
+  try {
+    await h.startListening();
+    h.tick(50, 0.11);
+    h.tick(350);
+    assert.equal(h.syntheses.length, 0, "the greeting waits for continuous quiet after noise");
+    h.tick(50);
+    assert.equal(h.syntheses.length, 1);
+    assert.equal(h.syntheses[0].message, "Conectado a Ask CMPRI. Te escucho.");
+    assert.equal(h.syntheses[0].language, "es");
+
+    h.tick(50, 0.11);
+    h.syntheses[0].resolve(new ArrayBuffer(4));
+    await flush();
+    h.tick(350);
+    assert.equal(h.sources.length, 0, "the prepared greeting waits through another transient");
+    h.tick(50);
+    assert.equal(h.sources[0].started, true);
+    assert.equal(h.syntheses.length, 1, "the same speech audio is used");
+    assert.equal(h.transcriptions.length, 0);
+    h.sources[0].onended();
+    h.tick(8_500);
+    assert.equal(h.syntheses.length, 1, "the ready message plays once per call");
   } finally { h.close(); }
 });
 
@@ -168,6 +197,8 @@ test("one utterance with a brief hesitation produces just one turn and one audib
     await flush();
     const [{ text, id }] = h.transcripts;
     assert.equal(text, "Is room 212's work order open?");
+    h.tick(500);
+    assert.equal(h.syntheses.length, 0, "a submitted question replaces the greeting even during a quiet wait");
     h.controller.speak("Stale answer", randomUUID());
     assert.equal(h.syntheses.length, 0);
     h.controller.speak("La orden está abierta.", id, "es");
@@ -185,6 +216,25 @@ test("one utterance with a brief hesitation produces just one turn and one audib
     h.sources[0].onended();
     await h.say();
     assert.equal(h.transcriptions.length, 2);
+  } finally { h.close(); }
+});
+
+test("speech during ready-message synthesis interrupts it and takes priority", async () => {
+  const h = fixture();
+  try {
+    await h.startListening();
+    h.tick(400);
+    await h.say();
+    assert.equal(h.syntheses[0].signal.aborted, true);
+    h.syntheses[0].resolve(new ArrayBuffer(4));
+    h.transcriptions[0].resolve("Check the room status");
+    await flush();
+    h.tick(450);
+    assert.equal(h.sources.length, 0);
+    assert.equal(h.syntheses.length, 1);
+    assert.equal(h.transcripts.length, 1);
+    h.controller.speak("The room is ready.", h.transcripts[0].id);
+    assert.equal(h.syntheses[1].message, "The room is ready.");
   } finally { h.close(); }
 });
 

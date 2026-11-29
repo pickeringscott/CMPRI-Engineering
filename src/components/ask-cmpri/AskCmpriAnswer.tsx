@@ -21,20 +21,21 @@ function SourceLink({ href, label }: { href?: string; label: string }) {
 function ItemLinks({ item, openRecord }: { item: AskResultItem; openRecord: OpenRecord }) {
   const links = item.links || [];
   const records = item.record && !links.some(link => link.kind === item.record?.kind && link.id === item.record.id) ? [item.record, ...links] : links;
-  if (!records.length && !item.href) return null;
+  const href = safePublicHref(item.href);
+  if (!records.length && !href) return null;
   return <div className="ask-hit-links">
     {records.map(record => <RecordLink key={record.kind + ":" + record.id} record={record} openRecord={openRecord} />)}
-    {item.href && <SourceLink href={item.href} label={item.hrefLabel || "Open source"} />}
+    {href && <SourceLink href={href} label={item.hrefLabel || "Open source"} />}
   </div>;
 }
 
 function ResultItem({ item, summary, openRecord }: { item: AskResultItem; summary: string; openRecord: OpenRecord }) {
   const repeatedSummary = typeof item.text === "string" && item.text.trim() === summary;
   return <li className="ask-hit">
-    <h4>{item.title}</h4>
-    {item.text && !repeatedSummary && <p>{item.text}</p>}
-    {!!item.facts?.length && <dl>{item.facts.map((fact, index) => <div key={index}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>}
     <p className="ask-source-label" data-source={item.sourceType}>{item.source}</p>
+    <h4>{item.title}</h4>
+    {item.text && !repeatedSummary && <p className="ask-hit-copy">{item.text}</p>}
+    {!!item.facts?.length && <dl className="ask-result-facts">{item.facts.map((fact, index) => <div key={index}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>}
     <ItemLinks item={item} openRecord={openRecord} />
   </li>;
 }
@@ -43,7 +44,7 @@ function ResultsTable({ table, title, openRecord }: { table: AskTable; title: st
   const caption = table.caption || title;
   return <div className="ask-result-table-scroll" role="region" aria-label={caption} tabIndex={0}>
     <table className="ask-result-table">
-      <caption className="sr-only">{caption}</caption>
+      <caption className={!table.caption || table.caption.trim() === title?.trim() ? "sr-only" : undefined}>{caption}</caption>
       <thead><tr>{table.columns.map(column => <th key={column.id} scope="col">{column.label}</th>)}</tr></thead>
       <tbody>{table.rows.map(row => <tr key={row.id}>
         {table.columns.map(column => {
@@ -62,17 +63,57 @@ function ResultsTable({ table, title, openRecord }: { table: AskTable; title: st
   </div>;
 }
 
+function valueFields(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function ProposalFields({ fields }: { fields: Record<string, unknown> }) {
+  const entries = Object.entries(fields);
+  if (!entries.length) return null;
+  return <dl className="ask-result-facts">
+    {entries.map(([label, value]) => <div key={label}>
+      <dt>{label.replace(/([a-z\d])([A-Z])/g, "$1 $2").replaceAll("_", " ")}</dt>
+      <dd className="ask-proposal-value">{typeof value === "string" && value ? value : JSON.stringify(value, null, 2)}</dd>
+    </div>)}
+  </dl>;
+}
+
+export function AskCmpriProposalValue({ value, format }: { value: string; format?: "cmpri" }) {
+  let data: unknown;
+  if (format === "cmpri") {
+    try { data = JSON.parse(value); } catch { /* Older proposals can be plain text. */ }
+  }
+  const actions = Array.isArray(data) ? data.map(valueFields) : [];
+  if (!actions.length || !actions.every((action): action is Record<string, unknown> & { action: string } =>
+    typeof action?.action === "string" && !!action.action.trim())) {
+    return <p className="ask-proposal-value">{value}</p>;
+  }
+  return <ol className="ask-proposal-steps">{actions.map((entry, index) => {
+    const { action, values, ...fields } = entry;
+    const details = valueFields(values);
+    return <li key={index}>
+      <h5>{action}</h5>
+      <ProposalFields fields={details ? fields : { ...fields, ...(values === undefined ? {} : { values }) }} />
+      {details && <ProposalFields fields={details} />}
+    </li>;
+  })}</ol>;
+}
+
 export function AskCmpriAnswer({ result, openRecord }: { result: AskResponse; openRecord: OpenRecord }) {
   const summary = typeof result.summary === "string" ? result.summary.trim() : "";
+  const linkedItems = result.format === "brief" && !result.table
+    ? result.items?.filter(item => item.record || safePublicHref(item.href) || item.links?.length) || [] : [];
   return <div className="ask-answer">
-    {result.title && <h3>{result.title}</h3>}
-    {result.summary && <p className="ask-answer-copy">{result.summary}</p>}
+    {(result.title || summary) && <header className="ask-answer-head">
+      {result.title && <h3>{result.title}</h3>}
+      {summary && <p className="ask-answer-copy">{result.summary}</p>}
+    </header>}
     {result.table ? <ResultsTable table={result.table} title={result.title} openRecord={openRecord} />
       : result.format !== "brief" && !!result.items?.length && <ul className="ask-result-list" data-format={result.format}>
         {result.items.map(item => <ResultItem key={item.id} item={item} summary={summary} openRecord={openRecord} />)}
       </ul>}
-    {result.format === "brief" && !result.table && result.items?.some((item) => item.record || item.href || item.links?.length) &&
-      <ul className="ask-result-list" data-format="brief">{result.items.filter((item) => item.record || item.href || item.links?.length).map((item) =>
+    {result.format === "brief" && !result.table && !!linkedItems.length &&
+      <ul className="ask-result-list" data-format="brief">{linkedItems.map((item) =>
         <li key={item.id}><p className="ask-source-label" data-source={item.sourceType}>{item.source}</p><ItemLinks item={item} openRecord={openRecord} /></li>)}</ul>}
   </div>;
 }
