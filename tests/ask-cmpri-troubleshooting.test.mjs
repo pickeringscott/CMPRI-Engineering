@@ -9,8 +9,11 @@ const workOrderId = "00000000-0000-4000-8000-000000000001";
 const assetId = "00000000-0000-4000-8000-000000000002";
 const otherId = "00000000-0000-4000-8000-000000000003";
 const hotel = "synthetic-property";
+const publicSearch = loadTs("src/lib/server/ask-cmpri-public-search.ts", {
+  "server-only": {}, "./ask-cmpri-public-document": {},
+});
 
-function fixture(canRead = true, issue = "Washer shows error code F9E1. Private reporter text.", role = "chief_engineer") {
+function fixture(canRead = true, issue = "Washer shows error code F9E1. Private reporter text.", role = "chief_engineer", { webUnavailable = false, verifiedManual = true } = {}) {
   const queries = [], publicQueries = [], answers = [];
   const order = {
     id: workOrderId, hotel_id: hotel, asset_id: assetId, issue, technician_name: "Taylor Technician", action_root_cause: "Drain test ran for three minutes.",
@@ -40,17 +43,21 @@ function fixture(canRead = true, issue = "Washer shows error code F9E1. Private 
     "@/lib/server/access": { allows: () => canRead },
     "@/lib/server/auth": { requireUserAttempt: async () => ({ ok: true, mcp: false, principal, admin }) },
     "@/lib/server/roles": roles,
-    "@/lib/server/uploaded-asset-guide": { loadUploadedAssetGuide: async () => ({ documentation_status: "verified", manualKnowledge: { source: { verified: true } } }) },
+    "@/lib/server/uploaded-asset-guide": { loadUploadedAssetGuide: async () => verifiedManual ? { documentation_status: "verified", manualKnowledge: { source: { verified: true } } } : null },
     "@/lib/server/work-order-reader": { workOrderReader: () => ({}) },
     "@/lib/ticket-note-presentation": { parseTicketHistory },
     "@/lib/uuid": { isUuid: value => /^[\da-f-]{36}$/i.test(value) },
     "@/lib/work-order-read-policy": { canReadWorkOrder: () => true },
     "@/lib/work-orders/troubleshooting-checklist": { deriveTroubleshootingChecklistContext: () => ({ steps: [{ id: "step-1", label: "Inspect the verified drain source.", sourcePages: [13] }] }) },
+    "@/lib/server/ask-cmpri-public-search": publicSearch,
     "@/lib/server/ask-cmpri-model": {
       answerAsk: async input => { answers.push(input); return { title: "Troubleshooting", summary: "See the documented drain checks." }; },
       askWorkersConfig: () => "unit-test-key",
       publicAskQuery: (plan, question, verified) => { publicQueries.push({ plan, question, verified }); return "synthetic safe public search"; },
-      searchPublicAsk: async () => [{ id: "web-1", title: "Whirlpool Product Help", href: "https://producthelp.whirlpool.com/", source: "Whirlpool", sourceType: "web" }],
+      searchPublicAsk: async () => {
+        if (webUnavailable) throw new publicSearch.PublicSearchUnavailableError();
+        return [{ id: "web-1", title: "Whirlpool Product Help", href: "https://producthelp.whirlpool.com/", source: "Whirlpool", sourceType: "web" }];
+      },
     },
   }, { AbortSignal });
   return { queries, publicQueries, answers, run: values => POST(new Request("https://cmpri.invalid/api/ask-cmpri/troubleshooting", { method: "POST", body: JSON.stringify({ workOrderId, assetId, ...values }) })) };
@@ -79,6 +86,26 @@ test("initial troubleshooting opens approved manufacturer guidance and supplies 
   assert.doesNotMatch(JSON.stringify(f.answers.at(-1).items), /Private unscoped note/);
   assert.match(f.answers.at(-1).items.at(-1).text, /Drain test ran for three minutes/);
   assert.doesNotMatch(JSON.stringify(f.publicQueries), /private|Tried the filter|Drain test/i);
+});
+
+test("unavailable live manufacturer search preserves verified manual guidance and reports its limit", async () => {
+  const f = fixture(true, undefined, undefined, { webUnavailable: true });
+  const response = await f.run({});
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.match(result.summary, /See the documented drain checks.*Live public web search is unavailable/s);
+  assert.equal(f.answers.length, 1);
+  assert.equal(f.answers[0].items[0].source, "CMPRI · Verified equipment manual");
+  assert.match(result.items[0].text, /Tried the filter/);
+  assert.ok(result.items.every(item => item.sourceType !== "web"));
+});
+
+test("unavailable live search is explicit when there is no manual match", async () => {
+  const f = fixture(true, undefined, undefined, { webUnavailable: true, verifiedManual: false });
+  const response = await f.run({ language: "es" });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).summary, "La búsqueda pública en tiempo real no está disponible.");
+  assert.equal(f.answers.length, 0);
 });
 
 test("a guest code on the work order cannot become a manufacturer diagnostic query", async () => {

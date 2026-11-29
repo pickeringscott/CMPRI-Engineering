@@ -13,26 +13,17 @@ function wav() {
   bytes.writeUInt16LE(2, 32); bytes.writeUInt16LE(16, 34); bytes.write("data", 36); bytes.writeUInt32LE(4, 40); bytes.writeInt16LE(12, 44); bytes.writeInt16LE(-17, 46);
   return bytes;
 }
-test("media inference receives exact original image and audio bytes", async () => {
-  const requests = [];
-  const workers = loadTs("src/lib/server/ask-cmpri-model-media.ts", {
-    "server-only": {},
-    "./cloudflare-ai": {
-      transcribeWithWorkers: async audio => { requests.push(Buffer.from(audio)); return "Spoken observation"; },
-      runWorkersModel: async (_model, body) => {
-        requests.push(Buffer.from(JSON.parse(body).image, "base64"));
-        return Response.json({ result: { response: "Visual observation" } });
-      },
-    },
-  }, { Response, Uint8Array });
-  for (const [name, mimeType, bytes, expected] of [["Original.png", "image/png", png, "Visual observation"],
-    ["Original.wav", "audio/wav", wav(), "Spoken observation"]]) {
-    const { summary } = media.prepareAskOriginalModelMedia({ name, mimeType, bytes, sha256: digest(bytes) });
-    assert.equal(summary.status, "ready");
+test("image and audio originals expose metadata and an inspection limitation without providing bytes", () => {
+  for (const [name, mimeType, bytes, kind] of [["Original.png", "image/png", png, "image"],
+    ["Original.wav", "audio/wav", wav(), "audio"]]) {
+    const summary = media.describeAskOriginalMedia({ name, mimeType, bytes, sha256: digest(bytes) });
+    assert.equal(summary.status, "unavailable");
+    assert.equal(summary.kind, kind);
     assert.equal(summary.complete, false);
     assert.equal(summary.sha256, digest(bytes));
-    assert.equal(await workers.inspectAskWorkersMedia(bytes, summary, new AbortController().signal), expected);
-    assert.deepEqual(requests.at(-1), bytes);
+    assert.equal(summary.size, bytes.length);
+    assert.match(summary.message, new RegExp("cannot inspect " + kind));
+    assert.ok(!JSON.stringify(summary).includes(bytes.toString("base64")));
   }
 });
 
@@ -47,21 +38,9 @@ test("fake MIME, contradictory filenames, changed hashes and unsupported origina
     [{ name: "empty.png", mimeType: "image/png", bytes: Buffer.alloc(0) }, "invalid"],
   ];
   for (const [source, expected] of cases) {
-    const prepared = media.prepareAskOriginalModelMedia(source);
-    assert.equal(prepared.summary.status, expected); assert.equal(prepared.summary.complete, false);
+    const summary = media.describeAskOriginalMedia(source);
+    assert.equal(summary.status, expected); assert.equal(summary.complete, false);
   }
-});
-
-test("inline size budgets account for the whole run without truncating or recompressing originals", () => {
-  const source = { name: "Actual map", mimeType: "image/png", bytes: png };
-  const valid = media.prepareAskOriginalModelMedia(source, { remainingBytes: png.length });
-  assert.equal(valid.summary.status, "ready");
-  const tooLarge = media.prepareAskOriginalModelMedia(source, { remainingBytes: png.length - 1 });
-  assert.equal(tooLarge.summary.status, "too_large"); assert.equal(tooLarge.summary.size, png.length); assert.equal(tooLarge.summary.sha256, digest(png));
-  assert.equal(tooLarge.summary.complete, false); assert.match(tooLarge.summary.message, /not shortened or recompressed/);
-  const second = media.prepareAskOriginalModelMedia(source, { remainingBytes: 0 }); assert.equal(second.summary.status, "too_large");
-  const oversized = Buffer.alloc(media.ASK_MODEL_MEDIA_BYTES + 1); png.copy(oversized);
-  assert.equal(media.prepareAskOriginalModelMedia({ ...source, bytes: oversized }).summary.status, "too_large");
 });
 
 test("common original audio containers use their verified signature and canonical media type", () => {
@@ -76,8 +55,8 @@ test("common original audio containers use their verified signature and canonica
     ["source.webm", "audio/webm", Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x8b, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]), "audio/webm"],
   ];
   for (const [name, mimeType, bytes, canonical] of cases) {
-    const prepared = media.prepareAskOriginalModelMedia({ name, mimeType, bytes });
-    assert.equal(prepared.summary.status, "ready", name); assert.equal(prepared.summary.kind, "audio"); assert.equal(prepared.summary.mimeType, canonical);
-    assert.equal(prepared.summary.complete, false);
+    const summary = media.describeAskOriginalMedia({ name, mimeType, bytes });
+    assert.equal(summary.status, "unavailable", name); assert.equal(summary.kind, "audio"); assert.equal(summary.mimeType, canonical);
+    assert.equal(summary.complete, false);
   }
 });

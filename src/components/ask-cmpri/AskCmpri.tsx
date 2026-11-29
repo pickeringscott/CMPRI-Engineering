@@ -546,7 +546,8 @@ export default function AskCmpri() {
       auth = await authorize(controller.signal, auth.scope);
       if (!current() || (fromVoice && !call?.active)) return;
       for (const file of selectedFiles) conversationFiles.current.set(file.id, file);
-      const result = await send(auth, { question: turn.question, language, previous, files, attachments: metadata }, controller.signal);
+      const result = await send(auth, { question: turn.question, language, ...(fromVoice ? { voice: true } : {}),
+        previous, files, attachments: metadata }, controller.signal);
       if (!current() || authRef.current?.scope !== auth.scope) return;
       context.current = result.context || context.current;
       pendingWorkOrderFiles.current = result.context?.pending?.field === "create" ? requestFiles : [];
@@ -558,12 +559,13 @@ export default function AskCmpri() {
         if (!noteEdited.current) setDraftNote(previousNote => [previousNote, "• " + result.summary].filter(Boolean).join("\n").slice(-3000));
       }
       if (fromVoice && call?.active) {
-        const summary = result.summary || result.title;
+        const summary = (result.summary || result.title).trim();
+        const detail = result.spokenDetail?.trim();
         const replyLanguage = result.context?.language || language;
         const review = result.proposal ? (replyLanguage === "es"
           ? "Es una propuesta; no se ha aplicado. Revisa la confirmación en Ask CMPRI. "
           : "This is a proposal; it has not been applied. Review the confirmation in Ask CMPRI. ") : "";
-        voice.speak(review + summary.slice(0, 500), submission.delegationId, replyLanguage);
+        voice.speak(review + [summary, detail !== summary && detail].filter(Boolean).join(" ").slice(0, 500), submission.delegationId, replyLanguage);
       }
     } catch (error) {
       if (current()) {

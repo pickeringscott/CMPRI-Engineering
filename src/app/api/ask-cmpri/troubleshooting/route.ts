@@ -5,6 +5,7 @@ import { normalizeManualKnowledge } from "@/lib/manual-knowledge";
 import { reportedDiagnosticCode } from "@/lib/manual-source";
 import { allows } from "@/lib/server/access";
 import { askWorkersConfig, answerAsk, publicAskQuery, searchPublicAsk } from "@/lib/server/ask-cmpri-model";
+import { PublicSearchUnavailableError } from "@/lib/server/ask-cmpri-public-search";
 import { requireUserAttempt } from "@/lib/server/auth";
 import { isRecognizedChiefEngineer, roleKey } from "@/lib/server/roles";
 import { loadUploadedAssetGuide } from "@/lib/server/uploaded-asset-guide";
@@ -68,7 +69,13 @@ export async function POST(request: NextRequest) {
     const code = web ? reportedDiagnosticCode(publicDiagnosticText) : null;
     const diagnosticQuery = code ? publicAskQuery({ ...equipment, webIntent: "error-code", errorCode: code }, `Error code ${code}`, verified) : null;
     const query = web ? diagnosticQuery || publicAskQuery({ ...equipment, webIntent: "manual", errorCode: "" }, "Official manufacturer troubleshooting manual", verified) : null;
-    const webItems = query ? await searchPublicAsk(query, budget).catch(() => []) : [];
+    let webSearchUnavailable = "";
+    const webItems = query ? await searchPublicAsk(query, budget).catch(error => {
+      if (error instanceof PublicSearchUnavailableError) {
+        webSearchUnavailable = es ? "La búsqueda pública en tiempo real no está disponible." : "Live public web search is unavailable.";
+      }
+      return [];
+    }) : [];
     const technician = String(order.data.technician_name || "").trim().toLowerCase();
     const findings = parseTicketHistory(order.data.notes || "").filter(({ kind, actor, authorRole, text }) => {
       const role = roleKey(authorRole);
@@ -78,9 +85,9 @@ export async function POST(request: NextRequest) {
     const findingsItem: AskResultItem[] = findings.length ? [{ id: "ticket-findings", title: es ? "Hallazgos técnicos registrados" : "Recorded technician findings", text: findings.join("\n"), source: es ? "CMPRI · Esta orden de trabajo" : "CMPRI · This work order", sourceType: "internal" }] : [];
     if (!manualItems.length && !webItems.length) return NextResponse.json({
       title: es ? "Fuentes de diagnóstico" : "Troubleshooting sources",
-      summary: web
+      summary: webSearchUnavailable || (web
         ? es ? "No se encontró una fuente verificada del fabricante para el modelo seleccionado." : "No verified manufacturer source was found for the selected model."
-        : es ? "El manual verificado no contiene pasos que coincidan con esta incidencia." : "The verified manual has no matching steps for this issue.",
+        : es ? "El manual verificado no contiene pasos que coincidan con esta incidencia." : "The verified manual has no matching steps for this issue."),
       ...(findingsItem.length ? { items: findingsItem } : {}),
     } satisfies AskResponse, { headers });
     const question = [
@@ -90,8 +97,9 @@ export async function POST(request: NextRequest) {
       `Reported symptom: ${String(order.data.issue || "").slice(0, 650)}`,
     ].join("\n");
     const answer = await answerAsk({ question, language, chief, items: [...manualItems, ...webItems, ...findingsItem], missing: [], signal: budget });
+    const summary = [answer.summary, webSearchUnavailable].filter(Boolean).join("\n\n");
     const display = [...findingsItem, ...webItems];
-    return NextResponse.json({ title: answer.title, summary: answer.summary, ...(display.length ? { items: display } : {}) } satisfies AskResponse, { headers });
+    return NextResponse.json({ title: answer.title, summary, ...(display.length ? { items: display } : {}) } satisfies AskResponse, { headers });
   } catch {
     return NextResponse.json({ error: es ? "No se pudo completar el diagnóstico con Ask CMPRI." : "Ask CMPRI could not complete this troubleshooting request." }, { status: 502, headers });
   }

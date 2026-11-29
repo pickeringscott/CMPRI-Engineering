@@ -7,28 +7,26 @@ const assetId = "7cb6ebce-9988-4374-b9fd-c6c99bfbd97b";
 const otherAsset = "619dd91e-f333-4b7a-9982-d456c8be8c6c";
 const original = "https://docs.vendorco.com/support/manual.pdf";
 const document = loadTs("src/lib/server/ask-cmpri-public-document.ts", { "server-only": {} }, { URL, AbortSignal });
-const source = url => ({ url, title: "Original equipment support" });
 const plain = value => JSON.parse(JSON.stringify(value));
 class NativeRequest extends Request { get nextUrl() { return new URL(this.url); } }
 
-function fixture() {
+const publicSearch = loadTs("src/lib/server/ask-cmpri-public-search.ts", {
+  "server-only": {}, "./ask-cmpri-public-document": document,
+}, { fetch: () => assert.fail("Public search must not call an external provider") });
+
+function fixture({ usePublicSearch = false } = {}) {
   const calls = [], nativeReads = [];
   const state = {
     assets: [{ id: assetId, manufacturer: "Friedrich", model_number: "PZE09K3SB", model_family: "PTAC", serial_number: "PRIVATE-SERIAL-123",
       name: "Private asset name", room: "212", issue: "Guest Jane saw F3E1", guest: "Jane", notes: "Private property maintenance note" }],
-    status: 200, error: undefined, afterRead: undefined,
-    result: { sources: [{ ...source(original), description: "The actual source supplies equipment support." }] },
+    status: 200, afterRead: undefined,
   };
-  const transport = loadTs("src/lib/server/ask-cmpri-public-search.ts", {
-    "server-only": {}, "./ask-cmpri-public-document": document,
-  }, {
-    URL, AbortSignal, process: { env: { BRAVE_SEARCH_API_KEY: "fixture-key" } },
-    fetch: async (url, options) => {
-      calls.push({ prompt: url.searchParams.get("q"), options });
-      if (state.error) throw state.error;
-      return Response.json({ web: { results: state.result.sources } });
+  const transport = usePublicSearch ? publicSearch : {
+    searchAskEquipmentSources: async input => {
+      calls.push(plain(input));
+      return [{ id: "approved-manual", href: original, title: "Original equipment support", sourceType: "web", source: "Web · docs.vendorco.com" }];
     },
-  });
+  };
   const native = loadTs("src/lib/server/ask-cmpri-native-equipment-search.ts", {
     "server-only": {}, zod, "next/server": { NextRequest: NativeRequest },
     "./ask-cmpri-public-search": transport, "./ask-cmpri-public-document": document,
@@ -47,17 +45,17 @@ function fixture() {
   return { calls, nativeReads, state, run };
 }
 
-test("arbitrary real manufacturer/model formats use fixed public queries without legacy whitelists", async () => {
+test("arbitrary real manufacturer/model formats reach the public boundary without unrelated record data", async () => {
   const f = fixture();
   for (const [manufacturer, model] of [["Friedrich", "PZE09K3SB"], ["Dormakaba", "790"], ["Whirlpool", "WFW8620HW"], ["UniMac", "UW 65/S"], ["A. O. Smith", "BTH-199 (A)"], ["Unlisted Maker & Co.", "123456789012345678901234567890123456789"]]) {
     const answer = await f.run({ manufacturer, model, intent: "manual" }, [`Find the ${manufacturer} ${model} service manual. Guest Jane is in room 212; serial PRIVATE-SERIAL-123.`]);
-    assert.equal(f.calls.at(-1).prompt, `${manufacturer} ${model} official manufacturer owner or service manual PDF`);
+    assert.deepEqual(f.calls.at(-1), { manufacturer, model, intent: "manual" });
     assert.equal(answer.manufacturer, manufacturer);
     assert.equal(answer.model, model);
     assert.equal(answer.items[0].href, original);
   }
   await f.run({ manufacturer: "Friedrich", model: "PZE09K3SB", intent: "manufacturer" }, ["Manufacturer: Friedrich. Model: PZE09K3SB."]);
-  assert.equal(f.calls.at(-1).prompt, "Friedrich PZE09K3SB official manufacturer specifications and support");
+  assert.equal(f.calls.at(-1).intent, "manufacturer");
   assert.doesNotMatch(JSON.stringify(f.calls), /Jane|room 212|PRIVATE-SERIAL|Private-session|current-actor|Private-service-key/);
   assert.equal(f.nativeReads.length, 0, "Explicit public identity needs no unrelated private record lookup");
 });
@@ -65,7 +63,7 @@ test("arbitrary real manufacturer/model formats use fixed public queries without
 test("fresh native identity uses the current actor and property read gate every time", async () => {
   const f = fixture();
   await f.run({ assetId, intent: "manual" }, ["Find the actual asset manual."]);
-  assert.equal(f.calls[0].prompt, "Friedrich PZE09K3SB official manufacturer owner or service manual PDF");
+  assert.deepEqual(f.calls[0], { manufacturer: "Friedrich", model: "PZE09K3SB", intent: "manual" });
   const request = f.nativeReads[0];
   assert.equal(request.url, "https://cmpri.invalid/api/assets?scope=property&include_documentation=false");
   assert.equal(request.method, "GET");
@@ -74,7 +72,7 @@ test("fresh native identity uses the current actor and property read gate every 
   f.state.assets[0].manufacturer = "Dormakaba"; f.state.assets[0].model_number = "790";
   const refreshed = await f.run({ assetId, intent: "manufacturer" });
   assert.equal(refreshed.model, "790");
-  assert.equal(f.calls[1].prompt, "Dormakaba 790 official manufacturer specifications and support");
+  assert.deepEqual(f.calls[1], { manufacturer: "Dormakaba", model: "790", intent: "manufacturer" });
   await assert.rejects(f.run({ assetId, manufacturer: "Friedrich", model: "PZE09K3SB", intent: "manual" }), /differs from the current native asset/);
   for (const status of [401, 403]) {
     f.state.status = status;
@@ -90,12 +88,12 @@ test("explicit new error codes and signed-turn follow-ups work without manufactu
   const f = fixture();
   for (const model of ["WFW8620HW", "WFW5620HW"]) {
     await f.run({ manufacturer: "Whirlpool", model, errorCode: "F3E1", intent: "error-code" }, [`Whirlpool ${model}`, "What does F3E1 mean?"]);
-    assert.equal(f.calls.at(-1).prompt, `Whirlpool ${model} official manufacturer error code F3E1`);
+    assert.deepEqual(f.calls.at(-1), { manufacturer: "Whirlpool", model, intent: "error-code", errorCode: "F3E1" });
   }
   await f.run({ assetId, errorCode: "F3E1", intent: "error-code" }, ["Guest Jane is in room 212. The actual equipment error code is F3E1."]);
-  assert.equal(f.calls.at(-1).prompt, "Friedrich PZE09K3SB official manufacturer error code F3E1");
+  assert.deepEqual(f.calls.at(-1), { manufacturer: "Friedrich", model: "PZE09K3SB", intent: "error-code", errorCode: "F3E1" });
   await f.run({ manufacturer: "UniMac", model: "UW 65/S", errorCode: "E-37.2", intent: "error-code" }, ["Marca: UniMac. Modelo: UW 65/S.", "¿Qué significa E-37.2?"]);
-  assert.equal(f.calls.at(-1).prompt, "UniMac UW 65/S official manufacturer error code E-37.2");
+  assert.deepEqual(f.calls.at(-1), { manufacturer: "UniMac", model: "UW 65/S", intent: "error-code", errorCode: "E-37.2" });
   await assert.rejects(f.run({ assetId, errorCode: "F3E1", intent: "error-code" }, ["Check the work-order description for its code."]), /actual error code in your question/);
   assert.equal(f.calls.length, 4, "A code found only in the native guest issue is not public query authority");
 });
@@ -129,31 +127,27 @@ test("guest, reservation, room and serial labels do not become equipment error c
   assert.equal(f.calls.length, 0);
 });
 
-test("only retrieved public URLs and their search excerpts become evidence", async () => {
-  const f = fixture();
-  f.state.result = { sources: [{ ...source(original), description: "Actual source support." },
-    source("http://vendorco.com/insecure"), source("https://127.0.0.1/private"), source("https://user:password@vendorco.com/private")] };
-  const answer = await f.run({ assetId, intent: "manufacturer" });
-  assert.deepEqual(plain(answer.items.map(item => item.href)), [original]);
-  assert.equal(answer.items[0].text, "Actual source support.");
-  assert.doesNotMatch(JSON.stringify(answer), /127\.0\.0|password/);
-  assert.equal(f.calls.length, 1);
+test("no live search provider is available after a fresh authorized native read", async () => {
+  const f = fixture({ usePublicSearch: true });
+  await assert.rejects(f.run({ assetId, intent: "manufacturer" }), /Live public web search is unavailable/);
+  assert.equal(f.nativeReads.length, 1);
+  f.state.status = 403;
+  await assert.rejects(f.run({ assetId, intent: "manufacturer" }), /current CMPRI account cannot read/);
 });
 
-test("a vendor restriction needs observed public URL provenance and sends only the hostname", async () => {
+test("a vendor restriction needs observed public URL provenance and passes only the hostname", async () => {
   const f = fixture(), vendorUrl = "https://vendorco.com/selected/Private-record?token=PRIVATE-TOKEN";
   const params = { assetId, intent: "manual", vendorUrl };
   await assert.rejects(f.run(params), /supplied by the user or returned by the current search/);
   await assert.rejects(f.run({ ...params, vendorUrl: "https://127.0.0.1/private" }, [], { publicSources: new Set(["https://127.0.0.1/private"]) }), /public HTTPS/);
   assert.equal(f.calls.length, 0);
-  f.state.result.sources.push(source("https://vendorco.com.evil.com/fake"), source("https://evilvendorco.com/fake"));
   const answer = await f.run(params, [], { publicSources: new Set([vendorUrl]) });
-  assert.equal(f.calls[0].prompt, "Friedrich PZE09K3SB official manufacturer owner or service manual PDF site:vendorco.com");
+  assert.deepEqual(f.calls[0], { manufacturer: "Friedrich", model: "PZE09K3SB", intent: "manual", vendorDomain: "vendorco.com" });
   assert.doesNotMatch(JSON.stringify(f.calls), /Private-record|PRIVATE-TOKEN/);
   assert.deepEqual(plain(answer.items.map(item => item.href)), [original]);
 });
 
-test("cancellation, missing sources and provider failures never produce fallback evidence", async () => {
+test("cancellation stops before the public equipment boundary", async () => {
   const f = fixture();
   const cancelled = new AbortController(); cancelled.abort(Error("Cancelled"));
   await assert.rejects(f.run({ assetId, intent: "manual" }, [], { signal: cancelled.signal }), /Cancelled/);
@@ -162,9 +156,4 @@ test("cancellation, missing sources and provider failures never produce fallback
   f.state.afterRead = () => duringRead.abort(Error("Account changed"));
   await assert.rejects(f.run({ assetId, intent: "manual" }, [], { signal: duringRead.signal }), /Account changed/);
   assert.equal(f.calls.length, 0);
-  f.state.afterRead = undefined;
-  f.state.result = { text: "https://vendorco.com/made-up.pdf", sources: [] };
-  assert.equal((await f.run({ assetId, intent: "manual" })).items.length, 0);
-  f.state.error = Error("Provider unavailable");
-  await assert.rejects(f.run({ assetId, intent: "manual" }), /Provider unavailable/);
 });

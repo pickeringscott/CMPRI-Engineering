@@ -370,22 +370,39 @@ test("CMPRI module references open their native window and external module targe
   } finally { await h.close(); }
 });
 
-test("a requested Spanish voice reply uses Spanish synthesis without reading foreign-language evidence verbatim", async () => {
+test("a voice reply reads localized evidence with the summary in one selected speaker request", async () => {
   const preference = "cmpri:ask-cloudflare-voice:v1:hotel-fixture:chief-fixture:es";
   window.localStorage.setItem(preference, "celeste");
   const h = await fixture();
   try {
     await h.startVoice();
     const summary = "Quedan cuatro tareas.";
-    const source = { id: "source", title: "Source", facts: [], source: "CMPRI", sourceType: "native", text: "Obrigado." };
-    h.queue({ title: "Tareas", summary, context: { language: "es" }, items: [source] });
+    const detail = "Dos tareas son de plomería.";
+    const source = { id: "source", title: "Fuente", facts: [], source: "CMPRI", sourceType: "internal", text: "Duas tarefas são de encanamento." };
+    h.queue({ title: "Tareas", summary, spokenDetail: detail, context: { language: "es" }, items: [source] });
     await h.transcript("How many tasks remain? Answer in Spanish.", "requested-language");
-    assert.deepEqual(h.spoken, [summary]);
+    assert.equal(h.requests.at(-1).voice, true);
+    const text = `${summary} ${detail}`;
+    assert.deepEqual(h.spoken, [text]);
     assert.deepEqual(h.spokenLanguages, ["es"]);
     await h.synthesizeSpeech(h.spoken[0], new AbortController().signal, h.spokenLanguages[0]);
-    const request = h.voiceRequests.at(-1);
-    assert.deepEqual(JSON.parse(request.body), { text: summary, language: "es", speaker: "celeste" });
+    assert.equal(h.voiceRequests.length, 1);
+    assert.deepEqual(JSON.parse(h.voiceRequests[0].body), { text, language: "es", speaker: "celeste" });
   } finally { window.localStorage.removeItem(preference); await h.close(); }
+});
+
+test("a long voice proposal keeps its review preface and the original answer length limit", async () => {
+  const h = await fixture();
+  try {
+    await h.startVoice();
+    const summary = "Review this change.";
+    const detail = "Check the schedule. ".repeat(40).trim();
+    h.queue({ title: "Review", summary, spokenDetail: detail,
+      proposal: { token: "fixture", id: "pool", field: "cmpri", label: "Close pool", from: "Open", to: "Closed" } });
+    await h.transcript("Close the pool.", "pool-proposal");
+    const preface = "This is a proposal; it has not been applied. Review the confirmation in Ask CMPRI. ";
+    assert.deepEqual(h.spoken, [preface + `${summary} ${detail}`.slice(0, 500)]);
+  } finally { await h.close(); }
 });
 
 test("voice turns use authenticated Cloudflare transcription and audio for the selected speaker", async () => {

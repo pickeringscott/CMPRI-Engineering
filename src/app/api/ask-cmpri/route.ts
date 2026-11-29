@@ -28,6 +28,7 @@ const requestSchema = z.union([
   z.object({
     question: z.string().trim().max(1000),
     language: z.enum(["en", "es"]).optional(),
+    voice: z.boolean().optional(),
     previous: askContextSchema.optional(),
     files: z.array(fileSchema).max(20).optional(),
     attachments: z.array(askPhotoSchema).max(20).optional(),
@@ -449,7 +450,8 @@ export async function POST(request: NextRequest) {
       const { runNativeAsk } = await import("@/lib/server/ask-cmpri-native-agent");
       const { askJsonResponse } = await import("../../../lib/server/ask-cmpri-response");
       phase = "native-generate";
-      const result = await runNativeAsk({ request, auth, question: input.question, language, chief, previous: trusted ? previous : undefined, files: input.files, signal: budget });
+      const result = await runNativeAsk({ request, auth, question: input.question, language, chief, voice: input.voice,
+        previous: trusted ? previous : undefined, files: input.files, signal: budget });
       phase = "native-response";
       return askJsonResponse(result.context ? { ...result, context: attest(result.context, auth.principal) } : result, { headers });
     };
@@ -628,7 +630,8 @@ export async function POST(request: NextRequest) {
       } satisfies AskResponse, { headers });
     }
     if (/\b(?:download|export|descarga(?:r)?|exporta(?:r)?)\b/i.test(input.question) && /\b(?:csv|table|tabla)\b/i.test(input.question)) plan.format = "table";
-    const rendered = reformat ? undefined : await answerAsk({ question: input.question, language: responseLanguage, chief, items, missing, signal: budget }).catch(() => undefined);
+    const rendered = reformat ? undefined : await answerAsk({ question: input.question, language: responseLanguage,
+      chief, voice: input.voice, items, missing, signal: budget }).catch(() => undefined);
     const selectedIds = new Set(rendered?.itemIds || []);
     const selected = reformat || plan.format === "table" ? items : items.filter(({ id, sourceType }) => selectedIds.has(id) || sourceType === "web");
     const displayItems = selected.length || !items.length ? selected : items.slice(0, 12);
@@ -640,6 +643,7 @@ export async function POST(request: NextRequest) {
     const result: AskResponse = {
       title,
       summary: [askText(rendered?.summary, 1800) || fallback, ...(!rendered ? [...new Set(missing)].slice(0, 3) : [])].join(" "),
+      ...(input.voice && rendered?.spokenDetail ? { spokenDetail: rendered.spokenDetail } : {}),
       items: displayItems,
       ...(plan.format !== "default" ? { format: plan.format } : {}),
       ...(table ? { table } : {}),

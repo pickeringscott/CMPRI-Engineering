@@ -44,7 +44,7 @@ function operation(key, path, run, { method = "GET", domain = key.split(".")[0],
     description: `${domain} fixture operation`, bodyKind, responseKind: "json", inputContract: "Use this fixture operation's current native fields." };
 }
 
-function fixture({ operations, script, pmRead, originalFiles = {}, fileInspection, modelMedia = originalModelMedia, key = "fixture-provider-key", vendorDocuments = {}, vendorSearch = () => { throw Error("Unexpected vendor search"); } }) {
+function fixture({ operations, script, pmRead, originalFiles = {}, fileInspection, key = "fixture-provider-key", vendorDocuments = {}, vendorSearch = () => { throw Error("Unexpected vendor search"); } }) {
   const calls = [], storageWrites = [], stored = new Map();
   const catalog = { ASK_NATIVE_OPERATIONS: operations, askNativeOperation: key => operations.find(operation => operation.key === key) };
   const native = loadTs("src/lib/server/ask-cmpri-native.ts", {
@@ -103,7 +103,7 @@ function fixture({ operations, script, pmRead, originalFiles = {}, fileInspectio
     "./ask-cmpri-vendor-document": vendorDocuments,
     "./ask-cmpri-file-staging": originalFiles.staging,
     "./ask-cmpri-file-inspection": fileInspection,
-    "./ask-cmpri-model-media": { ...modelMedia, inspectAskWorkersMedia: async () => "Test media observation." },
+    "./ask-cmpri-model-media": originalModelMedia,
   }, { Date, Intl, Error, AbortSignal, process: { env: {} } });
   const run = (question, previous, files) => agent.runNativeAsk({ request: request({ question }), auth, question, previous, files, language: "en", chief: true, signal: new AbortController().signal });
   return { native, auth, run, calls, storageWrites };
@@ -492,7 +492,7 @@ test("selected source markers reject unselected handles and metadata smuggling b
   assert.equal(result.proposal, undefined); assert.equal(f.storageWrites.length, 0);
 });
 
-test("selected image inspection supplies authorized original bytes only in model media, with permission and provider failures explicit", async () => {
+test("selected image inspection preserves the authorized original and reports incomplete coverage", async () => {
   const originals = selectedOriginals();
   const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz8AAAAASUVORK5CYII=", "base64");
   const source = await originals.stage({ name: "Actual Daily Ops image.png", bytes });
@@ -503,17 +503,20 @@ test("selected image inspection supplies authorized original bytes only in model
     if (phase === "denied") { assert.match(read.error, /Sign in/); return answer("The original could not be read with the current session."); }
     assert.equal(read.complete, false);
     const summary = await call("querySnapshot", { snapshotId: read.snapshotId, path: "originalMedia" });
-    assert.equal(summary.rows[0].status, "ready"); assert.equal(summary.rows[0].sha256, source.file.sha256);
+    assert.equal(summary.rows[0].status, "unavailable"); assert.equal(summary.rows[0].sha256, source.file.sha256);
+    assert.equal(read.originalMedia.status, "unavailable");
     assert.ok(!JSON.stringify(summary).includes(bytes.toString("base64")));
     if (phase === "provider-error") throw Error("Fixture provider rejected the image request with status 413");
-    return answer("The exact source was provided for visual review; unreadable details remain unknown.");
+    return answer("The exact source remains available. Its contents were not inspected.");
   } });
   const before = originals.calls.length;
   const response = await f.run("Read the selected Daily Ops image.", undefined, selected);
   assert.equal(originals.calls.filter(call => call.action === "download").length, 2, "Finalize and consumption each read the actual scoped original");
   assert.ok(originals.calls.length > before);
   const inspected = f.calls.find(call => call.name === "inspectFile");
-  assert.match(inspected.modelOutput.value[0].text, /Test media observation/);
+  assert.match(inspected.modelOutput.value[0].text, /cannot inspect image attachments/);
+  assert.ok(!JSON.stringify(inspected.modelOutput).includes(bytes.toString("base64")));
+  assert.match(response.summary, /cannot inspect image attachments/);
   assert.ok(!JSON.stringify(inspected.result).includes(bytes.toString("base64"))); assert.ok(!JSON.stringify(response).includes(bytes.toString("base64")));
   assert.equal(response.downloads, undefined); assert.equal(response.proposal, undefined);
   phase = "denied"; originals.state.denied = true; const callsBeforeDenial = originals.calls.length;
@@ -526,7 +529,7 @@ test("selected image inspection supplies authorized original bytes only in model
   assert.ok(!JSON.stringify(incomplete).includes(bytes.toString("base64")));
 });
 
-test("authorized native radar image reads attach exact visual media and report shared-budget exhaustion honestly", async () => {
+test("authorized native radar image reads keep the exact download and report inspection limitations", async () => {
   const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz8AAAAASUVORK5CYII=", "base64");
   let denied = false, nativeReads = 0;
   const op = operation("weather.map", "/api/weather-preview/map", incoming => {
@@ -534,26 +537,26 @@ test("authorized native radar image reads attach exact visual media and report s
     if (denied) return Response.json({ error: "Native weather access denied" }, { status: 403 });
     return new Response(bytes, { headers: { "Content-Type": "image/png", "Content-Disposition": 'attachment; filename="Actual NOAA radar.png"' } });
   });
-  const f = fixture({ operations: [op], modelMedia: { ...originalModelMedia, ASK_MODEL_MEDIA_BYTES: bytes.length }, script: async ({ call }) => {
+  const f = fixture({ operations: [op], script: async ({ call }) => {
     const first = await call("readCmpri", { operation: op.key });
-    assert.equal(first.originalMedia.status, "ready"); assert.equal(first.originalMedia.complete, false);
+    assert.equal(first.originalMedia.status, "unavailable"); assert.equal(first.originalMedia.complete, false);
     const snapshot = await call("querySnapshot", { snapshotId: first.snapshotId });
     assert.ok(!JSON.stringify(snapshot).includes(bytes.toString("base64")));
-    const second = await call("readCmpri", { operation: op.key });
-    assert.equal(second.originalMedia.status, "too_large"); assert.equal(second.originalMedia.complete, false); assert.match(second.originalMedia.message, /remaining inline media budget/);
+    const inspected = await call("inspectNativeFile", { fileId: first.files[0].fileId });
+    assert.equal(inspected.originalMedia.status, "unavailable"); assert.equal(inspected.complete, false);
+    assert.match(inspected.originalMedia.message, /cannot inspect image attachments/);
     denied = true; const blocked = await call("readCmpri", { operation: op.key });
     assert.equal(blocked.ok, false); assert.equal(blocked.status, 403);
-    return answer("One original radar image was provided. The next image exceeded this answer's media budget, and the later read was denied.");
+    return answer("One original radar image is available to download. Its contents were not inspected, and the later read was denied.");
   } });
   const result = await f.run("Inspect the native radar images.");
-  assert.equal(nativeReads, 3);
-  const reads = f.calls.filter(call => call.name === "readCmpri");
-  assert.match(reads[0].modelOutput.value[0].text, /Actual NOAA radar.png/);
-  assert.match(reads[0].modelOutput.value[0].text, /Test media observation/);
-  assert.equal(reads[1].modelOutput.value.some(part => part.type === "file"), false); assert.equal(reads[2].modelOutput.value.some(part => part.type === "file"), false);
+  assert.equal(nativeReads, 2);
+  const outputs = f.calls.flatMap(call => call.modelOutput?.value || []);
+  assert.match(outputs[0].text, /Actual NOAA radar.png/);
+  assert.ok(outputs.every(part => part.type === "text" && !part.text.includes(bytes.toString("base64"))));
   assert.ok(!JSON.stringify(result.context).includes(bytes.toString("base64"))); assert.ok(!JSON.stringify(result.items).includes(bytes.toString("base64")));
-  assert.equal(result.downloads.length, 2); assert.equal(result.downloads[0].content, bytes.toString("base64"));
-  assert.match(result.summary, /media budget/); assert.match(result.summary, /role does not permit/);
+  assert.equal(result.downloads.length, 1); assert.equal(result.downloads[0].content, bytes.toString("base64"));
+  assert.match(result.summary, /cannot inspect image attachments/); assert.match(result.summary, /role does not permit/);
 });
 
 test("saved native JSON, workbook and PDF downloads are inspected explicitly through the full original reader", async () => {

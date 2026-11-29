@@ -41,16 +41,11 @@ vm.runInNewContext(ts.transpileModule(readFileSync(dataFile, "utf8"), {
   fileName: dataFile, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: data, URL, require: (name) => dependencies[name] });
 
-let searchCall;
+const publicSearch = loadTs("src/lib/server/ask-cmpri-public-search.ts", {
+  "server-only": {}, "./ask-cmpri-public-document": {},
+});
 const model = loadTs("src/lib/server/ask-cmpri-model.ts", {
-  "server-only": {}, zod, ai: {}, "./ask-cmpri-provider": {},
-  "./ask-cmpri-public-search": { searchPublicWeb: async (query, domains) => {
-    searchCall = { query, domains };
-    return [
-      { href: "https://producthelp.whirlpool.com/code", title: "Whirlpool Product Help", text: "F9 E1 indicates a long drain time.", source: "Web · producthelp.whirlpool.com" },
-      { href: "https://www.whirlpool.com/docs", title: "Whirlpool docs" },
-    ];
-  } },
+  "server-only": {}, zod, ai: {}, "./ask-cmpri-provider": {}, "./ask-cmpri-public-search": publicSearch,
 });
 const basePlan = {
   sources: [], rooms: [], workOrders: [], terms: [], status: "all", assignedOnly: false, roomIntent: "roster",
@@ -81,13 +76,15 @@ test("public search accepts allowlisted equipment and safe exact codes, without 
   assert.equal(model.publicAskQuery({ ...approved, model: "OTHER123", errorCode: "F9E1" }, "F9E1", true), null);
   assert.equal(model.publicAskQuery({ ...approved, webIntent: "public-guidance" }, "Tornado in Room 212, guest name Example Name"),
     "National Weather Service what to do during a tornado official public safety guidance");
-  const returned = await model.searchPublicAsk(sanitized, new AbortController().signal);
-  assert.equal(searchCall.query, sanitized);
-  assert.deepEqual(Array.from(searchCall.domains), ["whirlpool.com", "whirlpool-cdn.thron.com"]);
-  assert.equal(returned.length, 2);
-  assert.equal(returned[0].text, "F9 E1 indicates a long drain time.");
-  assert.match(returned[0].source, /producthelp\.whirlpool\.com/);
-  assert.equal(returned[1].text, undefined);
+  const signal = new AbortController().signal;
+  const [reference] = await model.searchPublicAsk(sanitized, signal);
+  assert.equal(reference.href, "https://www.whirlpool.com/owners-center-pdp.WFW5620HW.html");
+  assert.equal(reference.hrefLabel, "Open manufacturer support");
+  assert.equal(reference.text, undefined, "A support link does not contain an observed diagnostic answer");
+  const [guidance] = await model.searchPublicAsk("National Weather Service what to do during a tornado official public safety guidance", signal);
+  assert.equal(guidance.href, "https://www.weather.gov/safety/tornado");
+  await assert.rejects(model.searchPublicAsk("Whirlpool WFW8620HW official owner or service manual", signal), /Live public web search is unavailable/);
+  assert.equal((await model.searchPublicAsk("Private room 212", signal)).length, 0);
 });
 
 test("follow-ups retain room and table fields while new substantive queries select new sources", () => {

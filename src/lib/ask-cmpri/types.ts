@@ -85,6 +85,7 @@ export type AskAttachment = { uploadId: string; name: string; type: string; size
 export type AskResponse = {
   title: string;
   summary: string;
+  spokenDetail?: string;
   question?: string;
   items?: AskResultItem[];
   format?: AskFormat;
