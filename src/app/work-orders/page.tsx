@@ -1,6 +1,5 @@
 "use client";
 
-import { WorkOrderAiGuide } from "@/components/WorkOrderAi";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 import { useTimeFormat } from "@/components/TimeFormatProvider";
 import { timeFormatOptions } from "@/lib/ui/time-format";
@@ -550,7 +549,6 @@ export default function WorkOrdersPage() {
   const [draftsLoaded, setDraftsLoaded] = useState(false);
   const draftRequestRef = useRef(0);
   const [activeDraftId, setActiveDraftId] = useState("");
-  const [aiFormVersion, setAiFormVersion] = useState(0);
   const [activeDraftRevision, setActiveDraftRevision] = useState<number | null>(null);
   const [draftBusy, setDraftBusy] = useState(false);
   const draftSaveInFlight = useRef<symbol | null>(null);
@@ -1111,7 +1109,6 @@ export default function WorkOrdersPage() {
       try { sessionStorage.removeItem(`cmpri:unconfirmed-draft:${draftIdentityScope.current}`); } catch {}
       setUnconfirmedCreationId("");
     }
-    setAiFormVersion(version => version + 1);
     setActiveDraftId(draft.id);
     setActiveDraftRevision(draft.revision);
     setLastSavedDraftKey(draftFieldsKey(draft));
@@ -1518,7 +1515,6 @@ export default function WorkOrdersPage() {
       setCreationRecoveryConflict(null);
       setCreationSubmissionUncertain(false);
     }
-    setAiFormVersion(version => version + 1);
     attachmentPendingUploads.current = null;
     acknowledgedCreation.current = undefined;
     setAttachmentRecoveryFailed(false);
@@ -2687,14 +2683,11 @@ export default function WorkOrdersPage() {
               />
             </label>
 
-            {canViewTroubleshootingGuide && <WorkOrderAiGuide key={`guide:${cmpriSession?.user.id}:${aiFormVersion}:${assetId}`} t={tx} language={isSpanish ? "es" : "en"}
-              userId={cmpriSession?.user.id} issue={issue} equipment={selectedCreateAsset?.name} stem="work-order" disabled={loading} />}
-
             {canViewTroubleshootingGuide && (
-              <section aria-label={tx("Troubleshooting Guide")} className="cmpri-troubleshooting-guide rounded-xl bg-slate-950/70 p-2">
+              <section aria-label={tx("Troubleshooting Guide")} className="cmpri-troubleshooting-guide rounded-xl border border-amber-500/30 bg-slate-950/70 p-2">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-lg font-bold">{tx("Suggested Troubleshooting")}</h2>
+                    <h2 className="text-lg font-bold text-amber-300">{tx("Suggested Troubleshooting")}</h2>
                     <p className="mt-1 text-xs">{tx("Only instructions from this equipment's approved uploaded document are shown. No AI-generated instructions.")}</p>
                   </div>
                   {troubleshootingLoading && <span className="text-xs text-slate-400">{tx("Loading equipment guidance...")}</span>}
@@ -2714,7 +2707,7 @@ export default function WorkOrdersPage() {
                       const semantics = sourceSemantics(step);
                       return (
                       <li key={`${step}-${index}`} className="flex gap-2">
-                        <span className="font-semibold">{index + 1}.</span>
+                        <span className="font-semibold text-amber-400">{index + 1}.</span>
                         <div className="min-w-0">
                           <span>{step}</span>{semantics && <span data-source-semantics={semantics.kind} aria-label={tx("Source label: {value1}", { value1: semantics.label })} className="ml-1 inline-block rounded-sm border px-1 align-middle text-[10px] leading-3" style={{ color: semantics.color, borderColor: semantics.color }}>{semantics.label}</span>}
                           {selectedCreateAsset && troubleshootingUserId && trustedTroubleshootingKnowledge?.source?.sha256 && (

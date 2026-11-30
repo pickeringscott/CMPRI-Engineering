@@ -32,7 +32,7 @@ function speechFixture() {
   const route = loadTs("src/app/api/ask-cmpri/speech/route.ts", {
     zod: { z }, "@/lib/server/auth": auth, "@/lib/server/roles": roles, "@/lib/ask-cmpri/voices": voices,
     "@/lib/server/cloudflare-ai": workers, "@/lib/server/work-order-ai-request": request,
-  });
+  }, { Response, AbortSignal });
   return { settings, calls, env, send: body => route.POST(new Request("https://cmpri.test/api/ask-cmpri/speech", { method: "POST", body: JSON.stringify(body) })) };
 }
 
@@ -88,4 +88,38 @@ test("speech failures remain explicit without exposing upstream data", async () 
   h.settings.status = 200;
   h.settings.format = "application/json";
   assert.equal((await h.send({ text: "Reply" })).status, 502);
+});
+
+test("identical ready greetings share one synthesis per language and speaker", async () => {
+  const h = speechFixture();
+  const en = voices.ASK_VOICE_READY_TEXT.en, es = voices.ASK_VOICE_READY_TEXT.es;
+  const replies = await Promise.all([h.send({ text: en }), h.send({ text: en, speaker: "luna" })]);
+  for (const response of replies) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), wav);
+  }
+  assert.equal(h.calls.length, 1);
+  assert.equal((await h.send({ text: en })).status, 200);
+  assert.equal(h.calls.length, 1);
+  assert.equal((await h.send({ text: en, speaker: "apollo" })).status, 200);
+  assert.equal((await h.send({ text: es, language: "es", speaker: "celeste" })).status, 200);
+  assert.deepEqual(h.calls.map(call => [call.body.text, call.body.speaker]), [[en, "luna"], [en, "apollo"], [es, "celeste"]]);
+  h.settings.auth = { ok: false };
+  assert.equal((await h.send({ text: en })).status, 401);
+  assert.equal(h.calls.length, 3);
+});
+
+test("greeting synthesis can retry a failure and other speech remains uncached", async () => {
+  const h = speechFixture();
+  const ready = voices.ASK_VOICE_READY_TEXT.en;
+  h.settings.status = 429;
+  assert.equal((await h.send({ text: ready })).status, 429);
+  h.settings.status = 200;
+  assert.equal((await h.send({ text: ready })).status, 200);
+  assert.equal((await h.send({ text: ready })).status, 200);
+  const answer = "The work order is still open.";
+  assert.equal((await h.send({ text: answer })).status, 200);
+  assert.equal((await h.send({ text: answer })).status, 200);
+  assert.deepEqual(h.calls.map(call => call.body.text), [ready, ready, answer, answer]);
 });

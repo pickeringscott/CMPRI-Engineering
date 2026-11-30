@@ -129,17 +129,14 @@ test('provider HTTP 400 is surfaced without retrying or reading native data', as
   assert.equal(h.nativeCalls.length, 0);
 });
 
-test('the fallback quota error stops the request and each request starts with the primary', async () => {
-  const h = fixture((_request, count) => {
-    const status = count % 2 ? 503 : 429;
-    return Response.json({ error: { code: status, message: 'Fixture provider rejection' } }, { status });
-  });
-  for (let count = 0; count < 2; count++) await assert.rejects(h.run(), { statusCode: 429 });
-  assert.deepEqual(h.requests.map(({ body }) => body.model), [
-    '@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-    '@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-  ]);
-  assert.equal(h.nativeCalls.length, 0);
+test('provider outages and quota errors stop before another model request', async () => {
+  for (const status of [503, 429]) {
+    const h = fixture(() => Response.json({ error: { code: status, message: 'Fixture provider rejection' } }, { status }));
+    await assert.rejects(h.run(), { statusCode: status });
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].body.model, '@cf/zai-org/glm-4.7-flash');
+    assert.equal(h.nativeCalls.length, 0);
+  }
 });
 
 test('model fallback does not replay a request after a tool runs', async () => {

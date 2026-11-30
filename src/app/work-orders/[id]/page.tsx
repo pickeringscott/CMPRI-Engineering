@@ -1,5 +1,4 @@
 "use client";
-import { WorkOrderAiExport, WorkOrderAiGuide } from "@/components/WorkOrderAi";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 import { useTimeFormat } from "@/components/TimeFormatProvider";
 import type { TimeFormat } from "@/lib/profile-preferences";
@@ -2433,13 +2432,6 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
                 <button type="button" disabled={!canEditField("issue") || saving} onClick={() => setEditingIssue(true)} aria-label={t("Edit reported issue")} className="w-full whitespace-pre-wrap break-words p-0 text-left text-lg font-bold leading-tight text-slate-200">{issue || t("No issue")}</button>
               )}
 
-              {["Completed", "Closed"].includes(order.status || "") && <WorkOrderAiExport
-                stem={`work-order-${order.display_id || order.id}`} title={t("Work Order")} t={t}
-                fields={[[t("Work Order"), formatWorkOrder(order.display_id, order.id)], [t("Location"), order.room || ""],
-                  [t("Issue"), order.issue || ""], [t("Equipment"), order.asset_name || ""], [t("Category"), order.category || ""],
-                  [t("Priority"), order.priority || ""], [t("Status"), order.status || ""], [t("Technician"), order.technician_name || ""],
-                  [t("Reporter Notes"), order.reporter_notes || ""], [t("Notes"), order.notes || ""], [t("Parts"), order.parts || ""]]} />}
-
               {order.can_correct_report && (
                 <div className="mt-2">
                   <label htmlFor="report-location" className="text-xs font-semibold text-slate-400">{t("Room/Location")}{pendingField("locationId")}</label>
@@ -2556,10 +2548,6 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
                 <h2 className="text-base font-bold leading-tight tracking-tight text-amber-400">
                   <WorkOrderSectionIcon section="troubleshooting" />{t("Suggested Troubleshooting")} </h2>
               </summary>
-
-              {ticketReady && (canEditTicket || canReviewCurrentTicket) && <WorkOrderAiGuide
-                key={`${cmpriSession?.user.id}:${order.id}:${assetId}`} t={t} language={language} userId={cmpriSession?.user.id}
-                issue={issue} equipment={selectedAsset?.name} stem={`work-order-${order.display_id || order.id}`} disabled={saving} />}
 
               {chief && selectedAsset && cmpriSession?.capabilities.includes("view_dashboard") && cmpriSession.capabilities.includes("view_pm") &&
                 (selectedAsset.id === order.asset_id && !checklistContextUnsaved

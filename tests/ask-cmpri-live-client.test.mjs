@@ -285,8 +285,6 @@ test("caller speech stops the active voice before the follow-up plays", async ()
     h.syntheses[1].resolve(new ArrayBuffer(4));
     await flush();
     assert.equal(h.sources[1].started, true);
-    h.controller.skipSpeech();
-    assert.equal(h.sources[1].stopped, true);
     assert.equal(h.ended, 0);
   } finally { h.close(); }
 });

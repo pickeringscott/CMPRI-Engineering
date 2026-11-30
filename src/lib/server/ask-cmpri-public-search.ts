@@ -30,7 +30,14 @@ export async function searchAskEquipmentSources(
   requirePublicIdentity(input.manufacturer, "manufacturer");
   requirePublicIdentity(input.model, "model");
   if (input.intent === "error-code") requirePublicIdentity(input.errorCode || "", "error code");
-  const vendorDomain = input.vendorDomain?.trim();
-  if (vendorDomain) askPublicDocumentUrl(vendorDomain.includes("://") ? vendorDomain : "https://" + vendorDomain);
+  const vendor = input.vendorDomain?.trim();
+  const vendorDomain = vendor ? askPublicDocumentUrl(vendor.includes("://") ? vendor : "https://" + vendor).hostname : undefined;
+  // Manual discovery goes through findAssetDocument so that CMPRI is searched first.
+  if (input.intent !== "manual" && process.env.CLOUDFLARE_AI_SEARCH_INSTANCE?.trim()) {
+    const { searchAskCloudflareEquipment } = await import("./ask-cmpri-cloudflare-search");
+    return searchAskCloudflareEquipment({ manufacturer: input.manufacturer, model: input.model, vendorDomain,
+      ...(input.intent === "error-code" ? { errorCode: input.errorCode } : {}),
+    }, signal);
+  }
   throw new PublicSearchUnavailableError();
 }

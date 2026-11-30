@@ -32,7 +32,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         src: "/beginners-guide/captures/ask-cmpri/ask-launch-text.webp",
         width: 370,
         height: 73,
-        alt: "The desktop search pill with a typed question"
+        alt: "The desktop search pill with a typed question and the Ask CMPRI button"
       },
       target: [
         96,
@@ -76,18 +76,14 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
       directions: [
         [
           "Microphone",
-          "Clear the desktop field if it contains text, then click the microphone on the right. Allow microphone access if asked."
-        ],
-        [
-          "Speak and pause",
-          "Ask one question and pause. Cloudflare transcribes your question and Ask CMPRI reads the answer aloud. Start speaking to stop playback and ask a follow-up."
+          "Clear the desktop field if it contains text, then click the microphone on the right. Allow access if asked and speak your question."
         ],
         [
           "Search",
-          "The microphone opens Ask CMPRI. The transcript appears in Search. Select Skip audio to stop playback and ask a follow-up."
+          "Read the transcript in the Search tab while the call is active."
         ]
       ],
-      result: "Ask CMPRI opens, shows the listening status, and plays the spoken ready message when the line is quiet. The red Stop button ends the call.",
+      result: "Ask CMPRI opens and the Stop button replaces the mic. Search shows the transcript as you talk.",
       screenshot: {
         src: "/beginners-guide/captures/ask-cmpri/ask-launch-mic.webp",
         width: 254,
@@ -109,11 +105,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           ],
           [
             "Voice",
-            "Ask one question aloud and pause. The transcript and answer appear above the search pill. Start speaking again to interrupt playback."
-          ],
-          [
-            "Skip audio",
-            "Stop the spoken reply and ask a follow-up."
+            "Ask your question aloud. Your spoken question and answer appear above the search pill."
           ]
         ],
         result: "Stop appears in the search pill, with a running summary and draft note above it.",
@@ -121,7 +113,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           src: "/beginners-guide/captures/ask-cmpri/ask-voice-mic-mobile.webp",
           width: 374,
           height: 75,
-          alt: "The mobile Ask CMPRI search pill showing the microphone"
+          alt: "The mobile Ask CMPRI search pill showing the microphone to the left of the search field"
         },
         target: [
           6,
@@ -134,12 +126,12 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
     },
     {
       title: "End a voice call",
-      context: "Desktop launcher · Call active",
+      context: "Ask CMPRI · Call active",
       text: "Use any of these options while the call is active.",
       directions: [
         [
-          "Red Stop button",
-          "Click the button with the black square."
+          "Stop button",
+          "Click Stop in the search pill."
         ],
         [
           "Esc key",
@@ -147,10 +139,10 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
         ],
         [
           "Voice",
-          "Say “goodbye” and pause while the microphone is listening."
+          "Say “goodbye.”"
         ]
       ],
-      result: "Stop disappears and the microphone returns. Open Ask CMPRI to review the call transcript.",
+      result: "Stop disappears and the microphone returns. Review the call transcript in Search.",
       screenshot: {
         src: "/beginners-guide/captures/ask-cmpri/ask-launch-stop.webp",
         width: 254,
@@ -172,7 +164,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           ],
           [
             "Voice",
-            "Say “goodbye” and pause while the microphone is listening."
+            "Say “goodbye” while Ask CMPRI is listening."
           ]
         ],
         result: "The microphone returns and your conversation stays in Search. If the call created a note, tap View draft to review it.",
@@ -209,7 +201,7 @@ export const ASK_CMPRI_GUIDE: { key: string; title: string; actions: GuideAction
           "Click the circular Search button to submit."
         ]
       ],
-      result: "Attachments appear with your draft. After you submit, the answer appears above the pill and the question stays editable.",
+      result: "Attachments appear with your draft. After you submit, the question and answer appear above the search pill.",
       screenshot: {
         src: "/beginners-guide/captures/ask-cmpri/ask-search-tools.webp",
         width: 620,

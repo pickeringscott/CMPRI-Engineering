@@ -1,21 +1,20 @@
 import type { NextRequest } from "next/server";
 import { extractText } from "unpdf";
-import { AI_UPLOAD_LIMIT } from "@/lib/work-order-ai";
 import { aiError, aiJson, authorizeWorkOrderAi, boundedBody } from "@/lib/server/work-order-ai-request";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
+const MAX_MULTIPART_REQUEST_BYTES = 4_500_000;
 
 export async function POST(request: NextRequest) {
   try {
     await authorizeWorkOrderAi(request);
     const contentType = request.headers.get("content-type") || "";
     if (!contentType.startsWith("multipart/form-data;")) return aiJson({ error: "Upload a file as multipart form data." }, 400);
-    const body = await boundedBody(request, AI_UPLOAD_LIMIT + 16_000);
+    const body = await boundedBody(request, MAX_MULTIPART_REQUEST_BYTES);
     const form = await new Response(body, { headers: { "Content-Type": contentType } }).formData().catch(() => null);
     const file = form?.get("file");
     if (!(file instanceof File) || !file.size) return aiJson({ error: "Choose a non-empty file." }, 400);
-    if (file.size > AI_UPLOAD_LIMIT) return aiJson({ error: "Choose a file under 4 MB." }, 413);
     if (!/\.(pdf|txt|md|csv)$/i.test(file.name)) return aiJson({ error: "Choose a PDF, TXT, MD or CSV file." }, 415);
 
     try {

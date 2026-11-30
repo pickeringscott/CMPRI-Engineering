@@ -76,7 +76,7 @@ async function fixture({ actualUploads = false, language = "en", autoOpen = true
   const voice = { active: false, connected: false, muted: false, speaking: false, microphone: { text: "Microphone" }, refreshMicrophone: async () => {},
     stop() { if (voice.active) { voice.active = voice.connected = voice.muted = false; voiceOptions.onEnd?.(); redrawVoice(); } },
     toggleMute() { voice.muted = !voice.muted; redrawVoice(); },
-    start() { voice.active = true; }, speak(text, _id, language) { spoken.push(text); spokenLanguages.push(language); }, newTopic() {}, skipSpeech() {}, endFromText: () => false };
+    start() { voice.active = true; }, speak(text, _id, language) { spoken.push(text); spokenLanguages.push(language); }, newTopic() {}, endFromText: () => false };
   dom.window.open = () => {
     if (popupBlocked) return null;
     const popup = { closed: false, opener: dom.window, location: { replace: url => navigated.push(url) },
@@ -440,7 +440,8 @@ test("Cloudflare voice picker offers tagged English voices and hides while typin
   } finally { window.localStorage.removeItem(oldPreference); await h.close(); }
 });
 
-test("Spanish uses its own Cloudflare speakers and persists the selected voice", async () => {
+test("Cloudflare uses one saved voice per account and the default when another language is spoken", async () => {
+  const preference = "cmpri:ask-live-voice:v1:hotel-fixture:chief-fixture";
   const h = await fixture({ language: "es" });
   try {
     const selector = h.container.querySelector('.ask-search-pill .ask-voice-picker select');
@@ -454,12 +455,16 @@ test("Spanish uses its own Cloudflare speakers and persists the selected voice",
       selector.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
       await flush();
     });
+    assert.equal(window.localStorage.getItem(preference), "selena");
+    assert.equal(window.localStorage.getItem("cmpri:ask-cloudflare-voice:v1:hotel-fixture:chief-fixture:es"), null);
     await h.remount();
     assert.equal(h.container.querySelector('.ask-voice-picker select').value, "selena");
     await h.startVoice();
     await h.synthesizeSpeech("Quedan cuatro PM.", new AbortController().signal);
     assert.deepEqual(JSON.parse(h.voiceRequests.at(-1).body), { text: "Quedan cuatro PM.", speaker: "selena", language: "es" });
-  } finally { await h.close(); }
+    await h.synthesizeSpeech("Four PMs remain.", new AbortController().signal, "en");
+    assert.deepEqual(JSON.parse(h.voiceRequests.at(-1).body), { text: "Four PMs remain.", speaker: "luna", language: "en" });
+  } finally { window.localStorage.removeItem(preference); await h.close(); }
 });
 
 test("CMPRI module references open their native window and external module targets are ignored", async () => {
@@ -487,7 +492,7 @@ test("CMPRI module references open their native window and external module targe
 });
 
 test("a voice reply reads localized evidence with the summary in one selected speaker request", async () => {
-  const preference = "cmpri:ask-cloudflare-voice:v1:hotel-fixture:chief-fixture:es";
+  const preference = "cmpri:ask-live-voice:v1:hotel-fixture:chief-fixture";
   window.localStorage.setItem(preference, "celeste");
   const h = await fixture();
   try {
@@ -518,6 +523,20 @@ test("a long voice proposal keeps its review preface and the original answer len
     await h.transcript("Close the pool.", "pool-proposal");
     const preface = "This is a proposal; it has not been applied. Review the confirmation in Ask CMPRI. ";
     assert.deepEqual(h.spoken, [preface + `${summary} ${detail}`.slice(0, 500)]);
+  } finally { await h.close(); }
+});
+
+test("change confirmation uses the original plain proposal text and actions", async () => {
+  const h = await fixture();
+  try {
+    h.queue({ title: "Review proposed change", summary: "Close pool", proposal: { token: "fixture", id: "pool", field: "cmpri",
+      label: "Close pool", from: "Open", to: "Closed", effects: ["Update the recorded pool status."] } });
+    await h.submit("Close the pool.");
+    const proposal = h.container.querySelector(".ask-proposal");
+    assert.equal(proposal.querySelector("h4").textContent, "Close pool");
+    assert.deepEqual([...proposal.querySelectorAll(":scope > p")].map(row => row.textContent), ["Current · Open", "Proposed · Closed", "Update the recorded pool status."]);
+    assert.equal(proposal.querySelector("dl"), null);
+    assert.deepEqual([...proposal.querySelectorAll("button")].map(button => button.textContent), ["Confirm change", "Cancel"]);
   } finally { await h.close(); }
 });
 

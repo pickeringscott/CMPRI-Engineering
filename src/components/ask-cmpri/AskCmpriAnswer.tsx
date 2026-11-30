@@ -65,42 +65,6 @@ function ResultsTable({ table, title, openRecord }: { table: AskTable; title: st
   </div>;
 }
 
-function valueFields(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-
-function ProposalFields({ fields }: { fields: Record<string, unknown> }) {
-  const entries = Object.entries(fields);
-  if (!entries.length) return null;
-  return <dl className="ask-result-facts">
-    {entries.map(([label, value]) => <div key={label}>
-      <dt>{label.replace(/([a-z\d])([A-Z])/g, "$1 $2").replaceAll("_", " ")}</dt>
-      <dd className="ask-proposal-value">{typeof value === "string" && value ? value : JSON.stringify(value, null, 2)}</dd>
-    </div>)}
-  </dl>;
-}
-
-export function AskCmpriProposalValue({ value, format }: { value: string; format?: "cmpri" }) {
-  let data: unknown;
-  if (format === "cmpri") {
-    try { data = JSON.parse(value); } catch { /* Older proposals can be plain text. */ }
-  }
-  const actions = Array.isArray(data) ? data.map(valueFields) : [];
-  if (!actions.length || !actions.every((action): action is Record<string, unknown> & { action: string } =>
-    typeof action?.action === "string" && !!action.action.trim())) {
-    return <p className="ask-proposal-value">{value}</p>;
-  }
-  return <ol className="ask-proposal-steps">{actions.map((entry, index) => {
-    const { action, values, ...fields } = entry;
-    const details = valueFields(values);
-    return <li key={index}>
-      <h5>{action}</h5>
-      <ProposalFields fields={details ? fields : { ...fields, ...(values === undefined ? {} : { values }) }} />
-      {details && <ProposalFields fields={details} />}
-    </li>;
-  })}</ol>;
-}
-
 export function AskCmpriAnswer({ result, openRecord }: { result: AskResponse; openRecord: OpenRecord }) {
   const summary = typeof result.summary === "string" ? result.summary.trim() : "";
   const question = result.context?.question;

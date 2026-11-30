@@ -10,6 +10,11 @@ export const ASK_CLOUDFLARE_VOICES = {
 export type AskCloudflareVoiceLanguage = keyof typeof ASK_CLOUDFLARE_VOICES;
 export type AskCloudflareVoice = typeof ASK_CLOUDFLARE_VOICES[AskCloudflareVoiceLanguage][number];
 
+export const ASK_VOICE_READY_TEXT = {
+  en: "Connected to Ask CMPRI. I'm listening.",
+  es: "Conectado a Ask CMPRI. Te escucho.",
+} as const;
+
 const voiceStyle = {
   luna: "female", asteria: "female", apollo: "male", orion: "male",
   aquila: "male", celeste: "female", selena: "female", javier: "male",

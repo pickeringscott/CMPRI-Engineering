@@ -9,13 +9,14 @@ const chunk = (key, source_url) => ({ item: { key, metadata: { source_url } }, t
 
 function fixture(reply, env = config) {
   const calls = [];
-  const { searchAskCloudflareManuals } = loadTs("src/lib/server/ask-cmpri-cloudflare-search.ts", { "server-only": {}, zod }, {
+  const { searchAskCloudflareManuals, searchAskCloudflareEquipment } = loadTs("src/lib/server/ask-cmpri-cloudflare-search.ts", { "server-only": {}, zod }, {
     URL, AbortSignal, Error, process: { env }, fetch: async (url, options) => {
       calls.push({ url, options, body: JSON.parse(options.body) });
       return reply();
     },
   });
-  return { calls, search: input => searchAskCloudflareManuals(input, new AbortController().signal) };
+  return { calls, search: input => searchAskCloudflareManuals(input, new AbortController().signal),
+    equipment: input => searchAskCloudflareEquipment(input, new AbortController().signal) };
 }
 
 test("Cloudflare search uses one keyword request and returns unique usable public source links", async () => {
@@ -47,6 +48,19 @@ test("configuration and public identity problems stop before any network request
   await assert.rejects(missing.search(asset), /CLOUDFLARE_API_TOKEN/);
   const invalid = fixture(() => assert.fail("Unexpected provider request"), { ...config, CLOUDFLARE_AI_SEARCH_INSTANCE: "../other" });
   await assert.rejects(invalid.search(asset), /configuration is invalid/);
+});
+
+test("indexed diagnostic lookup limits the query to public equipment fields and respects the vendor domain", async () => {
+  const h = fixture(() => Response.json({ success: true, result: { chunks: [
+    chunk("https://manufacturer.com/support/e37"), chunk("https://support.manufacturer.com/e37"),
+    chunk("https://unrelated-manufacturer.com/e37"),
+  ] } }));
+  const input = { manufacturer: "Fixture Manufacturer", model: "AB-200", errorCode: "E37", vendorDomain: "manufacturer.com" };
+  const results = await h.equipment(input);
+  assert.deepEqual(h.calls.map(call => call.body.query), ["Fixture Manufacturer AB-200 E37"]);
+  assert.deepEqual(Array.from(results, item => item.href), ["https://manufacturer.com/support/e37", "https://support.manufacturer.com/e37"]);
+  await assert.rejects(h.equipment({ ...input, errorCode: "Guest 37" }), /public equipment identifiers/);
+  assert.equal(h.calls.length, 1);
 });
 
 test("provider limits stop the lookup without retry or fallback", async () => {

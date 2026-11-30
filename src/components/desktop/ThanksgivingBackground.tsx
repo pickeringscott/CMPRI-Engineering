@@ -22,8 +22,9 @@ export default function ThanksgivingBackground() {
   const frame = useRef<HTMLIFrameElement>(null);
   const [paused, setPaused] = useState(false);
   useEffect(() => {
-    if (visible) void ensureThanksgivingCache();
-  }, [visible]);
+    void ensureThanksgivingCache();
+    hideArtworkControl(frame.current);
+  }, []);
 
   return (
     <>
@@ -32,7 +33,6 @@ export default function ThanksgivingBackground() {
         ref={frame}
         title="Thanksgiving desktop background with pause animation control"
         src={assets.entry}
-        loading={visible ? "eager" : "lazy"}
         // Same-origin access lets the trusted static artwork use the site's asset cache.
         sandbox="allow-scripts allow-same-origin"
         className="fixed inset-0 h-full w-full border-0"

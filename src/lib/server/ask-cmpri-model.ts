@@ -158,15 +158,21 @@ export function publicAskQuery(
   return `${maker} ${model} ${plan.webIntent === "manual" ? "official owner or service manual" : plan.webIntent === "error-code" ? `official manufacturer error code ${diagnosedCode}` : "official manufacturer specifications and recommended replacement"}`;
 }
 
-/** Return the existing official reference links for supported public questions. */
+/** Use the configured public index for verified equipment lookups and retain official reference links. */
 export async function searchPublicAsk(query: string, signal: AbortSignal): Promise<AskResultItem[]> {
   signal.throwIfAborted();
   if (query === "National Weather Service what to do during a tornado official public safety guidance") {
     return [{ id: "web-nws-tornado", title: "Tornado safety", source: "Web · National Weather Service", sourceType: "web", href: "https://www.weather.gov/safety/tornado", hrefLabel: "Open official guidance" }];
   }
   const maker = makerAliases.find(([, name]) => query.startsWith(name + " "))?.[1];
-  const equipment = maker && query.slice(maker.length + 1).match(/^([A-Z0-9][A-Z0-9._-]{2,31}) (?:official owner or service manual|official manufacturer specifications and recommended replacement|official manufacturer error code [A-Z0-9]{2,12})$/)?.[1];
-  if (!maker || !equipment) return [];
+  const match = maker && query.slice(maker.length + 1).match(/^([A-Z0-9][A-Z0-9._-]{2,31}) (official owner or service manual|official manufacturer specifications and recommended replacement|official manufacturer error code ([A-Z0-9]{2,12}))$/);
+  if (!maker || !match) return [];
+  const [, equipment, purpose, errorCode] = match;
+  if (purpose !== "official owner or service manual" && process.env.CLOUDFLARE_AI_SEARCH_INSTANCE?.trim()) {
+    const { searchAskCloudflareEquipment } = await import("./ask-cmpri-cloudflare-search");
+    const sources = await searchAskCloudflareEquipment({ manufacturer: maker, model: equipment, errorCode }, signal);
+    if (sources.length) return sources;
+  }
   const known = knownManufacturerPages[maker + ":" + equipment];
   if (!known) throw new PublicSearchUnavailableError();
   return [{ id: "web-manufacturer", title: `${maker} ${equipment} support`, source: `Web · ${maker}`, sourceType: "web", href: known, hrefLabel: "Open manufacturer support" }];

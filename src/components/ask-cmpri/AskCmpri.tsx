@@ -14,14 +14,14 @@ import { ASK_DESKTOP_HOST, ASK_DESKTOP_WINDOW_EVENT, clampWindowRect, moveWindow
 import { animateWindowTelescope, captureWindowLauncher, currentWindowLauncher, type WindowLauncher } from "@/lib/ui/window-telescope";
 import { workOrderMediaDigest } from "@/lib/work-order-media";
 import { uploadWorkOrderAttachment } from "@/lib/work-order-attachment-upload";
-import { AskCmpriAnswer, AskCmpriProposalValue } from "./AskCmpriAnswer";
+import { AskCmpriAnswer } from "./AskCmpriAnswer";
 import { ASK_MAX_ATTACHMENT_BYTES, ASK_MAX_FILES, AskCmpriFiles, isAskCmpriTicketMedia, readAskCmpriFileExcerpt, type AskCmpriFilesStatus, type AskCmpriLocalFile } from "./AskCmpriFiles";
 import { AskCmpriAttachments, AskCmpriAttachmentDrafts, AskCmpriAttachmentDropIndicator, AskCmpriDownloadList, AskCmpriFileList, useAskCmpriAttachmentDrop } from "./AskCmpriAttachments";
 import { askHistoryStorageChanged, deleteAskHistoryEntry, readAskHistory, savedAskTurn, toggleAskHistoryKept, updateAskHistoryEntry, type AskHistoryEntry, type AskTurn } from "./ask-history";
 import { makeAskAttachmentRecovery, readAskAttachmentRecoveries, removeAskAttachmentRecovery, saveAskAttachmentRecovery, type AskAttachmentRecovery } from "./ask-attachment-recovery";
 import { useAskCmpriLiveVoice as useAskCmpriVoice } from "./useAskCmpriLiveVoice";
 import { createAskOriginalFileStore } from "./original-file-upload";
-import { ASK_CLOUDFLARE_VOICES, askCloudflareVoice, askCloudflareVoiceLabel, type AskCloudflareVoice } from "../../lib/ask-cmpri/voices";
+import { ASK_CLOUDFLARE_VOICES, askCloudflareVoice, askCloudflareVoiceLabel, isAskCloudflareVoice, type AskCloudflareVoice } from "../../lib/ask-cmpri/voices";
 import "./ask-cmpri.css";
 
 const examples = [
@@ -57,8 +57,7 @@ type Submission = { turn: AskTurn; voice: boolean; delegationId?: string; call?:
 type AskAlert = string | { text: string; turnId: string };
 const noFileStatus: AskCmpriFilesStatus = { pending: 0, error: null };
 const emptyAnswer: AskResponse = { title: "", summary: "" };
-const defaultVoices = { en: ASK_CLOUDFLARE_VOICES.en[0], es: ASK_CLOUDFLARE_VOICES.es[0] };
-const deviceVoiceKey = (identity: string, language: "en" | "es") => `cmpri:ask-cloudflare-voice:v1:${identity}:${language}`;
+const deviceVoiceKey = (identity: string) => `cmpri:ask-live-voice:v1:${identity}`;
 const desktop = () => matchMedia("(min-width: 701px)").matches;
 const minSize = { width: 430, height: 278 };
 
@@ -119,7 +118,7 @@ export default function AskCmpri() {
   const [scope, setScope] = useState("");
   const [verified, setVerified] = useState(false);
   const [query, setQuery] = useState("");
-  const [voiceNames, setVoiceNames] = useState<Record<"en" | "es", AskCloudflareVoice>>(defaultVoices);
+  const [voiceName, setVoiceName] = useState<AskCloudflareVoice>();
   const [sample, setSample] = useState(examples[0]);
   const [turns, setTurns] = useState<AskTurn[]>([]);
   const [history, setHistory] = useState<AskHistoryEntry[]>([]);
@@ -189,9 +188,9 @@ export default function AskCmpri() {
 
   function chooseVoice(value: string) {
     const selected = askCloudflareVoice(value, language);
-    setVoiceNames(current => ({ ...current, [language]: selected }));
+    setVoiceName(selected);
     if (voiceOwner.current) {
-      try { window.localStorage.setItem(deviceVoiceKey(voiceOwner.current, language), selected); } catch { /* Voice choice still works for this session. */ }
+      try { window.localStorage.setItem(deviceVoiceKey(voiceOwner.current), selected); } catch { /* Voice choice still works for this session. */ }
     }
   }
 
@@ -286,7 +285,7 @@ export default function AskCmpri() {
     setVerified(false);
     setScope("");
     voiceOwner.current = "";
-    setVoiceNames(defaultVoices);
+    setVoiceName(undefined);
     setCallEngaged(false);
     setRecap([]);
     setDraftNote("");
@@ -320,12 +319,13 @@ export default function AskCmpri() {
     const authorized = { scope: owner, headers };
     authRef.current = authorized;
     if (voiceOwner.current !== identity) {
-      const storedVoice = (language: "en" | "es") => {
-        try { return askCloudflareVoice(window.localStorage.getItem(deviceVoiceKey(identity, language)), language); }
-        catch { return defaultVoices[language]; }
-      };
+      let selected: AskCloudflareVoice | undefined;
+      try {
+        const stored = window.localStorage.getItem(deviceVoiceKey(identity));
+        if (isAskCloudflareVoice(stored, "en") || isAskCloudflareVoice(stored, "es")) selected = stored;
+      } catch { /* Device storage may be unavailable. */ }
       voiceOwner.current = identity;
-      setVoiceNames({ en: storedVoice("en"), es: storedVoice("es") });
+      setVoiceName(selected);
     }
     setScope(owner);
     setVerified(true);
@@ -475,7 +475,7 @@ export default function AskCmpri() {
       return result.text;
     },
     synthesizeSpeech: async (text, signal, replyLanguage = language) => {
-      const body = JSON.stringify({ text: text.slice(0, 2000), language: replyLanguage, speaker: voiceNames[replyLanguage] });
+      const body = JSON.stringify({ text: text.slice(0, 2000), language: replyLanguage, speaker: askCloudflareVoice(voiceName, replyLanguage) });
       const response = await voiceRequest("speech", body, "application/json", signal);
       return response.arrayBuffer();
     },
@@ -1241,21 +1241,11 @@ export default function AskCmpri() {
               : !!turn.attachmentNames?.length && <ul className="ask-sent-files" aria-label={t("Attachments")}>{turn.attachmentNames.map((name, i) => <li key={i}>{name}</li>)}</ul>}
             {turn.waiting ? <p className="ask-request-status" role="status">{t("Searching…")}</p> : <AskCmpriAnswer result={turn.result} openRecord={openRecord} />}
             {!practice && <AskCmpriDownloadList downloads={turn.result.downloads} scopeKey={scope} locale={language} authorize={authorize} />}
-            {!practice && turn.result.proposal && <section className="ask-proposal" aria-label={turn.result.proposal.label}>
-              {turn.result.proposal.label.trim() !== turn.result.summary?.trim() && <h4>{turn.result.proposal.label}</h4>}
-              <dl className="ask-proposal-comparison">
-                {turn.result.proposal.from && <div>
-                  <dt>{t("Current")}</dt>
-                  <dd><AskCmpriProposalValue value={turn.result.proposal.from} /></dd>
-                </div>}
-                <div className="ask-proposal-proposed">
-                  <dt>{t("Proposed")}</dt>
-                  <dd><AskCmpriProposalValue value={turn.result.proposal.to} format={turn.result.proposal.field === "cmpri" ? "cmpri" : undefined} /></dd>
-                </div>
-              </dl>
-              {!!turn.result.proposal.effects?.length && <ul className="ask-proposal-effects">
-                {turn.result.proposal.effects.map(effect => <li key={effect}>{effect}</li>)}
-              </ul>}
+            {!practice && turn.result.proposal && <section className="ask-proposal">
+              <h4>{turn.result.proposal.label}</h4>
+              {turn.result.proposal.from && <p>{t("Current")} · {turn.result.proposal.from}</p>}
+              <p>{t("Proposed")} · {turn.result.proposal.to}</p>
+              {turn.result.proposal.effects?.map(effect => <p key={effect}>{effect}</p>)}
               <div className="ask-proposal-actions">
                 <button type="button" className="ask-confirm" disabled={working} onClick={() => { void confirmTurn(turn); }}>
                   {turn.result.proposal.field === "create" && turn.result.context?.language === "es" ? "Confirmar y enviar"
@@ -1304,7 +1294,6 @@ export default function AskCmpri() {
           </button>}
         </div>}
         {voice.typingFallback && <button type="button" className="ask-text-action" onClick={() => focusAfterLayout(field.current)}>{t("Type a question")}</button>}
-        {voice.speaking && <button type="button" className="ask-text-action" onClick={voice.skipSpeech}>{t("Skip audio")}</button>}
         {voice.reply && <p aria-label={language === "es" ? "Respuesta hablada" : "Spoken reply"}>{voice.reply}</p>}
         <div className="ask-voice-columns">
           <section><h3>{t("Running summary")}</h3><div className="ask-recap" aria-live="polite">{recap.length ? recap.map(line => <p key={line}>{line}</p>) : <p>{t("Topics and findings appear as you talk.")}</p>}</div></section>
@@ -1334,7 +1323,7 @@ export default function AskCmpri() {
         </div>
         <label className="ask-voice-picker" hidden={query.length > 0}>
           <span className="sr-only">{t("Cloudflare voice")}</span>
-          <select value={voiceNames[language]} disabled={!verified || practice || saving || voice.active} onChange={event => chooseVoice(event.target.value)}
+          <select value={askCloudflareVoice(voiceName, language)} disabled={!verified || practice || saving || voice.active} onChange={event => chooseVoice(event.target.value)}
             title={language === "es" ? "Las etiquetas describen cómo suena la voz." : "Labels describe how the voice sounds."}
             aria-label={t("Cloudflare voice")}>
             {ASK_CLOUDFLARE_VOICES[language].map(name => <option key={name} value={name}>{askCloudflareVoiceLabel(name, language)}</option>)}

@@ -66,14 +66,13 @@ test("priority sends JSON mode to GLM and rejects an invalid model decision", as
   assert.equal(response.status, 502);
 });
 
-test("priority still uses GLM and validates JSON when Workers AI rejects JSON Mode", async () => {
+test("priority reports rejected JSON mode without submitting a second model request", async () => {
   const h = fixture();
   h.settings.refuseGlmFormat = true;
   const response = await h.json("work-order", { action: "priority", issue: "A sink is overflowing" });
-  assert.deepEqual(await response.json(), { priority: "High", reason: "Active water damage." });
-  assert.equal(h.calls.length, 2);
-  assert.equal(JSON.parse(h.calls[1].body).model, "@cf/zai-org/glm-4.7-flash");
-  assert.equal(JSON.parse(h.calls[1].body).response_format, undefined);
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error, /rejected JSON mode/);
+  assert.equal(h.calls.length, 1);
 });
 
 test("troubleshooting uses Llama and clips the uploaded reference without splitting a surrogate pair", async () => {
@@ -122,6 +121,9 @@ test("manual parsing extracts actual PDF and UTF-8 text locally and rejects unsu
   }
   assert.equal((await upload("bad.pdf", "not a PDF")).status, 422);
   assert.equal((await upload("bad.docx", "unsupported")).status, 415);
+  const largeText = "x".repeat(4_100_000);
+  assert.equal((await (await upload("larger-reference.txt", largeText)).json()).text.length, largeText.length);
+  assert.equal((await upload("too-large.txt", "x".repeat(4_500_000))).status, 413);
   assert.equal(h.calls.length, 0);
 });
 

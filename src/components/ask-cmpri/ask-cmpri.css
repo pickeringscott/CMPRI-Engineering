@@ -167,15 +167,15 @@
   border-radius: 10px;
   background: var(--ask-surface);
 }
-.ask-hit h4, .ask-proposal h4 { margin: 0; color: var(--ask-text); font-size: 15px; font-weight: 700; line-height: 1.35; }
+.ask-hit h4 { margin: 0; color: var(--ask-text); font-size: 15px; font-weight: 700; line-height: 1.35; }
 .ask-hit-copy { margin-block-start: 5px; max-inline-size: 76ch; white-space: pre-wrap; line-height: 1.5; }
 .ask-source-label { margin: 0 0 3px; color: var(--ask-muted); font-size: 11px; font-weight: 650; line-height: 1.35; }
 .ask-source-label[data-source=web] { color: var(--ask-gold-light); }
 .ask-source-label[data-source=local] { color: #d1b9f0; }
 .ask-result-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); gap: 6px; margin: 9px 0 0; }
 .ask-result-facts > div { min-width: 0; padding: 6px 9px; border-radius: 6px; background: var(--ask-raised); }
-.ask-result-facts dt, .ask-proposal-comparison > div > dt { margin: 0 0 3px; color: var(--ask-muted); font-size: 11px; font-weight: 700; line-height: 1.3; }
-.ask-result-facts dd, .ask-proposal-comparison dd { margin: 0; line-height: 1.45; }
+.ask-result-facts dt { margin: 0 0 3px; color: var(--ask-muted); font-size: 11px; font-weight: 700; line-height: 1.3; }
+.ask-result-facts dd { margin: 0; line-height: 1.45; }
 .ask-hit-links { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-block-start: 5px; }
 .ask-text-action { max-inline-size: 100%; padding: 0; color: var(--ask-gold-light); font-weight: 700; text-align: start; text-decoration: underline; text-underline-offset: 3px; }
 .ask-text-action:hover { color: var(--ask-text); }
@@ -210,7 +210,9 @@
 .ask-result-table td :is(button,a) { max-inline-size: 26ch; overflow-wrap: anywhere; }
 .ask-result-table td:is([data-column-id=issue],[data-column-id=reported-issue],[data-column-id=details]) { min-width: 10rem; }
 .ask-result-table td:is([data-column-id=repair],[data-column-id=repair-status],[data-column-id=repair-state]) { min-width: 8rem; }
-.ask-proposal, .ask-request-status, .ask-outcome {
+.ask-proposal { margin-block-start: 9px; }
+.ask-proposal h4 { font-weight: 700; }
+.ask-request-status, .ask-outcome {
   margin-block-start: 9px;
   padding: 10px 12px;
   border: 1px solid var(--ask-divider);
@@ -220,22 +222,10 @@
   overflow-wrap: anywhere;
 }
 .ask-request-status[role=status] { color: var(--ask-muted); }
-.ask-request-status[role=alert], .ask-proposal { border-color: color-mix(in srgb, var(--ask-gold) 36%, var(--ask-divider)); }
-.ask-proposal-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr)); gap: 8px; margin: 0; }
-.ask-proposal h4 + .ask-proposal-comparison { margin-block-start: 9px; }
-.ask-proposal-comparison > div { min-width: 0; padding: 8px 10px; border: 1px solid var(--ask-divider); border-radius: 7px; background: var(--ask-base); }
-.ask-proposal-comparison > .ask-proposal-proposed { border-color: color-mix(in srgb, var(--ask-gold) 28%, var(--ask-divider)); }
-.ask-proposal-comparison > .ask-proposal-proposed > dt { color: var(--ask-gold-light); }
-.ask-proposal-value { white-space: pre-wrap; }
-.ask-proposal-steps { display: grid; gap: 10px; margin: 0; padding-inline-start: 1.4em; list-style: decimal; }
-.ask-proposal-steps > li::marker { color: var(--ask-gold-light); font-weight: 700; }
-.ask-proposal-steps h5 { font-weight: 700; }
-.ask-proposal-effects { margin: 8px 0; padding-inline-start: 1.3em; list-style: disc; color: var(--ask-muted); }
+.ask-request-status[role=alert] { border-color: color-mix(in srgb, var(--ask-gold) 36%, var(--ask-divider)); }
 .ask-sent-files { display: flex; flex-wrap: wrap; justify-content: end; gap: 5px; margin-block-start: 6px; padding: 0; list-style: none; }
 .ask-sent-files li { max-inline-size: 100%; padding: 4px 8px; border: 1px solid var(--ask-divider); border-radius: 6px; background: var(--ask-raised); overflow-wrap: anywhere; }
 .ask-proposal-actions, .ask-history-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-block-start: 5px; }
-.ask-proposal-actions { gap: 8px; margin-block-start: 10px; padding-block-start: 9px; border-block-start: 1px solid var(--ask-divider); }
-.ask-proposal-actions button { min-block-size: 36px; padding-inline: 12px; }
 .ask-quiet, .ask-confirm {
   min-height: 29px; padding: 3px 7px; border: 1px solid var(--ask-edge); border-radius: 5px;
   background: var(--ask-raised); color: var(--ask-gold-light); font-weight: 700;

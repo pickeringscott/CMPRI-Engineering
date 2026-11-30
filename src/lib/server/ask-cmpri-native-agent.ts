@@ -1,8 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { askWorkersModel } from "./ask-cmpri-provider";
-import { TROUBLESHOOT_MODEL } from "./cloudflare-ai";
-import { APICallError, ToolLoopAgent, Output, isStepCount, tool } from "ai";
+import { ToolLoopAgent, Output, isStepCount, tool } from "ai";
 import { z } from "zod";
 import type { AskContext, AskLanguage, AskProposal, AskResponse, AskResultItem, AskTable } from "@/lib/ask-cmpri/types";
 import type { AuthAttempt } from "@/lib/server/auth";
@@ -186,6 +185,7 @@ export async function runNativeAsk(input: {
   const storedDocuments = new Map<string, string>();
   const documentDiscovery = new Map<string, "checking" | "internal_found" | "internal_miss">();
   const indexedDocumentSearches = new Map<string, Promise<AskResultItem[]>>();
+  const publicEquipmentSearches = new Map<string, Promise<AskResultItem[]>>();
   const documentReviews = new Map<string, { review: AskVendorReview; identityMatch: boolean; revisionReasonRequired: boolean }>();
   const rememberPublicSources = (choices: { url: string; title?: string }[]) => {
     publicChoices = choices.slice(0, 20);
@@ -459,11 +459,19 @@ export async function runNativeAsk(input: {
           if (!query) return { error: "Use the native Weather, Winter Preparedness or application help sources for this topic." };
           items = await searchPublicAsk(query, input.signal);
         } else {
-          const { searchAskNativeEquipment } = await import("./ask-cmpri-native-equipment-search");
-          const result = await searchAskNativeEquipment(input.request, { ...params, intent: params.intent }, {
-            userTurns: [...input.previous?.native?.userTurns || [], ...(input.previous?.question ? [input.previous.question] : []), input.question], publicSources, signal: input.signal,
-          });
-          items = result.items;
+          const { intent, assetId, manufacturer, model, errorCode, vendorUrl } = params;
+          const key = JSON.stringify([intent, assetId, manufacturer.trim(), model.trim(), errorCode.trim(), vendorUrl]);
+          let search = publicEquipmentSearches.get(key);
+          if (!search) {
+            search = import("./ask-cmpri-native-equipment-search").then(async ({ searchAskNativeEquipment }) => {
+              const result = await searchAskNativeEquipment(input.request, { ...params, intent }, {
+                userTurns: [...input.previous?.native?.userTurns || [], ...(input.previous?.question ? [input.previous.question] : []), input.question], publicSources, signal: input.signal,
+              });
+              return result.items;
+            });
+            publicEquipmentSearches.set(key, search);
+          }
+          items = await search;
         }
         rememberPublicSources(items.flatMap(item => item.href ? [{ url: item.href, title: item.title }] : []));
         remember(items);
@@ -650,8 +658,8 @@ export async function runNativeAsk(input: {
       }),
     }),
   };
-  const createAgent = (model?: string) => new ToolLoopAgent({
-    model: askWorkersModel(model),
+  const agent = new ToolLoopAgent({
+    model: askWorkersModel(),
     maxRetries: 0, maxOutputTokens: 4500, tools, stopWhen: [isStepCount(12), () => Boolean(proposal || clarification)],
     output: Output.object({ schema: input.voice ? voiceAnswerSchema : answerSchema }),
     instructions: `You are Ask CMPRI, the signed-in CMPRI engineering and hotel operations assistant. Cover any question about CMPRI, not a preset list of questions. Every application domain and native action is available subject to the current user's role, property and record access. The native handlers are the authority; do not invent additional assistant role restrictions. Discover operations and read their contracts to answer unfamiliar requests. Combine sources and retain follow-up context. Available domains: ${domains.join(", ")}.
@@ -675,23 +683,7 @@ For an explicitly requested change, first resolve current targets and revisions 
       files: [...files.entries()].map(([fileId, file]) => ({ fileId, name: file.name, type: file.type, size: file.size, sha256: file.sha256 })),
       filePreviews: input.files?.map(file => ({ name: file.name, text: file.text, coverage: "Preview only; inspect the selected original for complete source content." })),
     });
-    let startedSteps = 0;
-    let toolStarted = false;
-    const generate = (model?: string) => createAgent(model).generate({
-      abortSignal: input.signal, prompt,
-      onStepStart: () => { startedSteps++; },
-      onToolExecutionStart: () => { toolStarted = true; },
-    });
-    let result;
-    try {
-      result = await generate();
-    } catch (error) {
-      // A single in-request fallback is safe only before any tool execution.
-      // Never restart a later step, a proposed change, or an aborted request.
-      if (startedSteps !== 1 || toolStarted || proposal || evidence.size || input.signal.aborted
-        || !APICallError.isInstance(error) || error.statusCode !== 503) throw error;
-      result = await generate(TROUBLESHOOT_MODEL);
-    }
+    const result = await agent.generate({ abortSignal: input.signal, prompt });
     if (!proposal && !clarification) rendered = result.output;
   } catch (error) {
     if (!proposal && !clarification && !evidence.size) throw error;

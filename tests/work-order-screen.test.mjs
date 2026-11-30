@@ -60,6 +60,16 @@ test('creation inputs no longer wait for inventory; drafts retain revision and s
  assert.match(detail,/if \(!order \|\| !ticketReady \|\| saveInFlight.current\) return/);
 });
 
+test('saved tickets keep the troubleshooting accordion and Ask without extra guide or export controls',()=>{
+ assert.doesNotMatch(detail,/WorkOrderAi/);
+ assert.match(detail,/<details data-reported-issue data-ticket-accordion="reported-issue"/);
+ const accordion=detail.slice(detail.indexOf('<details data-ticket-accordion="troubleshooting"'));
+ assert.match(accordion,/className="cmpri-troubleshooting-guide rounded-2xl border border-slate-800 bg-slate-900 p-1"/);
+ assert.match(accordion,/<summary className="cmpri-ticket-accordion-title cursor-pointer text-amber-400">/);
+ assert.match(accordion,/<AskTicketTroubleshooting\b/);
+ assert.match(accordion,/<WorkOrderTroubleshootingChecklist\b/);
+});
+
 test('local draft persistence retains text, isolates accounts, and reports storage failures',()=>{
  const code=extract('persistLocalDraft');
  const data=new Map(),storage={setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};

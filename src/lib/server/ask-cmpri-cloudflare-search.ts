@@ -22,6 +22,30 @@ function publicIdentity(value: string | null) {
 export async function searchAskCloudflareManuals(asset: {
   manufacturer: string | null; model_number: string | null; model_family: string | null; serial_number: string | null;
 }, signal: AbortSignal): Promise<AskResultItem[]> {
+  const manufacturer = publicIdentity(asset.manufacturer);
+  const model = publicIdentity(asset.model_number?.trim() || asset.model_family);
+  const serial = asset.serial_number?.trim().toLowerCase();
+  if (!manufacturer || !model || serial && [manufacturer, model].some(value => value.toLowerCase().includes(serial))) {
+    throw new Error("Confirm the equipment's public manufacturer and model before searching the Cloudflare index.");
+  }
+  return searchCloudflareIndex(`${manufacturer} ${model}`, signal);
+}
+
+/** Only public equipment identifiers validated by the native search or ticket routes reach this index. */
+export async function searchAskCloudflareEquipment(input: {
+  manufacturer: string; model: string; errorCode?: string; vendorDomain?: string;
+}, signal: AbortSignal): Promise<AskResultItem[]> {
+  const manufacturer = publicIdentity(input.manufacturer);
+  const model = publicIdentity(input.model);
+  const code = input.errorCode ? publicIdentity(input.errorCode) : "";
+  if (!manufacturer || !model || input.errorCode && !code) {
+    throw new Error("Confirm the public equipment identifiers before searching the Cloudflare index.");
+  }
+  return searchCloudflareIndex([manufacturer, model, code].filter(Boolean).join(" "), signal, input.vendorDomain);
+}
+
+async function searchCloudflareIndex(query: string, signal: AbortSignal, vendorDomain?: string): Promise<AskResultItem[]> {
+  signal.throwIfAborted();
   const instance = process.env.CLOUDFLARE_AI_SEARCH_INSTANCE?.trim();
   const namespace = process.env.CLOUDFLARE_AI_SEARCH_NAMESPACE?.trim() || "default";
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
@@ -30,20 +54,13 @@ export async function searchAskCloudflareManuals(asset: {
   if (!instance || ![accountId, namespace, instance].every(value => /^[\w-]+$/.test(value))) {
     throw new Error("The Cloudflare AI Search index configuration is invalid.");
   }
-  const manufacturer = publicIdentity(asset.manufacturer);
-  const model = publicIdentity(asset.model_number?.trim() || asset.model_family);
-  const serial = asset.serial_number?.trim().toLowerCase();
-  if (!manufacturer || !model || serial && [manufacturer, model].some(value => value.toLowerCase().includes(serial))) {
-    throw new Error("Confirm the equipment's public manufacturer and model before searching the Cloudflare index.");
-  }
-
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
   let response: Response;
   try {
     response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai-search/namespaces/${namespace}/instances/${instance}/search`, {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       cache: "no-store", redirect: "error", signal: deadline,
-      body: JSON.stringify({ query: `${manufacturer} ${model}`, ai_search_options: {
+      body: JSON.stringify({ query, ai_search_options: {
         query_rewrite: { enabled: false }, reranking: { enabled: false },
         retrieval: { retrieval_type: "keyword", keyword_match_mode: "and", max_num_results: 8 },
       } }),
@@ -69,6 +86,7 @@ export async function searchAskCloudflareManuals(asset: {
       if (!value) continue;
       let url: URL;
       try { url = askPublicDocumentUrl(value); } catch { continue; }
+      if (vendorDomain && url.hostname !== vendorDomain && !url.hostname.endsWith("." + vendorDomain)) continue;
       if (!items.has(url.href)) {
         const filename = url.pathname.split("/").filter(Boolean).at(-1);
         items.set(url.href, {

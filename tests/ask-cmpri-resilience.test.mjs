@@ -40,7 +40,6 @@ function fixture(respond = () => providerResponse([{ text: JSON.stringify(answer
           return respond(call, requests.length);
         } }).chatModel(model);
     } },
-    './cloudflare-ai': { TROUBLESHOOT_MODEL: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' },
     '@/lib/ask-cmpri/native-query': nativeQuery,
     '@/lib/ask-cmpri/native-context': nativeContext,
     './ask-cmpri-native-catalog': catalog,
@@ -75,24 +74,15 @@ function fixture(respond = () => providerResponse([{ text: JSON.stringify(answer
 
 const unavailable = () => new Response(JSON.stringify({ error: { code: 503, status: 'UNAVAILABLE', message: 'Service unavailable' } }), { status: 503, headers: { 'content-type': 'application/json' } });
 
-test('the first Workers AI 503 makes one fallback request with the same authorized tool contract', async () => {
+test('a Workers AI 503 stops the turn and a later user request can succeed independently', async () => {
   const h = fixture((_request, count) => count === 1 ? unavailable() : providerResponse([{ text: JSON.stringify(answer) }]));
+  await assert.rejects(h.run('What is CMPRI Engineering?'), { statusCode: 503 });
+  assert.equal(h.requests.length, 1);
   const result = await h.run('What is CMPRI Engineering?');
   assert.equal(result.summary, answer.summary);
   assert.equal(h.nativeCalls.length, 0);
   assert.equal(h.requests.length, 2);
-  assert.equal(h.requests[0].body.model, '@cf/zai-org/glm-4.7-flash');
-  assert.equal(h.requests[1].body.model, '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
-  assert.deepEqual(h.requests[0].body.messages, h.requests[1].body.messages);
-  assert.deepEqual(h.requests[0].body.tools, h.requests[1].body.tools);
-  assert.deepEqual(h.requests[0].body.response_format, h.requests[1].body.response_format);
-});
-
-test('two unavailable provider responses stop after the single fallback', async () => {
-  const h = fixture(() => unavailable());
-  await assert.rejects(h.run(), error => error.statusCode === 503);
-  assert.equal(h.requests.length, 2);
-  assert.equal(h.nativeCalls.length, 0);
+  assert.ok(h.requests.every(request => request.body.model === '@cf/zai-org/glm-4.7-flash'));
 });
 
 for (const status of [400, 401, 429]) {

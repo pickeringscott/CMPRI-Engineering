@@ -35,17 +35,14 @@ export async function POST(request: NextRequest) {
         { role: "user", content: JSON.stringify(priority ? { issue } : { issue, equipment, manualText: manualText ? truncateManual(manualText) : undefined }) },
       ],
     };
-    const client = workersChat();
-    const options = { signal: request.signal };
-    const response = await client.chat.completions.create(
+    const response = await workersChat().chat.completions.create(
       priority ? { ...params, response_format: { type: "json_object" } } : params,
-      options,
+      { signal: request.signal },
     ).catch(error => {
-      // Workers AI does not advertise JSON Mode for GLM. Keep GLM and validate
-      // its prompt-based JSON locally if the API rejects the format option.
-      if (!priority || (error?.status !== 400 && error?.status !== 422) ||
-        !/response[_ -]?format|json[_ -]?(?:object|mode|schema)/i.test(error.message || "")) throw error;
-      return client.chat.completions.create(params, options);
+      if (priority && [400, 422].includes(error?.status) && /response[_ -]?format|json[_ -]?(?:object|mode|schema)/i.test(error.message || "")) {
+        throw new WorkersAiError("The Cloudflare priority model rejected JSON mode.", 502);
+      }
+      throw error;
     });
     const content = response.choices[0]?.message.content?.trim();
     if (content && !priority) return aiJson({ guide: content });

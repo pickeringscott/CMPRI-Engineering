@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { resolve, dirname, extname } from 'node:path';
+import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -21,7 +21,7 @@ function publish(name, bytes, extension) {
 }
 const artwork = JSON.parse(readFileSync(resolve(source, 'artwork.json'), 'utf8'));
 const images = Object.fromEntries(Object.entries(artwork).map(([key, path]) => [key,
-  publish('assets/' + (['orange', 'pale'].includes(key) ? 'pumpkin-' + key : key), readFileSync(resolve(publicRoot, path)), extname(path).slice(1)),
+  publish('assets/' + (['orange', 'pale'].includes(key) ? 'pumpkin-' + key : key), readFileSync(resolve(publicRoot, path)), 'png'),
 ]));
 const css = publish('scene', readFileSync(resolve(source, 'scene.css')), 'css');
 const leaves = publish('leaves', readFileSync(resolve(source, 'leaves.js')), 'js');

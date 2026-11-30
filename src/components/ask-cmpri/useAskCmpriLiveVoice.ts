@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ASK_VOICE_READY_TEXT } from "../../lib/ask-cmpri/voices";
 
 type VoiceLanguage = "en" | "es";
 type MicrophoneState = "checking" | "ready" | "permission" | "blocked" | "missing" | "unsupported";
@@ -33,7 +34,6 @@ const MESSAGES = {
     blocked: "Microphone access is blocked in your browser", missing: "No microphone detected",
     unsupported: "Voice is unavailable in this browser",
     starting: "Starting voice…", listening: "Microphone on · Listening. Pause to send your question.",
-    connected: "Connected to Ask CMPRI. I'm listening.",
     greeting: "Microphone on · Playing the ready message.",
     transcribing: "Cloudflare is transcribing your question…", waiting: "Ask CMPRI is working on your answer…",
     speaking: "Reading the answer. Speak to interrupt.",
@@ -49,7 +49,6 @@ const MESSAGES = {
     blocked: "Tu navegador bloqueó el acceso al micrófono", missing: "No se detectó ningún micrófono",
     unsupported: "La conversación de voz no está disponible en este navegador",
     starting: "Iniciando la conversación de voz…", listening: "Micrófono activo · Escuchando. Haz una pausa para enviar tu pregunta.",
-    connected: "Conectado a Ask CMPRI. Te escucho.",
     greeting: "Micrófono activo · Reproduciendo el saludo.",
     transcribing: "Cloudflare está transcribiendo tu pregunta…", waiting: "Ask CMPRI está preparando tu respuesta…",
     speaking: "Leyendo la respuesta. Habla para interrumpir.",
@@ -365,7 +364,8 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
     if (!call.greeting) return false;
     const { audio } = call.greeting;
     if (!audio) {
-      if (!call.operation) void play(call, text.connected, languageFor(options.locale), true);
+      const language = languageFor(options.locale);
+      if (!call.operation) void play(call, ASK_VOICE_READY_TEXT[language], language, true);
       return false;
     }
     call.greeting = undefined;
@@ -502,13 +502,6 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
     listen(call);
   }
 
-  function skipSpeech() {
-    if (current && state.speaking) {
-      current.greeting = undefined;
-      resumeListening(current);
-    }
-  }
-
   function endFromText(value: string) {
     if (!state.active || !endsCall(value)) return false;
     stop();
@@ -524,7 +517,7 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
     stop();
   }
 
-  return { start, stop, toggleMute, speak, skipSpeech, newTopic, endFromText, refreshMicrophone, dispose };
+  return { start, stop, toggleMute, speak, newTopic, endFromText, refreshMicrophone, dispose };
 }
 
 export function useAskCmpriLiveVoice(options: AskCmpriLiveVoiceOptions) {
@@ -563,7 +556,6 @@ export function useAskCmpriLiveVoice(options: AskCmpriLiveVoiceOptions) {
     newTopic: useCallback(() => controller.current?.newTopic(), []),
     endFromText: useCallback((text: string) => controller.current?.endFromText(text) ?? false, []),
     speak: useCallback((text: string, turnId?: string, language?: VoiceLanguage) => controller.current?.speak(text, turnId, language), []),
-    skipSpeech: useCallback(() => controller.current?.skipSpeech(), []),
     refreshMicrophone: useCallback(() => controller.current?.refreshMicrophone(), []),
   };
 }
