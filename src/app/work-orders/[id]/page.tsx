@@ -1,5 +1,5 @@
 "use client";
-import { WorkOrderAiDictation, WorkOrderAiExport, WorkOrderAiGuide } from "@/components/WorkOrderAi";
+import { WorkOrderAiExport, WorkOrderAiGuide } from "@/components/WorkOrderAi";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 import { useTimeFormat } from "@/components/TimeFormatProvider";
 import type { TimeFormat } from "@/lib/profile-preferences";
@@ -2433,12 +2433,6 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
                 <button type="button" disabled={!canEditField("issue") || saving} onClick={() => setEditingIssue(true)} aria-label={t("Edit reported issue")} className="w-full whitespace-pre-wrap break-words p-0 text-left text-lg font-bold leading-tight text-slate-200">{issue || t("No issue")}</button>
               )}
 
-              {canEditField("issue") && <WorkOrderAiDictation key={`${cmpriSession?.user.id}:${order.id}`} t={t}
-                userId={cmpriSession?.user.id} disabled={saving} onTranscript={text => {
-                  const updated = [issue.trim(), text].filter(Boolean).join(" ");
-                  setIssue(updated);
-                  void saveReportedIssue(updated);
-                }} />}
               {["Completed", "Closed"].includes(order.status || "") && <WorkOrderAiExport
                 stem={`work-order-${order.display_id || order.id}`} title={t("Work Order")} t={t}
                 fields={[[t("Work Order"), formatWorkOrder(order.display_id, order.id)], [t("Location"), order.room || ""],
