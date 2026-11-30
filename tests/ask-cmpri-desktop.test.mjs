@@ -130,6 +130,18 @@ test("the desktop microphone launches the Ask dialog in voice mode", () => {
   } finally { h.close(); }
 });
 
+test("the open desktop Ask tab raises Ask without submitting or opening a new conversation", () => {
+  const h = fixture();
+  try {
+    let activated = 0;
+    h.window.addEventListener("cmpri-ask-activate", () => { activated++; });
+    h.window.dispatchEvent(new h.window.CustomEvent("cmpri-ask-state", { detail: { open: true } }));
+    h.tab.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    assert.equal(activated, 1);
+    assert.equal(h.opens.length, 0);
+  } finally { h.close(); }
+});
+
 test("switching between phone and wide touch layouts retains the draft and restores launcher state", () => {
   const h = fixture(390);
   try {

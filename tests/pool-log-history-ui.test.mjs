@@ -11,17 +11,21 @@ import { makeUiTranslator } from '../src/lib/i18n/ui.ts';
 import * as clock from '../src/lib/ui/time-format.ts';
 
 const require = createRequire(import.meta.url);
-const source = readFileSync('src/app/engineering/pool-log/PoolDailyHistory.tsx', 'utf8');
-const exports = {};
 let timeFormat = '12h';
-vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, {
-  exports, require: name => ({
-    '@/lib/pool-log': pool,
-    '@/components/UiLanguageProvider': { useUiLanguage: () => ({ t: makeUiTranslator('en'), locale: 'en-US' }) },
-    '@/components/TimeFormatProvider': { useTimeFormat: () => timeFormat },
-    '@/lib/ui/time-format': clock,
-  })[name] ?? require(name),
-});
+function loadComponent(path) {
+  const exports = {};
+  const source = readFileSync(path, 'utf8');
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, {
+    exports, require: name => ({
+      '@/lib/pool-log': pool,
+      '@/components/UiLanguageProvider': { useUiLanguage: () => ({ t: makeUiTranslator('en'), locale: 'en-US' }) },
+      '@/components/TimeFormatProvider': { useTimeFormat: () => timeFormat },
+      '@/lib/ui/time-format': clock,
+    })[name] ?? require(name),
+  });
+  return exports;
+}
+const exports = loadComponent('src/app/engineering/pool-log/PoolDailyHistory.tsx');
 
 test('daily history reports changes and preserves every distinct location reading, zeros and notes', () => {
   const previous = { ph_am: 7.4, sanitizer_band_am: '3-6', ph_shallow_am: 7.4, ph_deep_am: 7.6, remarks: 'AM note', flow_rate_gpm: 50, main_drain_visible: true };
@@ -67,6 +71,16 @@ test('pool history switches time format without changing its Chicago zone or sto
   } finally {
     timeFormat = '12h';
   }
+});
+
+test('the shared pool history table keeps native column order, units, and recorded reading values', () => {
+  const Table = loadComponent('src/components/PoolLogHistoryTable.tsx').default;
+  const html = renderToStaticMarkup(React.createElement(Table, { caption: 'Pool Log', entries: [
+    { id: 'one', log_date: '2026-11-10', ph_am: 7.4, sanitizer_band_am: '0', flow_rate_gpm: 0, main_drain_visible: false, closure_condition: true, closure_reason: 'Staff note' },
+  ] }));
+  assert.match(html, /role="region" aria-label="Pool Log" tabindex="0"/i);
+  assert.match(html, /<th[^>]*scope="col"[^>]*>Date<\/th>.*AM pH.*AM bromine.*PM pH.*PM bromine.*Flow rate \(GPM\).*Water temp \(°F\)/);
+  assert.match(html, /<td[^>]*>2026-11-10<\/td>.*>7\.4<\/td>.*>0 ppm<\/td>.*>0<\/td>.*>No<\/td>.*>Closed: Staff note<\/td>/);
 });
 
 test('the pool form has one accessible notes editor and a single top-row save button', () => {

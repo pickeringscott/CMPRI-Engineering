@@ -69,9 +69,9 @@ function fixture(respond = () => providerResponse([{ text: JSON.stringify(answer
     assert.ok(name in dependencies, `Unexpected agent import: ${name}`);
     return dependencies[name];
   } });
-  const run = (question = 'Which rooms have Gold Bonvoy guests?') => exports.runNativeAsk({
+  const run = (question = 'Which rooms have Gold Bonvoy guests?', previous) => exports.runNativeAsk({
     request: new Request('https://cmpri.invalid/api/ask-cmpri'), auth: { ok: true, mcp: false, principal }, question,
-    language: 'en', chief: true, signal: new AbortController().signal,
+    language: 'en', chief: true, previous, signal: new AbortController().signal,
   });
   return { run, requests, nativeCalls };
 }
@@ -93,6 +93,32 @@ test('the Workers AI-compatible provider serializes native tools and the structu
   assert.ok(declarations.some(tool => tool.name === 'readCmpri'));
   assert.ok(declarations.some(tool => tool.name === 'proposeChange'));
   assert.equal(headers.get('authorization'), 'Bearer not-a-real-provider-key');
+});
+
+test('a clarification stops the tool loop and preserves the request for the user’s next turn', async () => {
+  const request = 'Show me the open work orders for that room.';
+  const question = 'Which room should I use?';
+  const h = fixture((_call, count) => {
+    if (count === 1) return providerResponse([{ functionCall: { name: 'askClarification', args: { question } } }]);
+    if (count === 2) return providerResponse([{ functionCall: { name: 'readCmpri', args: { operation: 'room_operations.read' } } }]);
+    return providerResponse([{ text: JSON.stringify(answer) }]);
+  });
+  const pending = await h.run(request);
+  assert.equal(pending.question, question);
+  assert.equal(pending.summary, question);
+  assert.equal(pending.proposal, undefined);
+  assert.equal(pending.downloads, undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(pending.context.native.clarification)), { request, question });
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.nativeCalls.length, 0);
+
+  const answered = await h.run('Room 201.', pending.context);
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.nativeCalls.length, 1);
+  assert.equal(answered.context.native.clarification, undefined);
+  const resumeMessage = JSON.parse(h.requests[1].body.messages.find(message => message.role === 'user').content);
+  assert.equal(resumeMessage.question, 'Room 201.');
+  assert.deepEqual(resumeMessage.previous.native.clarification, { request, question });
 });
 
 test('provider HTTP 400 is surfaced without retrying or reading native data', async () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 import { authorizationHeaders, type CmpriClientSession } from "@/lib/auth/client-session";
@@ -9,7 +10,7 @@ import { isRecognizedChiefEngineer } from "@/lib/server/roles";
 import { invalidateCachedResources } from "@/lib/data-cache/browser";
 import { practiceAskResponse } from "@/components/beginners-guide/ask-cmpri-practice";
 import type { AskContext, AskRecordReference, AskResponse } from "@/lib/ask-cmpri/types";
-import { clampWindowRect, moveWindowRect, RESIZE_EDGES, resizeWindowRect, type ResizeEdge, type WindowRect } from "@/lib/ui/desktop-windows";
+import { ASK_DESKTOP_HOST, ASK_DESKTOP_WINDOW_EVENT, clampWindowRect, moveWindowRect, RESIZE_EDGES, resizeWindowRect, type ResizeEdge, type WindowRect } from "@/lib/ui/desktop-windows";
 import { animateWindowTelescope, captureWindowLauncher, currentWindowLauncher, type WindowLauncher } from "@/lib/ui/window-telescope";
 import { workOrderMediaDigest } from "@/lib/work-order-media";
 import { uploadWorkOrderAttachment } from "@/lib/work-order-attachment-upload";
@@ -61,10 +62,16 @@ const deviceVoiceKey = (identity: string, language: "en" | "es") => `cmpri:ask-c
 const desktop = () => matchMedia("(min-width: 701px)").matches;
 const minSize = { width: 430, height: 278 };
 
-function focusAfterLayout(element: HTMLElement | null | undefined) {
+function focusAfterLayout(element: HTMLElement | null | undefined, activating = false) {
   requestAnimationFrame(() => {
-    if (element?.isConnected && !element.closest("[hidden],[inert]")) element.focus({ preventScroll: true });
+    if (!element?.isConnected || element.closest("[hidden],[inert]")) return;
+    const host = element.closest(ASK_DESKTOP_HOST);
+    if (activating || !host || host.getAttribute("data-active") === "true") element.focus({ preventScroll: true });
   });
+}
+
+function publishDesktopWindow(open: boolean) {
+  window.dispatchEvent(new CustomEvent(ASK_DESKTOP_WINDOW_EVENT, { detail: { open } }));
 }
 
 function message(error: unknown) {
@@ -95,10 +102,10 @@ function recordPath(record: AskRecordReference) {
   return null;
 }
 
-function launchRecord(href: string, opener?: HTMLElement, openerRect?: DOMRect, title?: string) {
+function launchRecord(href: string, opener?: HTMLElement, openerRect?: DOMRect, title?: string, desktopWindow?: boolean) {
   window.dispatchEvent(new CustomEvent("cmpri-open-modal", {
     cancelable: true,
-    detail: { href, title, origin: "ask-cmpri", opener, openerRect, clickedAt: Date.now() },
+    detail: { href, title, origin: "ask-cmpri", opener, openerRect, clickedAt: Date.now(), desktop: desktopWindow },
   }));
 }
 
@@ -106,6 +113,7 @@ export default function AskCmpri() {
   const pathname = usePathname();
   const { language, t } = useUiLanguage();
   const [opened, setOpened] = useState(false);
+  const [desktopHost, setDesktopHost] = useState<HTMLElement | null>(null);
   const [practice, setPractice] = useState(false);
   const [view, setView] = useState<View>("search");
   const [scope, setScope] = useState("");
@@ -650,7 +658,11 @@ export default function AskCmpri() {
 
   function prepareOpen(detail: OpenDetail) {
     if (openRef.current) return;
-    launcher.current = captureWindowLauncher(detail.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null));
+    const opener = detail.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    launcher.current = captureWindowLauncher(opener);
+    if (!detail.practice && desktop() && window.parent === window && !opener?.closest("dialog")?.matches(":modal")) {
+      setDesktopHost(document.querySelector<HTMLElement>(ASK_DESKTOP_HOST));
+    }
     openRef.current = true;
     setOpened(true);
     setTop(Math.ceil(document.querySelector<HTMLElement>("header.cmpri-dashboard-titlebar")?.getBoundingClientRect().bottom || 0));
@@ -672,6 +684,10 @@ export default function AskCmpri() {
     if (authRef.current?.scope === auth.scope && !practiceRef.current) setRecoveries(saved);
   }
 
+  function raiseDesktopWindow() {
+    if (desktopHost && !closing.current) publishDesktopWindow(true);
+  }
+
   function showModal(request: OpenDetail, authorized?: Authorized) {
     if (closing.current || confirmation.current) return;
     const notebookRequest = request.tab === "staff" || request.tab === "notepad";
@@ -680,13 +696,14 @@ export default function AskCmpri() {
       if (practiceRef.current) return;
       const opener = request.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
       const openerRect = opener?.getBoundingClientRect();
-      dismiss({ focus: false, animate: false });
-      launchRecord("/notepad" + (request.noteId ? "?note=" + encodeURIComponent(request.noteId) : ""), opener, openerRect, t("Notepad"));
+      if (!desktopHost) dismiss({ focus: false, animate: false });
+      launchRecord("/notepad" + (request.noteId ? "?note=" + encodeURIComponent(request.noteId) : ""), opener, openerRect, t("Notepad"), !!desktopHost);
       return;
     }
     if (!authorized || authRef.current?.scope !== authorized.scope) return;
     const detail: NormalizedOpenDetail = { ...request, tab: notebookRequest ? "search" : request.tab as View | undefined };
     if (detail.practice) {
+      if (desktopHost) dismiss({ focus: false, animate: false });
       closeProposals(t("Proposal closed."));
       voice.stop();
       clearSearch();
@@ -700,6 +717,11 @@ export default function AskCmpri() {
       return;
     }
     if (practiceRef.current) return;
+    raiseDesktopWindow();
+    if (desktopHost && !detail.query && !detail.tab && !detail.voice) {
+      focusAfterLayout(viewRef.current === "search" ? field.current : document.getElementById(`ask-cmpri-${viewRef.current}-tab`), true);
+      return;
+    }
     if (!openRef.current) {
       setAuthProblem("");
       closeProposals(t("Proposal closed."));
@@ -739,6 +761,7 @@ export default function AskCmpri() {
       closing.current = false;
       dialog.current?.close();
       setOpened(false);
+      setDesktopHost(null);
       practiceRef.current = false;
       setPractice(false);
       if (focus && origin) focusAfterLayout(currentWindowLauncher(origin));
@@ -759,6 +782,12 @@ export default function AskCmpri() {
       .catch(sessionProblem);
   });
   const onStop = useEffectEvent(() => voice.stop());
+  const onActivate = useEffectEvent(() => {
+    if (!desktopHost || !openRef.current || closing.current) return;
+    raiseDesktopWindow();
+    const setup = dialog.current?.querySelector<HTMLElement>('[aria-modal="true"] button');
+    focusAfterLayout(setup ?? (viewRef.current === "search" ? field.current : document.getElementById(`ask-cmpri-${viewRef.current}-tab`)), true);
+  });
   const onSignOut = useEffectEvent(() => {
     clearAccount();
     dismiss({ focus: false, animate: false, force: true });
@@ -779,6 +808,7 @@ export default function AskCmpri() {
   });
   useEffect(() => {
     window.addEventListener("cmpri-ask-open", onOpen);
+    window.addEventListener("cmpri-ask-activate", onActivate);
     window.addEventListener("cmpri-ask-stop-voice", onStop);
     window.addEventListener("cmpri-workspace-sign-out", onSignOut);
     window.addEventListener("storage", onStorage);
@@ -786,6 +816,7 @@ export default function AskCmpri() {
     document.addEventListener("visibilitychange", onFocus);
     return () => {
       window.removeEventListener("cmpri-ask-open", onOpen);
+      window.removeEventListener("cmpri-ask-activate", onActivate);
       window.removeEventListener("cmpri-ask-stop-voice", onStop);
       window.removeEventListener("cmpri-workspace-sign-out", onSignOut);
       window.removeEventListener("storage", onStorage);
@@ -808,10 +839,16 @@ export default function AskCmpri() {
 
   useLayoutEffect(() => {
     if (!opened || !dialog.current || dialog.current.open) return;
-    dialog.current.showModal();
+    if (desktopHost) {
+      publishDesktopWindow(true);
+      dialog.current.show();
+    } else dialog.current.showModal();
     animateWindowTelescope(dialog.current, launcher.current, "open");
     if (practice) focusAfterLayout(field.current);
-  }, [opened, practice]);
+  }, [opened, practice, desktopHost]);
+  useLayoutEffect(() => {
+    if (opened && desktopHost) return () => publishDesktopWindow(false);
+  }, [opened, desktopHost]);
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("cmpri-ask-state", { detail: {
       open: opened, voiceActive: voice.active && !opened, voiceDraft: "", voiceStatus: voice.status,
@@ -953,8 +990,8 @@ export default function AskCmpri() {
       }
       const href = recordPath(record);
       if (!href) return;
-      dismiss({ focus: false, animate: false });
-      launchRecord(href, opener, openerRect, record.label);
+      if (!desktopHost) dismiss({ focus: false, animate: false });
+      launchRecord(href, opener, openerRect, record.label, !!desktopHost);
     } catch (error) { manualWindow?.close(); sessionProblem(error); }
   }
 
@@ -1150,8 +1187,14 @@ export default function AskCmpri() {
     <button type="button" onClick={() => submit(sample)} disabled={(!canSearch && !authProblem) || working}>{t(sample)}</button>
   </div>;
 
-  return <dialog ref={dialog} id="ask-cmpri" className="cmpri-ask cmpri-desktop-window" data-active="true" data-cmpri-modal-theme="true"
+  const panel = <dialog ref={dialog} id="ask-cmpri" className="cmpri-ask cmpri-desktop-window" data-active={desktopHost ? undefined : "true"} data-cmpri-modal-theme="true"
+    aria-modal={desktopHost ? false : undefined} onFocusCapture={raiseDesktopWindow} onPointerDownCapture={raiseDesktopWindow}
     data-positioned={windowRect ? "true" : undefined} aria-labelledby="ask-cmpri-title" style={style}
+    onKeyDown={event => {
+      if (!desktopHost || event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      if (voice.active) voice.stop(); else dismiss();
+    }}
     onCancel={event => { event.preventDefault(); if (voice.active) voice.stop(); else dismiss(); }} {...drop.dropProps}>
     <header className="ask-titlebar cmpri-desktop-titlebar" onPointerDown={startDrag} onPointerMove={moveDrag} onLostPointerCapture={() => { drag.current = null; }}>
       <div className="cmpri-title-content" id="ask-cmpri-title" role="heading" aria-level={2}><i className="ask-cmpri-mark" aria-hidden="true" />{t("Ask CMPRI")}</div>
@@ -1311,4 +1354,5 @@ export default function AskCmpri() {
         onKeyDown={edge === "se" ? keyboardResize : undefined} />)}
     </div>
   </dialog>;
+  return desktopHost ? createPortal(panel, desktopHost) : panel;
 }

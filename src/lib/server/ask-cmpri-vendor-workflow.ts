@@ -55,9 +55,12 @@ function checkedSnapshot(snapshot: Json, evidence: Evidence, expectedTimestamp?:
   return snapshot.updated_at;
 }
 
-function verifiedModel(evidence: Evidence): string {
-  if (evidence.review.intended !== "verify") throw new WorkflowError("This original was reviewed for reference only. Review it for verification before requesting a verified association.");
-  if (!evidence.review.complete) throw new WorkflowError("The complete original could not be read. Unreadable or unreviewed pages must be resolved before verification; the original can be saved as a reference.");
+function applicableModel(evidence: Evidence, verify: boolean): string {
+  if (verify ? evidence.review.intended !== "verify" : evidence.review.intended === "reference") {
+    throw new WorkflowError(evidence.review.intended === "reference" ? "This original was reviewed for reference only. Review it again for the requested guide use or asset verification."
+      : "Review the original for verification before verifying the asset.");
+  }
+  if (!evidence.review.complete) throw new WorkflowError("The complete original could not be read. Resolve unreadable or unreviewed pages before using it for troubleshooting or verification. It can be saved as a reference.");
   if (evidence.review.serial.status === "unresolved") throw new WorkflowError("The document contains unresolved serial-number restrictions. Review those limits against the physical asset before verification.");
   if (evidence.review.serial.status === "range") {
     const range = numericSerialRange(evidence.review.serial.range);
@@ -124,16 +127,18 @@ export async function importAskReviewedDocument(request: NextRequest, readEviden
   const progress: Progress = { revision_opened: false, original_uploaded: false, original_reused: false, association_saved: false, asset_verified: false, uncertain_step: null };
   try {
     const input: unknown = await request.json().catch(() => null);
-    if (!object(input) || Object.keys(input).some(key => !["documentToken", "revisionReason", "verify"].includes(key))
+    if (!object(input) || Object.keys(input).some(key => !["documentToken", "revisionReason", "verify", "useForTroubleshooting"].includes(key))
       || typeof input.documentToken !== "string" || !input.documentToken || input.documentToken.length > 16000
       || input.verify !== undefined && typeof input.verify !== "boolean"
+      || input.useForTroubleshooting !== undefined && typeof input.useForTroubleshooting !== "boolean"
       || input.revisionReason !== undefined && (typeof input.revisionReason !== "string" || input.revisionReason.trim().length < 5 || input.revisionReason.trim().length > 2000)) {
-      throw new WorkflowError("Use the reviewed documentToken, optional verify:true/false, and an explicit revisionReason of 5–2000 characters when changing locked equipment.", 400);
+      throw new WorkflowError("Use the reviewed documentToken, useForTroubleshooting:true for guide intake, verify:true only for requested equipment verification, and an explicit revisionReason of 5–2000 characters when changing locked equipment.", 400);
     }
     const evidence = await readEvidence(request, input.documentToken);
     const verify = input.verify === true;
+    const useForTroubleshooting = verify || input.useForTroubleshooting === true;
     const revisionReason = typeof input.revisionReason === "string" ? input.revisionReason.trim() : "";
-    const model = verify ? verifiedModel(evidence) : "";
+    const model = useForTroubleshooting ? applicableModel(evidence, verify) : "";
     if (evidence.descriptor.kind !== "asset-documentation" || evidence.bytes.length !== evidence.descriptor.size
       || createHash("sha256").update(evidence.bytes).digest("hex") !== evidence.sha256 || evidence.descriptor.sha256 !== evidence.sha256) {
       throw new WorkflowError("The retained original no longer matches its reviewed bytes. Download and review the original again.");
@@ -145,7 +150,7 @@ export async function importAskReviewedDocument(request: NextRequest, readEviden
     let timestamp = checkedSnapshot(stored, evidence, evidence.asset.updated_at);
     const prior = records(stored.links).find(link => link.sha256 === evidence.sha256 && typeof link.object_id === "string" && UUID.test(link.object_id));
     // A reference import must never downgrade a previously confirmed association.
-    if (!verify && prior?.applicability === "confirmed_model") throw new WorkflowError("This exact original is already associated as an applicable manual. Its confirmed association was preserved; use the current document or explicitly review a requested correction.");
+    if (!useForTroubleshooting && prior?.applicability === "confirmed_model") throw new WorkflowError("This exact original is already associated as an applicable manual. Its confirmed association was preserved; use the current document or explicitly review a requested correction.");
     if (evidence.asset.documentation_verified_at && !revisionReason) throw new WorkflowError("This equipment is verified and locked. Supply the user's explicit reason for opening a documentation revision before adding or changing its document.");
 
     // Recover an original retained by an earlier partial upload, even when its
@@ -169,14 +174,16 @@ export async function importAskReviewedDocument(request: NextRequest, readEviden
     const suggestions = extractEquipmentSuggestions(evidence.text);
     const fields = reviewPdfFields({
       title: evidence.fileName,
-      manufacturer: verify ? evidence.asset.manufacturer || "" : suggestions?.manufacturer || "",
-      models: verify ? [model] : suggestions?.model_candidates || [],
-      selected_model: model, applicability: verify ? "confirmed_model" : "reference",
+      manufacturer: useForTroubleshooting ? evidence.asset.manufacturer || "" : suggestions?.manufacturer || "",
+      models: useForTroubleshooting ? [model] : suggestions?.model_candidates || [],
+      selected_model: model, applicability: useForTroubleshooting ? "confirmed_model" : "reference",
       notes: evidence.sourceUrl,
-      reason: revisionReason || (verify ? `Attach and verify the ${evidence.sourceLabel || "original vendor PDF"} against the current physical equipment.` : `Attach the ${evidence.sourceLabel || "original vendor PDF"} as a reference without asserting equipment applicability.`),
+      reason: revisionReason || (verify ? `Attach and verify the ${evidence.sourceLabel || "original vendor PDF"} against the current physical equipment.`
+        : useForTroubleshooting ? `Attach the ${evidence.sourceLabel || "original vendor PDF"} for this equipment's troubleshooting guide.`
+          : `Attach the ${evidence.sourceLabel || "original vendor PDF"} as a reference.`),
       // Preserve an existing guide selection; a new import does not deselect other manuals.
       preferred: prior?.preferred === true,
-      ...(verify ? { applicability_review: { ...manualAssetIdentity(evidence.asset), confirmed: true } } : {}),
+      ...(useForTroubleshooting ? { applicability_review: { ...manualAssetIdentity(evidence.asset), confirmed: true } } : {}),
       serial_range: evidence.review.serial.status === "range" ? numericSerialRange(evidence.review.serial.range) : null,
     });
 
@@ -240,7 +247,7 @@ export async function importAskReviewedDocument(request: NextRequest, readEviden
     const guide = await guideOutcome(request, evidence, inspected.file.object_id, fields.applicability);
     const guidance = guide.status === "ready" ? "The current native guide contains troubleshooting guidance from this exact original. Work-order troubleshooting will read it for this saved asset."
       : guide.status === "reference" ? "It is saved as a reference; this import does not claim verified applicability or troubleshooting guidance."
-      : guide.status === "no_guidance" ? "The original is attached and verified, but it contains no available troubleshooting procedures in the current guide."
+      : guide.status === "no_guidance" ? "The original is attached as applicable to this equipment. The current guide has no available troubleshooting procedures from it."
       : guide.status === "pending" ? "The original is attached, but source processing or incomplete pages remain; complete troubleshooting readiness is pending."
       : "The document save is confirmed, but troubleshooting readiness for this original could not be verified.";
     const message = `${progress.original_reused ? "The existing original PDF was reused" : "The original PDF was uploaded"} and its reviewed association was saved to ${evidence.asset.name || "the selected asset"}. ${progress.asset_verified ? "Native equipment verification completed. " : ""}${guidance}`;

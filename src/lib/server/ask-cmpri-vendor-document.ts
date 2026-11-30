@@ -18,14 +18,14 @@ export type AskVendorAsset = {
   pdf_import_links: unknown[];
 };
 export type AskVendorReview = {
-  complete: boolean; intended: "verify" | "reference";
+  complete: boolean; intended: "verify" | "guide" | "reference";
   serial: { status: "unrestricted" | "range" | "unresolved"; range?: NumericSerialRange };
 };
 const descriptorSchema = z.object({ kind: z.literal("asset-documentation"), id: z.string().uuid(), name: z.string().min(1).max(255),
   size: z.number().int().min(1).max(104857600), sha256: z.string().regex(/^[a-f0-9]{64}$/) });
 const tokenSchema = z.object({ version: z.literal(1), actor: z.string().uuid(), hotel: z.string().uuid(), assetId: z.string().uuid(),
   assetIdentity: z.string().regex(/^[a-f0-9]{64}$/), expires: z.number().int(), sourceUrl: z.string().max(4000),
-  descriptor: descriptorSchema, intended: z.enum(["verify", "reference"]) });
+  descriptor: descriptorSchema, intended: z.enum(["verify", "guide", "reference"]) });
 type EvidenceToken = z.infer<typeof tokenSchema>;
 const tokenPrefix = "vendor-document.";
 const sha = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
@@ -52,12 +52,15 @@ export function verifyAskVendorDocumentToken(token: string, auth: Authorized): E
 }
 
 /** Native read authorization precedes the property-scoped supplemental identity read. */
-export async function loadAskVendorAsset(request: NextRequest, assetId: string): Promise<{ auth: Authorized; asset: AskVendorAsset }> {
+export async function loadAskVendorAsset(request: NextRequest, assetId: string): Promise<{ auth: Authorized; asset: AskVendorAsset; documentList: unknown }> {
   if (!z.string().uuid().safeParse(assetId).success) throw new Error("Choose the actual asset from CMPRI.");
   const auth = await requireUserAttempt(request);
   if (!auth.ok) throw new Error("Sign in to CMPRI before reading equipment documentation.");
-  const authorization = request.headers.get("authorization") || "";
-  const headers = { authorization };
+  const headers = new Headers();
+  for (const key of ["authorization", "x-cmpri-property"]) {
+    const value = request.headers.get(key);
+    if (value) headers.set(key, value);
+  }
   const assetsRoute = await import("@/app/api/assets/route");
   const listing = await assetsRoute.GET(new NextRequest(new URL("/api/assets?scope=property&include_documentation=false", request.url), { headers, signal: request.signal }));
   if (!listing.ok) throw new Error("Your current CMPRI role cannot read this equipment.");
@@ -69,7 +72,7 @@ export async function loadAskVendorAsset(request: NextRequest, assetId: string):
   const row = await auth.admin.from("assets").select("id,hotel_id,active,asset_type,name,manufacturer,model_number,model_family,serial_number,updated_at,documentation_verified_at,documentation_revision_id,pdf_import_links")
     .eq("id", assetId).eq("hotel_id", auth.principal.hotelId).maybeSingle();
   if (row.error || !row.data) throw new Error("The current asset identity could not be verified.");
-  return { auth, asset: row.data as AskVendorAsset };
+  return { auth, asset: row.data as AskVendorAsset, documentList: await documents.json() };
 }
 
 /** Exact printed numeric limits are usable; ambiguous restrictions never become a match. */
@@ -99,13 +102,20 @@ async function inspect(bytes: Uint8Array, asset: AskVendorAsset, intended: AskVe
 
 /** Retain the actual fetched original privately; no asset is changed by this preview. */
 export async function prepareAskVendorDocument(request: NextRequest, input: { assetId: string; url: string; intended: AskVendorReview["intended"] }, signal: AbortSignal) {
-  const { auth, asset } = await loadAskVendorAsset(request, input.assetId);
+  const current = await loadAskVendorAsset(request, input.assetId);
   const downloaded = await fetchAskPublicDocument(input.url, signal);
   if (downloaded.kind === "page") return downloaded;
-  const bytes = new Uint8Array(downloaded.bytes);
-  const inspected = await inspect(bytes, asset, input.intended);
+  return retainAskDocument(current, new Uint8Array(downloaded.bytes), downloaded.fileName, downloaded.url, input.intended, signal);
+}
+
+/** Retain the exact source already selected through a native permission-checked list or a public download. */
+export async function retainAskDocument(
+  { auth, asset }: { auth: Authorized; asset: AskVendorAsset }, bytes: Uint8Array, fileName: string, sourceUrl: string,
+  intended: AskVendorReview["intended"], signal: AbortSignal,
+) {
+  const inspected = await inspect(bytes, asset, intended);
   signal.throwIfAborted();
-  const descriptor: ImportUploadDescriptor = { kind: "asset-documentation", id: randomUUID(), name: downloaded.fileName, size: bytes.length, sha256: sha(bytes) };
+  const descriptor: ImportUploadDescriptor = { kind: "asset-documentation", id: randomUUID(), name: fileName, size: bytes.length, sha256: sha(bytes) };
   // Existing private staging checks/retention apply. The unused signed upload URL
   // stays server-side; it is never part of a model prompt or an Ask answer.
   await prepareImportUpload(auth.admin, auth.principal.hotelId, auth.principal.identity.id, descriptor);
@@ -114,10 +124,10 @@ export async function prepareAskVendorDocument(request: NextRequest, input: { as
   if (saved.error) throw new Error("The downloaded original could not be retained for this account. No asset was changed.");
   const value = tokenSchema.parse({ version: 1, actor: auth.principal.identity.id, hotel: auth.principal.hotelId,
     assetId: asset.id, assetIdentity: identityHash(asset), expires: Date.now() + 24 * 60 * 60_000,
-    sourceUrl: downloaded.url, descriptor, intended: input.intended });
+    sourceUrl, descriptor, intended });
   const payload = Buffer.from(JSON.stringify(value)).toString("base64url");
   const token = tokenPrefix + payload + "." + sign(payload).toString("base64url");
-  return { kind: "pdf" as const, token, descriptor, asset, sourceUrl: downloaded.url,
+  return { kind: "pdf" as const, token, descriptor, asset, sourceUrl,
     identityMatch: inspected.identityMatch, review: inspected.review,
     source: { text: inspected.source.text, pages: inspected.source.pages, totalPages: inspected.source.total_pages, warnings: inspected.source.warnings } };
 }
@@ -131,9 +141,10 @@ export async function readAskVendorEvidence(request: NextRequest, token: string)
   if (identityHash(current.asset) !== evidence.assetIdentity) throw new Error("The asset's identity changed after this document was read. Review it against the current asset before continuing.");
   const original = await readImportUpload(current.auth.admin, evidence.hotel, evidence.actor, evidence.descriptor, "asset-documentation");
   const inspected = await inspect(original.bytes, current.asset, evidence.intended);
-  return { ...current, descriptor: original.descriptor, bytes: original.bytes, text: inspected.source.text,
+  return { auth: current.auth, asset: current.asset, descriptor: original.descriptor, bytes: original.bytes, text: inspected.source.text,
     sha256: original.descriptor.sha256, sourceUrl: evidence.sourceUrl, fileName: original.descriptor.name,
-    identityMatch: inspected.identityMatch, review: inspected.review };
+    identityMatch: inspected.identityMatch, review: inspected.review,
+    ...(evidence.sourceUrl ? {} : { sourceLabel: "stored CMPRI PDF" }) };
 }
 
 /** A later explicit verification request reuses the exact original, never a fresh vendor fetch. */

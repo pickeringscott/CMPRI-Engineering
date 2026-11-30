@@ -36,6 +36,7 @@
 }
 .cmpri-ask:not([open]) { display: none; }
 .cmpri-ask[open] { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+[data-cmpri-ask-desktop-host] > .cmpri-ask { z-index: var(--ask-desktop-z); }
 .cmpri-ask::backdrop { background: transparent; }
 .cmpri-ask .ask-titlebar {
   justify-content: space-between;
@@ -135,6 +136,19 @@
 .ask-answer-head h3 { margin: 0; font-size: clamp(16px, 2.4vw, 21px); font-weight: 700; line-height: 1.25; }
 .ask-answer-head h3 + p { margin-block-start: 7px; }
 .ask-answer-copy { max-inline-size: 76ch; white-space: pre-wrap; font-size: 14px; line-height: 1.55; }
+.ask-native-section { min-inline-size: 0; }
+.ask-native-join { display: grid; gap: 8px; min-inline-size: 0; padding-block: 4px 8px; border-block-end: 1px solid var(--ask-divider); }
+.ask-native-section h4 { margin-block-end: 6px; font-size: 15px; font-weight: 700; }
+.ask-native-work-orders, .ask-native-records { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.ask-native-records > li { min-inline-size: 0; padding: 8px 10px; border-block-end: 1px solid var(--ask-divider); }
+.ask-native-section[data-native-layout=cards] .ask-native-records > li { border: 1px solid var(--ask-divider); border-radius: 8px; background: var(--ask-surface); }
+.ask-native-records h5 { font-size: 14px; font-weight: 700; }
+.ask-native-facts { display: flex; gap: 6px 14px; flex-wrap: wrap; margin-block-start: 5px; }
+.ask-native-facts > div { min-inline-size: 0; }
+.ask-native-facts dt { color: var(--ask-muted); font-size: 11px; font-weight: 650; }
+.ask-native-facts dd { margin: 0; white-space: pre-wrap; }
+.ask-native-values { padding-inline-start: 1em; list-style: disc; }
+.ask-native-section .ask-result-table th[scope=row] { color: var(--ask-text); background: transparent; }
 .ask-result-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .ask-result-list[data-format=bullets] { padding-inline-start: 1.15em; list-style: disc; }
 .ask-result-list[data-format=bullets] > li::marker { color: var(--ask-gold-light); }

@@ -25,6 +25,7 @@ function fixture() {
   let revision = 0;
   const state = {
     denyDocuments: false, failNextSave: false, vendorReads: 0,
+    documents: [], stored: [], storedLists: 0, internalReads: [], failStoredList: false,
     principal: { identity: { id: actor }, hotelId: hotel, profile: { role: "chief_engineer" } },
     asset: { id: assetId, hotel_id: hotel, name: "Laundry washer", asset_type: "Washer", active: true,
       manufacturer: "FixtureCo", model_number: "W100", model_family: null, serial_number: "00150",
@@ -61,7 +62,13 @@ function fixture() {
     GET: async request => {
       authHeader(request);
       if (state.denyDocuments) return Response.json({ error: "Current role cannot read documents" }, { status: 403 });
-      return Response.json(request.nextUrl.searchParams.get("mode") === "stored" ? snapshot() : { documents: [] });
+      if (request.nextUrl.searchParams.get("mode") === "stored") {
+        state.storedLists++;
+        if (state.failStoredList) return Response.json({ error: "Storage is unavailable" }, { status: 503 });
+        const current = snapshot();
+        return Response.json({ ...current, files: [...current.files, ...state.stored] });
+      }
+      return Response.json({ documents: state.documents });
     },
     POST: async request => {
       authHeader(request);
@@ -105,10 +112,15 @@ function fixture() {
       return { select() { return this; }, eq(key, value) { filters[key] = value; return this; },
         async maybeSingle() { assert.deepEqual(filters, { id: assetId, hotel_id: state.principal.hotelId }); return { data: plain(state.asset), error: null }; } };
     },
-    storage: { from: bucket => { assert.equal(bucket, "import-upload-staging"); return storage; },
+    storage: { from: bucket => {
+      if (bucket === "asset-documentation") return { download: async path => {
+        state.internalReads.push(path); return { data: new Blob([original]), error: null };
+      } };
+      assert.equal(bucket, "import-upload-staging"); return storage;
+    },
       getBucket: async () => ({ data: { public: false, file_size_limit: 104857600 }, error: null }) },
   };
-  const globals = { Error, URL, Request, Response, Headers, FormData, File, AbortSignal, Uint8Array,
+  const globals = { Error, URL, Request, Response, Headers, FormData, File, AbortSignal, Uint8Array, TextDecoder,
     process: { env: { SUPABASE_SERVICE_ROLE_KEY: "chain-fixture-signing-key" } } };
   const shared = {
     "server-only": {}, "next/server": { NextRequest },
@@ -135,10 +147,11 @@ function fixture() {
         source_passages: [{ kind: "troubleshooting", source_document_id: fileId, source_sha256: registered?.sha256, page: 1, text: "Check the drain." }] } });
     } },
   }, globals);
-  return { state, staged, calls, evidence, request,
+  const internal = loadTs("src/lib/server/ask-cmpri-internal-manuals.ts", { ...shared, zod, "./ask-cmpri-vendor-document": evidence }, globals);
+  return { state, staged, calls, evidence, request, internal,
     prepare: intended => evidence.prepareAskVendorDocument(request(), { assetId, url: sourceUrl, intended }, new AbortController().signal),
-    import: async (token, verify) => {
-      const response = await workflow.importAskVendorDocument(request({ documentToken: token, verify }));
+    import: async (token, verify, useForTroubleshooting) => {
+      const response = await workflow.importAskVendorDocument(request({ documentToken: token, verify, useForTroubleshooting }));
       return { status: response.status, ...await response.json() };
     } };
 }
@@ -160,6 +173,58 @@ test("a real evidence token carries the same original through native upload, rev
   assert.equal(download.sha256, result.sha256); assert.equal(download.name, "W100-service.pdf");
   assert.equal(f.state.vendorReads, 1, "Neither import nor later download may refetch a changed vendor original");
   assert.equal(f.staged.size, 1);
+});
+
+test("the internal equipment catalog wins, yields exact downloadable bytes and completes guide-only intake", async () => {
+  const f = fixture();
+  const path = "Asset Docs/W100-service.pdf";
+  f.state.documents = [{ name: "W100-service.pdf", storage_path: path, url: "https://storage.test/private-signed-token", source: "catalog", selected_guide: false }];
+  const found = await f.internal.findAskInternalManuals(f.request(), assetId);
+  assert.equal(f.state.storedLists, 0); assert.equal(f.state.internalReads.length, 0);
+  assert.equal(found.matches.length, 1); assert.equal(found.matches[0].source, "catalog");
+  assert.doesNotMatch(JSON.stringify(found.matches), /Asset Docs|private-signed-token/);
+  const selected = { assetId, documentId: found.matches[0].id, name: "", intended: "guide" };
+  const retained = await f.internal.readAskInternalManual(f.request(), selected, new AbortController().signal);
+  assert.deepEqual(f.state.internalReads, [path]); assert.equal(f.state.vendorReads, 0);
+  assert.equal(retained.sourceUrl, ""); assert.equal(retained.review.intended, "guide");
+  assert.equal(retained.descriptor.sha256, hash(original));
+  assert.equal(f.calls.length, 0, "Reading retains the original privately without changing equipment");
+  const download = await f.evidence.askVendorDocumentDownload(f.request(), retained.token);
+  assert.equal(download.sha256, hash(original)); assert.equal(download.name, "W100-service.pdf");
+  const result = await f.import(retained.token, false, true);
+  assert.equal(result.status, 200); assert.equal(result.verified, false); assert.equal(result.troubleshooting.status, "ready");
+  assert.equal(result.troubleshooting.source_sha256, hash(original)); assert.equal(result.applicability, "confirmed_model");
+  assert.deepEqual(f.calls.map(call => call.kind), ["native-upload", "association-write", "guide-read"]);
+  assert.equal(f.state.asset.pdf_import_links[0].applicability_review.asset_id, assetId);
+  assert.equal(f.state.vendorReads, 0);
+});
+
+test("stored PDF choices precede public lookup, and catalog warning or failed native list cannot authorize a transfer", async () => {
+  const f = fixture();
+  f.state.stored = [{ title: "FixtureCo W100 Manual", storage_path: "Asset Docs/W100-service.pdf", size: original.length,
+    catalog_status: "content_mismatch", object_id: fileId }];
+  const found = await f.internal.findAskInternalManuals(f.request(), assetId);
+  assert.equal(f.state.storedLists, 1);
+  assert.equal(found.matches[0].source, "stored"); assert.equal(found.matches[0].needsReview, true);
+  const choice = { assetId, documentId: found.matches[0].id, name: "", intended: "guide" };
+  await assert.rejects(f.internal.readAskInternalManual(f.request(), choice, new AbortController().signal), /catalog mismatch/);
+  assert.equal(f.state.internalReads.length, 0); assert.equal(f.calls.length, 0);
+  f.state.failStoredList = true;
+  await assert.rejects(f.internal.findAskInternalManuals(f.request(), assetId), /Retry the CMPRI lookup/);
+  assert.equal(f.state.vendorReads, 0);
+});
+
+test("internal original selection is bound to the property and the listed file revision", async () => {
+  const f = fixture();
+  const file = { id: fileId, name: "W100-service.pdf", storage_path: `${hotel}/${assetId}/W100-service.pdf`,
+    updated_at: "2026-11-15T00:00:00.000Z", source: "asset" };
+  f.state.documents = [file, { ...file, storage_path: `00000000-0000-4000-8000-000000000099/${assetId}/private.pdf` }];
+  const found = await f.internal.findAskInternalManuals(f.request(), assetId);
+  assert.equal(found.matches.length, 1);
+  file.updated_at = "2026-11-16T00:00:00.000Z";
+  const selection = { assetId, documentId: found.matches[0].id, name: "", intended: "guide" };
+  await assert.rejects(f.internal.readAskInternalManual(f.request(), selection, new AbortController().signal), /no longer in the authorized CMPRI document list/);
+  assert.equal(f.state.internalReads.length, 0); assert.equal(f.staged.size, 0);
 });
 
 test("reference evidence stays a reference through the actual chain and cannot silently become verified", async () => {

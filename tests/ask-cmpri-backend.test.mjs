@@ -493,7 +493,7 @@ test("historical Chief Engineer missing-details and review corrections preserve 
     pending: { field: "create", needs: "room", value: "" } }, principal);
   const missing = await submit("Room 319.", legacyDraft);
   assert.equal(missing.proposal, undefined);
-  assert.equal(missing.question, undefined, "Chief Engineer receives a statement, not a clarification question");
+  assert.equal(missing.question, "What is the issue?", "The Chief Engineer is asked before the draft proceeds");
   assert.equal(missing.context.pending.needs, "issue");
   assert.equal(missing.context.pending.value, "");
   assert.deepEqual(missing.context.rooms, ["319"]);

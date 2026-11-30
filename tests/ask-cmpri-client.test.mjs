@@ -4,8 +4,12 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import React, { act } from "react";
 import * as jsx from "react/jsx-runtime";
+import { createPortal } from "react-dom";
 import { JSDOM } from "jsdom";
 import { makeUiTranslator } from "../src/lib/i18n/ui.ts";
+import { ASK_DESKTOP_HOST, ASK_DESKTOP_WINDOW_EVENT } from "../src/lib/ui/desktop-windows.ts";
+import * as workOrderReference from "../src/lib/work-order-reference.js";
+import { PART_STATUSES } from "../src/lib/work-order-parts.ts";
 import { loadTs } from "./helpers/load-ts.mjs";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://cmpri.test/engineering" });
@@ -15,6 +19,7 @@ Object.assign(globalThis, {
 });
 const { createRoot } = await import("react-dom/client");
 dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+dom.window.HTMLDialogElement.prototype.show = function () { this.open = true; };
 dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => {
@@ -23,11 +28,20 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-async function fixture({ actualUploads = false, language = "en", autoOpen = true } = {}) {
+async function fixture({ actualUploads = false, language = "en", autoOpen = true, desktop = false } = {}) {
   const t = makeUiTranslator(language);
   const container = document.createElement("div");
+  const mount = document.createElement("div");
+  container.append(mount);
   document.body.append(container);
-  let root = createRoot(container);
+  let root = createRoot(mount);
+  const desktopHost = desktop ? document.createElement("div") : null;
+  if (desktopHost) {
+    desktopHost.dataset.cmpriAskDesktopHost = "";
+    container.append(desktopHost);
+  }
+  const activate = event => { if (desktopHost) desktopHost.dataset.active = String(event.detail.open); };
+  window.addEventListener(ASK_DESKTOP_WINDOW_EVENT, activate);
   const requests = [];
   const voiceRequests = [];
   const lookups = [];
@@ -40,7 +54,10 @@ async function fixture({ actualUploads = false, language = "en", autoOpen = true
   const stagedOriginals = [], removedOriginals = [];
   const uploadRequests = [], revokedFiles = new Set();
   let attachmentPicker, selectedFiles, stageGate;
-  const moduleOpened = event => openedModules.push(event.detail.href);
+  const moduleOpened = event => {
+    openedModules.push(event.detail.href);
+    if (desktopHost) desktopHost.dataset.active = "false";
+  };
   window.addEventListener("cmpri-open-modal", moduleOpened);
   const session = { hotelId: "hotel-fixture", user: { id: "chief-fixture", role: "Chief Engineer" }, capabilities: [] };
   const history = new Map();
@@ -73,7 +90,7 @@ async function fixture({ actualUploads = false, language = "en", autoOpen = true
       const digest = createHash("sha256").update(Buffer.from(bytes)).digest();
       return digest.buffer.slice(digest.byteOffset, digest.byteOffset + digest.byteLength);
     } } },
-    innerWidth: 1200, innerHeight: 900, matchMedia: () => ({ matches: false }),
+    innerWidth: 1200, innerHeight: 900, matchMedia: () => ({ matches: desktop }),
     requestAnimationFrame: callback => { queueMicrotask(() => callback(Date.now())); return 1; },
     ResizeObserver: class { observe() {} disconnect() {} },
     fetch: async (url, options = {}) => {
@@ -122,18 +139,38 @@ async function fixture({ actualUploads = false, language = "en", autoOpen = true
       return typeof response === "function" ? response(body) : await response;
     },
   };
+  const presentationDependencies = {
+    "react/jsx-runtime": jsx,
+    "@/components/UiLanguageProvider": { useUiLanguage: override => ({ language: override || language,
+      locale: (override || language) === "es" ? "es-US" : "en-US", t: override ? makeUiTranslator(override) : t }) },
+    "@/lib/constants": { HOTEL_TIME_ZONE: "America/Chicago" },
+    "@/lib/ask-cmpri/source-screen-views": loadTs("src/lib/ask-cmpri/source-screen-views.ts"),
+    "@/lib/dashboard/kpi-filters": loadTs("src/lib/dashboard/kpi-filters.ts"),
+    "@/lib/room-availability": loadTs("src/lib/room-availability.ts"),
+    "@/lib/room-operations-reports": { normalizePrintedTime: value => value },
+    "@/lib/pool-log": loadTs("src/lib/pool-log.ts"),
+    "@/lib/work-order-reference.js": workOrderReference,
+    "@/lib/work-order-parts": { PART_STATUSES },
+    "@/components/PartsStatusPill": { default: empty }, "@/components/WorkOrderImportPill": { default: empty },
+    "@/components/GuestGroupBadge": { default: empty }, "@/components/LoyaltyBadge": { default: empty },
+  };
+  const nativeResults = loadTs("src/components/ask-cmpri/AskCmpriNativeResults.tsx", {
+    ...presentationDependencies,
+    "@/components/desktop/WorkOrderListRow": loadTs("src/components/desktop/WorkOrderListRow.tsx", presentationDependencies),
+    "@/components/PoolLogHistoryTable": loadTs("src/components/PoolLogHistoryTable.tsx", presentationDependencies),
+  });
   const component = loadTs("src/components/ask-cmpri/AskCmpri.tsx", {
-    react: React, "react/jsx-runtime": jsx, "next/navigation": { usePathname: () => "/engineering" },
+    react: React, "react/jsx-runtime": jsx, "react-dom": { createPortal }, "next/navigation": { usePathname: () => "/engineering" },
     "@/components/UiLanguageProvider": { useUiLanguage: () => ({ language, t }) },
     "@/lib/auth/client-session": { authorizationHeaders: async () => ({ Authorization: "Bearer fixture" }) },
     "@/lib/auth/session-storage": { SESSION_KEY: "fixture-session" },
     "@/lib/server/roles": loadTs("src/lib/server/roles.ts"),
     "@/lib/data-cache/browser": { invalidateCachedResources: async topics => { invalidations.push(topics); } },
     "@/components/beginners-guide/ask-cmpri-practice": {},
-    "@/lib/ui/desktop-windows": { RESIZE_EDGES: [] },
+    "@/lib/ui/desktop-windows": { ASK_DESKTOP_HOST, ASK_DESKTOP_WINDOW_EVENT, RESIZE_EDGES: [] },
     "@/lib/ui/window-telescope": { animateWindowTelescope: () => null, captureWindowLauncher: () => undefined },
     "@/lib/work-order-media": { workOrderMediaDigest: async () => "f".repeat(64) }, "@/lib/work-order-attachment-upload": {},
-    "./AskCmpriAnswer": loadTs("src/components/ask-cmpri/AskCmpriAnswer.tsx", { "react/jsx-runtime": jsx }),
+    "./AskCmpriAnswer": loadTs("src/components/ask-cmpri/AskCmpriAnswer.tsx", { ...presentationDependencies, "./AskCmpriNativeResults": nativeResults }),
     "./AskCmpriFiles": { ASK_MAX_FILES: 20, ASK_MAX_ATTACHMENT_BYTES: 100 * 1024 * 1024,
       isAskCmpriTicketMedia: file => file.type.startsWith("image/"), readAskCmpriFileExcerpt: file => file.text(),
       AskCmpriFiles: props => { selectedFiles = props; return null; } },
@@ -230,14 +267,19 @@ async function fixture({ actualUploads = false, language = "en", autoOpen = true
     },
     async remount(detail = {}) {
       await act(async () => { root.unmount(); await flush(); });
-      root = createRoot(container);
+      root = createRoot(mount);
       await act(async () => { root.render(React.createElement(component)); await flush(); });
       await act(async () => {
         window.dispatchEvent(new CustomEvent("cmpri-ask-open", { detail }));
         await flush(); await flush();
       });
     },
-    async close() { await act(async () => { root.unmount(); await flush(); }); window.removeEventListener("cmpri-open-modal", moduleOpened); container.remove(); },
+    async close() {
+      await act(async () => { root.unmount(); await flush(); });
+      window.removeEventListener("cmpri-open-modal", moduleOpened);
+      window.removeEventListener(ASK_DESKTOP_WINDOW_EVENT, activate);
+      container.remove();
+    },
   };
 }
 
@@ -300,6 +342,34 @@ test("a dashboard microphone opens the modal and mute appears after connection",
     assert.ok(h.button("Mute microphone"));
     await h.click("Stop");
     assert.equal(h.button("Mute microphone"), undefined);
+  } finally { await h.close(); }
+});
+
+test("desktop Ask stays open with the same conversation, draft, and call after launching a record", async () => {
+  const h = await fixture({ desktop: true });
+  try {
+    const host = h.container.querySelector(ASK_DESKTOP_HOST);
+    const ask = host.querySelector("#ask-cmpri");
+    assert.equal(ask.open, true);
+    assert.equal(ask.getAttribute("aria-modal"), "false");
+    h.queue({ title: "Pool hours", summary: "The pool is open.", items: [{ id: "pool", title: "Pool status", source: "CMPRI",
+      record: { kind: "module", id: "/pool", label: "Open Pool Status" } }] });
+    await h.submit("What are the pool hours?");
+    await h.startVoice();
+    await h.connectVoice();
+    await h.type("A question I haven't sent");
+    await h.click("Open Pool Status");
+    assert.deepEqual(h.openedModules, ["/pool"]);
+    assert.equal(host.dataset.active, "false");
+    assert.equal(host.querySelector("#ask-cmpri"), ask);
+    assert.equal(ask.open, true);
+    assert.ok(h.button("Stop"));
+    assert.equal(ask.querySelector(".ask-thread .ask-question").textContent, "What are the pool hours?");
+    assert.equal(ask.querySelector("#ask-cmpri-query").value, "A question I haven't sent");
+    await act(async () => { window.dispatchEvent(new dom.window.Event("cmpri-ask-activate")); await flush(); });
+    assert.equal(host.dataset.active, "true");
+    assert.equal(ask.querySelector("#ask-cmpri-query").value, "A question I haven't sent");
+    assert.equal(h.requests.length, 1);
   } finally { await h.close(); }
 });
 
@@ -528,6 +598,55 @@ test("a result card keeps its source when its body repeats the answer summary", 
     assert.ok(h.button("Open Pool Status"));
     assert.match(result.textContent, /6 a\.m\. to 10 p\.m\./);
     assert.match(result.textContent, /Latest daily checks are available/);
+  } finally { await h.close(); }
+});
+
+test("Ask reuses native work-order rows and the Pool Log history table in the same result", async () => {
+  const h = await fixture();
+  try {
+    const facts = fields => Object.entries(fields).map(([label, value]) => ({ label, value }));
+    h.queue({ title: "Records", summary: "Work orders and pool readings.", items: [
+      { id: "ticket", title: "WO#2401", text: "Door closer is leaking.", source: "CMPRI · work_orders", sourceType: "internal",
+        screen: { path: "/work-orders", operation: "work_orders.list", collection: "work_orders" },
+        record: { kind: "order", id: "ticket", label: "2401" }, facts: facts({ room: "Room 108", priority: "Urgent", room_status: "Vacant Ready" }) },
+      { id: "pool-reading", title: "Pool reading", source: "CMPRI · pool_log", sourceType: "internal",
+        screen: { path: "/engineering/pool-log", operation: "pool.log", collection: "history" },
+        facts: facts({ log_date: "2026-11-29", ph_am: "7.4", flow_rate_gpm: "0", temperature_f: "78", closure_condition: "false" }) },
+    ] });
+    await h.submit("Show work orders and the pool reading.");
+    const workOrders = h.container.querySelector('[data-native-layout="work-orders"]');
+    assert.match(workOrders.querySelector(".work-order-ticket-line").textContent, /WO#2401.*Urgent Priority/);
+    assert.doesNotMatch(workOrders.querySelector(".work-order-ticket-line").textContent, /Open/);
+    assert.match(workOrders.querySelector(".work-order-room-line").textContent, /Room 108.*Available/);
+    assert.match(workOrders.querySelector("button").textContent, /Door closer is leaking/);
+    const pool = h.container.querySelector('[data-native-layout="pool-log"]');
+    assert.deepEqual([...pool.querySelectorAll("thead th")].slice(0, 8).map(cell => cell.textContent),
+      ["Date", "AM pH", "AM bromine", "PM pH", "PM bromine", "Sample location", "Flow rate (GPM)", "Water temp (°F)"]);
+    assert.equal(pool.querySelector("tbody tr").cells[6].textContent, "0");
+    assert.equal(h.requests.length, 1);
+  } finally { await h.close(); }
+});
+
+test("a joined response renders matching source sections and native column order for projected records", async () => {
+  const h = await fixture();
+  try {
+    const facts = fields => Object.entries(fields).map(([label, value]) => ({ label, value }));
+    h.queue({ title: "Equipment inventory", summary: "These records are linked.", items: [{
+      id: "joined", title: "Combined result", source: "CMPRI", sourceType: "internal", joinedRecords: [
+        { id: "device", title: "TV", source: "CMPRI · enseo", sourceType: "internal",
+          screen: { path: "/engineering/enseo-assignments", operation: "enseo.read", collection: "assignments" },
+          facts: facts({ endpoint_code: "108A", device_type: "STB", room_number: "108", asset_name: "Guest TV" }) },
+        { id: "stock", title: "Power cable", source: "CMPRI · inventory", sourceType: "internal",
+          screen: { path: "/engineering/parts", operation: "engineering_catalog.read", collection: "inventory" },
+          facts: facts({ quantity_reserved: "2", quantity_on_hand: "5", unit_of_measure: "EA" }) },
+      ],
+    }] });
+    await h.submit("Show the linked device and inventory.");
+    const join = h.container.querySelector(".ask-native-join");
+    assert.deepEqual([...join.querySelectorAll("h4")].map(label => label.textContent), ["Enseo Assignments", "Parts Catalog"]);
+    assert.deepEqual([...join.querySelectorAll("thead th")].map(label => label.textContent), ["Device", "Type", "Room", "Endpoint"]);
+    assert.deepEqual([...join.querySelectorAll("dl > div")].slice(0, 3).map(fact => fact.textContent.trim().replace(/\s+/g, " ")),
+      ["On hand5 EA", "Reserved2 EA", "Available3 EA"]);
   } finally { await h.close(); }
 });
 

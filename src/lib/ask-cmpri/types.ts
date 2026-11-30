@@ -5,6 +5,8 @@ export type AskSource = "orders" | "assets" | "inventory" | "rooms" | "roomRank"
 export type AskStatus = "all" | "active" | "in-progress" | "completed" | "closed";
 export type AskFormat = "brief" | "bullets" | "table";
 export type AskRecordReference = { kind: "order" | "asset" | "roomRank" | "staffNote" | "personalNote" | "file" | "module"; id: string; label?: string; assetId?: string };
+export type AskResultScreen = { path: string; operation: string; collection?: string };
+export type AskResultFact = { label: string; value: string; kind?: "boolean" | "structured" };
 export type AskResultItem = {
   id: string;
   title: string;
@@ -15,7 +17,9 @@ export type AskResultItem = {
   hrefLabel?: string;
   record?: AskRecordReference;
   links?: AskRecordReference[];
-  facts?: { label: string; value: string }[];
+  facts?: AskResultFact[];
+  screen?: AskResultScreen;
+  joinedRecords?: AskResultItem[];
 };
 export type AskTableCell = string | { text: string; href?: string; record?: AskRecordReference; links?: AskRecordReference[] };
 export type AskTable = {
@@ -54,6 +58,7 @@ export type AskContext = {
   native?: {
     summary: string;
     reads: { operation: string; parameters?: Record<string, string>; query?: Record<string, string | string[]> }[];
+    clarification?: { request: string; question: string };
     /** Last six signed user turns, retaining full question values for native follow-ups. */
     userTurns?: string[];
     /** Signed references to the exact originals read for a later document import. */

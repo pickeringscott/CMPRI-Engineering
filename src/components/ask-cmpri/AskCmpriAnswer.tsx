@@ -1,4 +1,6 @@
 import type { AskRecordReference, AskResponse, AskResultItem, AskTable } from "@/lib/ask-cmpri/types";
+import { askScreenView } from "@/lib/ask-cmpri/source-screen-views";
+import { AskCmpriNativeResults } from "./AskCmpriNativeResults";
 
 type OpenRecord = (record: AskRecordReference) => void;
 
@@ -101,6 +103,9 @@ export function AskCmpriProposalValue({ value, format }: { value: string; format
 
 export function AskCmpriAnswer({ result, openRecord }: { result: AskResponse; openRecord: OpenRecord }) {
   const summary = typeof result.summary === "string" ? result.summary.trim() : "";
+  const question = result.context?.question;
+  const explicitFormat = result.format && (!question || /(?:\b(?:as|in|into|en) (?:a |una? )?(?:table|tabla|columns?|columnas?|bullets?|viñetas?)\b|\b(?:brief|breve)\b|^(?:table|tabla|bullets?|viñetas?)\b)/i.test(question));
+  const nativeResults = !explicitFormat && result.items?.some(item => askScreenView(item) || item.joinedRecords?.some(askScreenView));
   const linkedItems = result.format === "brief" && !result.table
     ? result.items?.filter(item => item.record || safePublicHref(item.href) || item.links?.length) || [] : [];
   return <div className="ask-answer">
@@ -108,11 +113,14 @@ export function AskCmpriAnswer({ result, openRecord }: { result: AskResponse; op
       {result.title && <h3>{result.title}</h3>}
       {summary && <p className="ask-answer-copy">{result.summary}</p>}
     </header>}
-    {result.table ? <ResultsTable table={result.table} title={result.title} openRecord={openRecord} />
+    {nativeResults && result.items ? <AskCmpriNativeResults items={result.items} summary={summary} language={result.context?.language} openRecord={openRecord}
+      renderFallback={item => <ResultItem key={item.id} item={item} summary={summary} openRecord={openRecord} />}
+      renderLinks={item => <ItemLinks item={item} openRecord={openRecord} />}
+    /> : result.table ? <ResultsTable table={result.table} title={result.title} openRecord={openRecord} />
       : result.format !== "brief" && !!result.items?.length && <ul className="ask-result-list" data-format={result.format}>
         {result.items.map(item => <ResultItem key={item.id} item={item} summary={summary} openRecord={openRecord} />)}
       </ul>}
-    {result.format === "brief" && !result.table && !!linkedItems.length &&
+    {!nativeResults && result.format === "brief" && !result.table && !!linkedItems.length &&
       <ul className="ask-result-list" data-format="brief">{linkedItems.map((item) =>
         <li key={item.id}><p className="ask-source-label" data-source={item.sourceType}>{item.source}</p><ItemLinks item={item} openRecord={openRecord} /></li>)}</ul>}
   </div>;

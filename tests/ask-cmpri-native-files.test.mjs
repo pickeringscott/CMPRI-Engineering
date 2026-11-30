@@ -132,6 +132,8 @@ test("local equipment PDFs use the same reviewed native workflow with actual cur
   const verified = await f.files.importAskAssetFile(request({ fileToken: "actual-original-token", assetId: id, verify: true }));
   const data = await verified.json(); assert.equal(verified.status, 200); assert.equal(data.sourceLabel, "selected original PDF");
   assert.equal(data.assetId, id); assert.equal(data.intended, "verify"); assert.equal(data.complete, true); assert.equal(data.identityMatch, true); assert.equal(data.sha256, f.descriptor.sha256);
+  const guide = await (await f.files.importAskAssetFile(request({ fileToken: "actual-original-token", assetId: id, useForTroubleshooting: true }))).json();
+  assert.equal(guide.intended, "guide"); assert.equal(guide.sha256, f.descriptor.sha256);
   const reference = await (await f.files.importAskAssetFile(request({ fileToken: "actual-original-token", assetId: id }))).json(); assert.equal(reference.intended, "reference");
   f.state.denied = true;
   assert.notEqual((await f.files.importAskAssetFile(request({ fileToken: "actual-original-token", assetId: id, verify: true }))).status, 200);

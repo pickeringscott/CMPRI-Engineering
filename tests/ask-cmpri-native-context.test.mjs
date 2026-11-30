@@ -18,7 +18,7 @@ const dataDependencies = Object.fromEntries([
 ].map(name => [name, {}]));
 const { askContextSchema } = loadTs("src/lib/server/ask-cmpri-data.ts", { ...dataDependencies, zod });
 
-function handlerFixture({ confirmationResult, documents, files } = {}) {
+function handlerFixture({ confirmationResult, documents, files, clarificationQuestion } = {}) {
   let currentPrincipal = principal;
   let plannerCalls = 0, confirmationCalls = 0;
   const nativeCalls = [], plannedPrevious = [];
@@ -43,10 +43,13 @@ function handlerFixture({ confirmationResult, documents, files } = {}) {
       const summary = input.previous?.native ? "The missing values are retained for review." : "A date is required to prepare this change.";
       const retainedDocuments = input.previous?.native?.documents || (nativeCalls.length === 1 ? documents : undefined);
       const retainedFiles = input.previous?.native?.files || (nativeCalls.length === 1 ? files : undefined);
+      const clarification = nativeCalls.length === 1 && clarificationQuestion
+        ? { request: input.question, question: clarificationQuestion } : undefined;
       return { title: "CMPRI workflow", summary, items: [], context: {
         language: input.language, question: history.redactNativeContextText(input.question).slice(0, 650), sources: ["cmpri"],
         native: { summary, reads: [], userTurns: history.nativeUserTurns(input.previous, input.question),
-          ...(retainedDocuments ? { documents: retainedDocuments } : {}), ...(retainedFiles ? { files: retainedFiles } : {}) },
+          ...(retainedDocuments ? { documents: retainedDocuments } : {}), ...(retainedFiles ? { files: retainedFiles } : {}),
+          ...(clarification ? { clarification } : {}) },
       } };
     } },
   }, { TextDecoder, AbortSignal, Error, process: { env: { SUPABASE_SERVICE_ROLE_KEY: "fixture-context-secret" } } });
@@ -128,7 +131,7 @@ test("actual context schema accepts signed native history and rejects overflow w
 });
 
 test("a signed native missing-field follow-up retains the original values beyond 650 characters and bypasses the old planner", async () => {
-  const f = handlerFixture();
+  const f = handlerFixture({ clarificationQuestion: "Which date should I use?" });
   const prefix = "Save the AM pool readings: pH=7.6; bromine=3.0 ppm; main drain visible=true. Inspection note: ";
   const tail = "; flow=55 GPM; water=85°F; facility=Pool; time=09:15";
   const initialQuestion = prefix + "x".repeat(1000 - prefix.length - tail.length) + tail;
@@ -136,12 +139,15 @@ test("a signed native missing-field follow-up retains the original values beyond
   assert.equal(first.status, 200);
   assert.equal(first.context.question.length, 650);
   assert.equal(first.context.native.userTurns[0], initialQuestion);
+  assert.deepEqual(first.context.native.clarification, { request: initialQuestion, question: "Which date should I use?" });
   assert.ok(first.context.contextProof);
   assert.equal(f.plannerCalls, 0, "The original authorized question also bypasses legacy planning");
   const second = await f.post("2026-11-23", first.context);
   assert.equal(second.status, 200);
   assert.equal(f.plannerCalls, 0, "A short date reply must stay in the verified native workflow");
   assert.equal(f.nativeCalls[1].previous.native.userTurns[0], initialQuestion);
+  assert.deepEqual(plain(f.nativeCalls[1].previous.native.clarification), first.context.native.clarification);
+  assert.equal(second.context.native.clarification, undefined);
   assert.deepEqual(second.context.native.userTurns, [initialQuestion, "2026-11-23"]);
   const third = await f.post("Use 09:00 instead of 09:15.", second.context);
   assert.equal(third.status, 200);

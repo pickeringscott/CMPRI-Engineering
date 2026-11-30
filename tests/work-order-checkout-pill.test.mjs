@@ -6,7 +6,7 @@ import ts from 'typescript';
 import {normalizePrintedTime} from '../src/lib/room-operations-reports.ts';
 import {roomStatusBadge} from '../src/lib/room-availability.ts';
 import {formatWallTime} from '../src/lib/ui/time-format.ts';
-const source=readFileSync(new URL('../src/components/desktop/WorkOrderListWindow.tsx',import.meta.url),'utf8');
+const source=readFileSync(new URL('../src/components/desktop/WorkOrderListRow.tsx',import.meta.url),'utf8');
 const ast=ts.createSourceFile('list.tsx',source,99,true,4);
 const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='listCheckoutLabel');
 const exports={};

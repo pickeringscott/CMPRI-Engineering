@@ -102,7 +102,7 @@ function fixture() {
       calls.push({ kind: "native.documents", request });
       return Response.json({ documents: [] }, { status: state.denied === "documents" ? 403 : 200 });
     } },
-  }, { Date: Clock, Error, URL, Request, Response, AbortController,
+  }, { Date: Clock, Error, URL, Request, Response, Headers, AbortController,
     process: { env: { SUPABASE_SERVICE_ROLE_KEY: "fixture-server-signing-secret" } },
     fetch: () => { throw new Error("Vendor evidence tests must not make live requests"); },
   });

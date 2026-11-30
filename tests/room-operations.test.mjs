@@ -791,7 +791,7 @@ test("room availability bubbles normalize room identifiers and mark only vacant-
   assert.equal(roomStatusBadge("") , null);
   const createRoute = readFileSync(new URL("../src/app/api/rooms/route.ts", import.meta.url), "utf8");
   const workOrdersRoute = readFileSync(new URL("../src/app/api/work-orders/route.ts", import.meta.url), "utf8");
-  const selector = readFileSync(new URL("../src/components/desktop/WorkOrderListWindow.tsx", import.meta.url), "utf8");
+  const selector = readFileSync(new URL("../src/components/desktop/WorkOrderListRow.tsx", import.meta.url), "utf8");
   const roomAvailability = readFileSync(new URL("../src/lib/server/room-availability.ts", import.meta.url), "utf8");
   assert.match(createRoute, /room_status: currentRoomStatus/);
   assert.match(workOrdersRoute, /room_status: currentRoomStatus/);

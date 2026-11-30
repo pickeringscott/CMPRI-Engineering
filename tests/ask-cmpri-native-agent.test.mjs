@@ -44,7 +44,7 @@ function operation(key, path, run, { method = "GET", domain = key.split(".")[0],
     description: `${domain} fixture operation`, bodyKind, responseKind: "json", inputContract: "Use this fixture operation's current native fields." };
 }
 
-function fixture({ operations, script, pmRead, originalFiles = {}, fileInspection, key = "fixture-provider-key", vendorDocuments = {}, vendorSearch = () => { throw Error("Unexpected vendor search"); } }) {
+function fixture({ operations, script, pmRead, originalFiles = {}, fileInspection, key = "fixture-provider-key", vendorDocuments = {}, internalManuals = {}, cloudflareDocumentSearch }) {
   const calls = [], storageWrites = [], stored = new Map();
   const catalog = { ASK_NATIVE_OPERATIONS: operations, askNativeOperation: key => operations.find(operation => operation.key === key) };
   const native = loadTs("src/lib/server/ask-cmpri-native.ts", {
@@ -99,12 +99,13 @@ function fixture({ operations, script, pmRead, originalFiles = {}, fileInspectio
     "./ask-cmpri-pm": { readAskPm: pmRead || (() => { throw Error("Unexpected PM read"); }) },
     "./ask-cmpri-model": { askWorkersConfig: () => key, publicAskQuery: () => null, searchPublicAsk: () => { throw Error("Unexpected public search"); } },
     "./ask-cmpri-public-document": { askPublicDocumentUrl: value => new URL(value) },
-    "./ask-cmpri-public-search": { searchAskVendorDocuments: vendorSearch },
+    "./ask-cmpri-internal-manuals": internalManuals,
+    "./ask-cmpri-cloudflare-search": { searchAskCloudflareManuals: cloudflareDocumentSearch || (() => assert.fail("Unexpected Cloudflare AI Search")) },
     "./ask-cmpri-vendor-document": vendorDocuments,
     "./ask-cmpri-file-staging": originalFiles.staging,
     "./ask-cmpri-file-inspection": fileInspection,
     "./ask-cmpri-model-media": originalModelMedia,
-  }, { Date, Intl, Error, AbortSignal, process: { env: {} } });
+  }, { Date, Intl, Error, AbortSignal, process: { env: cloudflareDocumentSearch ? { CLOUDFLARE_AI_SEARCH_INSTANCE: "fixture-document-index" } : {} } });
   const run = (question, previous, files) => agent.runNativeAsk({ request: request({ question }), auth, question, previous, files, language: "en", chief: true, signal: new AbortController().signal });
   return { native, auth, run, calls, storageWrites };
 }
@@ -179,6 +180,11 @@ test("native tools discover, read, count Bonvoy tiers, and join guest rooms to e
   assert.equal(aggregate.groups.reduce((sum, group) => sum + group.count, 0), 408);
   for (const [index, id] of ["ticket-gold", "ticket-ambassador"].entries()) {
     const item = result.items[index];
+    assert.deepEqual(plain(item.joinedRecords.map(record => record.screen)), [
+      { path: "/engineering/room-operations", operation: "room_operations.read", collection: "rows" },
+      { path: "/work-orders", operation: "work_orders.list", collection: "work_orders" },
+    ]);
+    assert.equal(item.joinedRecords[1].record.id, id);
     const references = [item.record, ...(item.links || [])].filter(Boolean);
     assert.ok(references.some(reference => reference.kind === "order" && reference.id === id), "Joined evidence must retain the exact ticket link");
     const resultCell = result.table.rows[index].cells.Result;
@@ -801,7 +807,7 @@ test("the exact reported PM year-end question bypasses Workers AI and returns th
   assert.equal(plannerCalls, 0);
 });
 
-test("vendor search, original download, and later verification retain source choices and the same document", async () => {
+test("an internal miss permits a known vendor link and retains the same original for later download and verification", async () => {
   const assetId = "00000000-0000-4000-8000-000000000004";
   const asset = { id: assetId, name: "Installed washer", manufacturer: "FixtureCo", model_number: "W-100", model_family: null, serial_number: "PRIVATE-SERIAL", location_id: "PRIVATE-ROOM" };
   const sourceUrl = "https://vendor.com/service/W-100.pdf";
@@ -812,11 +818,9 @@ test("vendor search, original download, and later verification retain source cho
   let phase = 0, acquisitions = 0, reviewCalls = 0, writes = 0;
   const f = fixture({
     operations: [operation("manuals.vendor_import", "/api/assets/documentation", async () => { writes++; return Response.json({ success: true }); }, { method: "POST" })],
-    vendorSearch: async identity => {
-      assert.deepEqual(plain(identity), { manufacturer: "FixtureCo", model: "W-100" });
-      assert.doesNotMatch(JSON.stringify(identity), /PRIVATE/);
-      return [{ id: "vendor-choice", title: "W-100 service manual", href: sourceUrl, source: "Web · vendor.com", sourceType: "web" }];
-    },
+    internalManuals: { findAskInternalManuals: async (_request, target) => {
+      assert.equal(target, assetId); return { asset, matches: [], warnings: [] };
+    } },
     vendorDocuments: {
       loadAskVendorAsset: async () => ({ asset }),
       prepareAskVendorDocument: async (_request, input) => {
@@ -829,11 +833,12 @@ test("vendor search, original download, and later verification retain source cho
     },
     script: async ({ call, prompt }) => {
       if (phase === 0) {
-        await call("findAssetDocument", { assetId });
+        const link = await call("findAssetDocument", { assetId, vendorUrl: sourceUrl });
+        assert.equal(link.status, "known_vendor_link"); assert.doesNotMatch(JSON.stringify(link), /PRIVATE/);
         return answer("A vendor source is available.");
       }
       if (phase === 1) {
-        assert.equal(prompt.previous.native.publicSources[0].title, "W-100 service manual");
+        assert.equal(prompt.previous.native.publicSources[0].url, sourceUrl);
         const read = await call("readVendorDocument", { assetId, url: prompt.previous.native.publicSources[0].url });
         assert.equal(read.identityMatch, true); return answer("The original can be downloaded; no asset has changed.");
       }
@@ -844,7 +849,7 @@ test("vendor search, original download, and later verification retain source cho
       assert.equal(proposed.performed, false); return answer("Review the requested native change.");
     },
   });
-  const first = await f.run("Find the vendor document for the selected asset.");
+  const first = await f.run(`Find the document for the selected asset. The vendor link is ${sourceUrl}`);
   phase = 1;
   const second = await f.run("Read the first PDF and make it available for download.", first.context);
   assert.equal(second.downloads[0].downloadToken, original.token);
@@ -872,4 +877,146 @@ test("a guessed vendor URL cannot fetch a document", async () => {
   const result = await f.run("Find the equipment manual.");
   assert.equal(result.downloads, undefined);
   assert.equal(result.proposal, undefined);
+});
+
+test("an internal match blocks a vendor fallback and prepares the exact original for guide-only confirmation", async () => {
+  const assetId = "00000000-0000-4000-8000-000000000004", internalId = "b".repeat(64);
+  const vendorUrl = "https://vendor.com/manuals/W100.pdf";
+  const asset = { id: assetId, name: "Washer", manufacturer: "FixtureCo", model_number: "W100" };
+  const writes = [];
+  const f = fixture({
+    operations: [operation("manuals.vendor_import", "/api/assets/documentation", async body => { writes.push(body); return Response.json({ success: true }); }, { method: "POST" })],
+    vendorDocuments: { prepareAskVendorDocument: () => assert.fail("An available internal PDF preempts website fallback") },
+    internalManuals: {
+      findAskInternalManuals: async (_request, target) => {
+        assert.equal(target, assetId); return { asset, matches: [{ id: internalId, name: "W100.pdf", source: "asset" }], warnings: [] };
+      },
+      readAskInternalManual: async (_request, read) => {
+        assert.deepEqual(plain(read), { assetId, documentId: internalId, name: "", intended: "guide" });
+        return { kind: "pdf", token: "internal-retained-original", descriptor: { id: "original-id", name: "W100.pdf", sha256: "c".repeat(64) },
+          sourceUrl: "", asset, identityMatch: true, review: { complete: true, intended: "guide", serial: { status: "unrestricted" } }, source: { text: "Exact service manual" } };
+      },
+    },
+    script: async ({ call }) => {
+      const match = await call("findAssetDocument", { assetId, vendorUrl });
+      assert.equal(match.status, "internal_found");
+      const external = await call("readVendorDocument", { assetId, url: vendorUrl });
+      assert.match(external.error, /found an internal original/);
+      const read = await call("readVendorDocument", { assetId, internalDocumentId: match.matches[0].id, intended: "guide" });
+      assert.equal(read.documentToken, "internal-retained-original");
+      await call("describeOperation", { operation: "manuals.vendor_import" });
+      const body = { documentToken: read.documentToken, useForTroubleshooting: true };
+      const rejected = await call("proposeChange", { label: "Verify the washer", requests: [{ operation: "manuals.vendor_import", bodyJson: JSON.stringify({ ...body, verify: true }) }] });
+      assert.match(rejected.error, /requested use/);
+      const proposal = await call("proposeChange", { label: "Use W100.pdf in the washer's Troubleshooting Guide", requests: [{ operation: "manuals.vendor_import", bodyJson: JSON.stringify(body) }] });
+      assert.equal(proposal.requiresConfirmation, true);
+      return answer("Review the guide intake.");
+    },
+  });
+  const result = await f.run(`Find the washer manual, make it available to download and put it in the Troubleshooting Guide. Vendor if needed: ${vendorUrl}`);
+  assert.equal(result.downloads[0].downloadToken, "internal-retained-original");
+  assert.match(result.proposal.to, /Stored CMPRI PDF/);
+  assert.doesNotMatch(result.proposal.to, /internal-retained-original/);
+  assert.deepEqual(plain(f.native.verifyAskNativeChange(result.proposal.token, f.auth.principal).requests[0].body),
+    { documentToken: "internal-retained-original", useForTroubleshooting: true });
+  assert.equal(writes.length, 0, "Guide association waits for native confirmation");
+});
+
+test("an internal lookup failure cannot be converted into a vendor lookup or guide proposal", async () => {
+  const assetId = "00000000-0000-4000-8000-000000000004", vendorUrl = "https://vendor.com/manuals/W100.pdf";
+  const f = fixture({ operations: [],
+    internalManuals: { findAskInternalManuals: async () => { throw new Error("Internal document list is unavailable."); } },
+    vendorDocuments: { prepareAskVendorDocument: () => assert.fail("An internal failure must not open a public source as fallback") },
+    script: async ({ call }) => {
+      assert.match((await call("findAssetDocument", { assetId, vendorUrl })).error, /Internal document list is unavailable/);
+      assert.match((await call("readVendorDocument", { assetId, url: vendorUrl })).error, /Retry the internal lookup/);
+      return answer("Retry the internal lookup.");
+    },
+  });
+  const result = await f.run(`Find the washer manual. Vendor if needed: ${vendorUrl}`);
+  assert.match(result.summary, /Internal document list is unavailable/);
+  assert.equal(result.downloads, undefined); assert.equal(result.proposal, undefined);
+});
+
+test("Cloudflare AI Search runs once after a native document miss and permits only its observed link", async () => {
+  const base = "00000000-0000-4000-8000-00000000000";
+  const [internal, missing, unavailable] = [base + "4", base + "5", base + "6"];
+  const asset = { id: missing, manufacturer: "FixtureCo", model_number: "W100" };
+  const returned = "https://manufacturer.com/documents/W100.pdf";
+  const invented = "https://manufacturer.com/documents/undiscovered.pdf";
+  const events = [];
+  const f = fixture({ operations: [],
+    internalManuals: { findAskInternalManuals: async (_request, assetId) => {
+      events.push(["internal", assetId]);
+      if (assetId === unavailable) throw new Error("The internal document list is unavailable.");
+      return { asset: { ...asset, id: assetId }, warnings: [],
+        matches: assetId === internal ? [{ id: "d".repeat(64), name: "Registered source.pdf", source: "asset" }] : [] };
+    } },
+    cloudflareDocumentSearch: async (current, signal) => {
+      signal.throwIfAborted();
+      assert.deepEqual(plain(current), asset);
+      events.push(["cloudflare", current.id]);
+      return [{ id: "indexed-document", title: "Manufacturer service manual", href: returned, source: "Cloudflare AI Search", sourceType: "web" }];
+    },
+    vendorDocuments: { prepareAskVendorDocument: async (_request, input) => {
+      assert.equal(input.url, returned); events.push(["open", input.url]);
+      return { kind: "pdf", token: "retained-indexed-document", descriptor: { id: "exact-original", name: "W100.pdf", sha256: "a".repeat(64) },
+        sourceUrl: returned, asset, identityMatch: true, review: { complete: true, intended: "reference", serial: { status: "unrestricted" } }, source: { text: "Actual indexed original" } };
+    } },
+    script: async ({ call }) => {
+      assert.equal((await call("findAssetDocument", { assetId: internal })).status, "internal_found");
+      assert.match((await call("findAssetDocument", { assetId: unavailable })).error, /internal document list is unavailable/);
+      assert.equal(events.filter(([step]) => step === "cloudflare").length, 0);
+      const searches = await Promise.all([call("findAssetDocument", { assetId: missing }), call("findAssetDocument", { assetId: missing })]);
+      assert.deepEqual(plain(searches.map(found => [found.status, found.items[0].href])), [["public_found", returned], ["public_found", returned]]);
+      assert.match((await call("readVendorDocument", { assetId: missing, url: invented })).error, /actual vendor search\/page link/);
+      const read = await call("readVendorDocument", { assetId: missing, url: returned });
+      assert.equal(read.documentToken, "retained-indexed-document");
+      return answer("The exact manufacturer manual is ready for download.");
+    },
+  });
+  const result = await f.run("Find and download the W100 service manual.");
+  assert.deepEqual(events, [["internal", internal], ["internal", unavailable], ["internal", missing], ["internal", missing],
+    ["cloudflare", missing], ["open", returned]]);
+  assert.deepEqual(plain(result.context.native.publicSources), [{ url: returned, title: "Manufacturer service manual" }]);
+  assert.equal(result.downloads[0].downloadToken, "retained-indexed-document");
+});
+
+test("locked guide intake waits for the user's revision reason before preparing a change", async () => {
+  const assetId = "00000000-0000-4000-8000-000000000004", url = "https://vendor.com/manuals/W100.pdf";
+  const file = { kind: "pdf", token: "locked-asset-original", descriptor: { id: "source", name: "W100.pdf", sha256: "a".repeat(64) }, sourceUrl: url,
+    asset: { id: assetId, manufacturer: "FixtureCo", model_number: "W100", documentation_verified_at: "2026-11-20T00:00:00Z" },
+    identityMatch: true, review: { complete: true, intended: "guide", serial: { status: "unrestricted" } }, source: { text: "Exact guide" } };
+  const question = "Why should CMPRI open a documentation revision for this locked equipment?";
+  const f = fixture({
+    operations: [operation("manuals.vendor_import", "/api/assets/documentation", () => assert.fail("A clarified request cannot write early"), { method: "POST" })],
+    vendorDocuments: { prepareAskVendorDocument: async () => file,
+      reviewAskVendorDocument: async () => ({ ...file, text: file.source.text }) },
+    script: async ({ call, prompt }) => {
+      const alreadyWaiting = Boolean(prompt.previous?.native?.clarification);
+      const read = await call("readVendorDocument", { assetId, intended: "guide", ...(alreadyWaiting ? { documentToken: file.token } : { url }) });
+      assert.equal(read.revisionReasonRequired, true);
+      await call("describeOperation", { operation: "manuals.vendor_import" });
+      const propose = revisionReason => call("proposeChange", { label: "Use the manual in the guide", requests: [{ operation: "manuals.vendor_import",
+        bodyJson: JSON.stringify({ documentToken: read.documentToken, useForTroubleshooting: true, revisionReason }) }] });
+      if (alreadyWaiting) {
+        assert.equal((await propose("The original manual is missing two pages.")).requiresConfirmation, true);
+      } else {
+        assert.match((await propose("Replace an outdated manual.")).error, /reason the user supplied/);
+        assert.match((await propose()).error, /equipment is locked/);
+        assert.equal((await call("askClarification", { question })).waitingForUser, true);
+        assert.match((await propose("The original manual is missing two pages.")).error, /Wait for the user's answer/);
+      }
+      return answer("Guide intake is ready for review.");
+    },
+  });
+  const request = `Use ${url} in the Troubleshooting Guide for the washer.`;
+  const first = await f.run(request);
+  assert.equal(first.question, question); assert.equal(first.context.native.clarification.request, request);
+  assert.equal(first.proposal, undefined);
+  const followUp = await f.run("The original manual is missing two pages.", first.context);
+  assert.equal(followUp.context.native.clarification, undefined);
+  const retained = f.native.verifyAskNativeChange(followUp.proposal.token, f.auth.principal).requests[0].body;
+  assert.equal(retained.revisionReason, "The original manual is missing two pages.");
+  assert.equal(retained.verify, undefined);
 });

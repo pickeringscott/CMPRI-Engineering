@@ -515,6 +515,8 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
     setPosition(relative);
   }
 
+  const activate = () => window.dispatchEvent(new Event('cmpri-ask-activate'));
+
   function stopDragging(event) {
     if (!pointer || pointer.id !== event.pointerId) return;
     const finished = pointer;
@@ -523,7 +525,7 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
     if (finished.moved) {
       if (event.type === 'pointerup' && desktop.matches) setPosition(renderedPosition, true);
       else setPosition(finished.original);
-    }
+    } else if (modalOpen && event.type === 'pointerup') activate();
     if (rail.hasPointerCapture(finished.id)) rail.releasePointerCapture(finished.id);
   }
 
@@ -538,14 +540,16 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
   on(rail, 'pointerup', stopDragging);
   on(rail, 'pointercancel', stopDragging);
   on(rail, 'lostpointercapture', stopDragging);
+  on(legend, 'click', event => { if (modalOpen && event.detail === 0) activate(); });
   on(legend, 'keydown', (event) => {
     if (event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
       event.preventDefault();
       setPosition(renderedPosition + (event.key === 'ArrowLeft' ? -12 : 12), true);
       legend.focus({ preventScroll: true });
-    } else if (['Enter', ' '].includes(event.key) && !modalOpen) {
+    } else if (['Enter', ' '].includes(event.key)) {
       event.preventDefault();
-      input.focus({ preventScroll: true });
+      if (modalOpen) activate();
+      else input.focus({ preventScroll: true });
     }
   });
 

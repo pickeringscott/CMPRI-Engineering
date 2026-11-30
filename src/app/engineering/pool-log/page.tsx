@@ -1,8 +1,7 @@
 "use client";
 
 import { useUiLanguage } from "@/components/UiLanguageProvider";
-import { useTimeFormat } from "@/components/TimeFormatProvider";
-import { timeFormatOptions } from "@/lib/ui/time-format";
+import PoolLogHistoryTable from "@/components/PoolLogHistoryTable";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { subscribeResources } from "@/lib/events/browser";
 import { inventoryUnitOptions } from "@/lib/inventory";
@@ -26,7 +25,6 @@ import {
   applyPoolTestStatus,
   poolReadingWarnings,
   poolLogTodayDate,
-  sampleLocationLabel,
 } from "@/lib/pool-log";
 import SearchableSelect from "@/components/SearchableSelect";
 import ModalDashboardLink from "@/components/ModalDashboardLink";
@@ -183,8 +181,7 @@ function poolDateFromUrl() {
 }
 
 export default function PoolLogPage() {
-  const { t, locale } = useUiLanguage();
-  const timeFormat = useTimeFormat();
+  const { t } = useUiLanguage();
   const embedded = useEmbeddedModal();
   const requestedDate = useSyncExternalStore(subscribePoolDate, poolDateFromUrl, () => null);
   const [chosenDate, setDate] = useState<string | null>(null);
@@ -687,42 +684,7 @@ export default function PoolLogPage() {
         {showHistory ? <section className="rounded-xl border border-cyan-700 bg-slate-900 p-4 print:border-black print:bg-white">
           <h2 className="text-xl font-bold">{t("Entire pool log ·")}{" "}{facility?.pool_name}</h2>
           <p className="mt-1 text-sm text-slate-300 print:text-black">{history.length}{" "}{t("saved entries, newest first.")}</p>
-          {history.length ? <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[1550px] border-collapse text-sm">
-              <thead><tr>{["Date", "AM pH", "AM bromine", "PM pH", "PM bromine", "Sample location", "Flow rate (GPM)", "Water temp (°F)", "Main drain visible", "Filter backwashed", "Attention needed", "Closure / reason", "Remarks", "Recorded by", "Last updated"].map((heading) => <th key={heading} className="border border-slate-700 p-2 text-left print:border-black">{t(heading)}</th>)}</tr></thead>
-              <tbody>{history.map((entry) => {
-                const bandLabel = (period: "am" | "pm") => {
-                  const band = entry[`sanitizer_band_${period}`];
-                  return bromineBands.find(([value]) => value === band)?.[1] ?? entry[`sanitizer_${period}`] ?? "—";
-                };
-                const amLocation = entry.sample_location_am;
-                const pmLocation = entry.sample_location_pm;
-                const location = amLocation === pmLocation
-                  ? t(sampleLocationLabel(amLocation || pmLocation))
-                  : `AM: ${t(sampleLocationLabel(amLocation))}; PM: ${t(sampleLocationLabel(pmLocation))}`;
-                const closure = entry.closure_condition === true
-                  ? `${t("Closed")}: ${entry.closure_reason || t("Reason not recorded")}`
-                  : entry.closure_condition === false ? t("Open") : t("Not recorded");
-                return <tr key={entry.id}>
-                  <td className="border border-slate-700 p-2 print:border-black">{entry.log_date}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{String(entry.ph_am ?? "—")}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{String(bandLabel("am"))}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{String(entry.ph_pm ?? "—")}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{String(bandLabel("pm"))}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{t(location)}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{String(entry.flow_rate_gpm ?? "—")}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{String(entry.temperature_f ?? "—")}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{entry.main_drain_visible === true ? t("Yes") : entry.main_drain_visible === false ? t("No") : t("Not recorded")}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{entry.filter_backwashed === true ? t("Yes") : entry.filter_backwashed === false ? t("No") : t("Not recorded")}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{entry.requires_attention === true ? t("Yes") : entry.requires_attention === false ? t("No") : t("Not recorded")}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{closure}</td>
-                  <td className="whitespace-pre-wrap border border-slate-700 p-2 print:border-black">{String(entry.remarks || "—")}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{String(entry.completed_by_initials || "—")}</td>
-                  <td className="border border-slate-700 p-2 print:border-black">{entry.updated_at ? new Date(String(entry.updated_at)).toLocaleString(locale, { timeZone: "America/Chicago", ...timeFormatOptions(timeFormat) }) : "—"}</td>
-                </tr>;
-              })}</tbody>
-            </table>
-          </div> : <p className="mt-3">{t("No saved pool-log entries were found.")}</p>}
+          {history.length ? <PoolLogHistoryTable entries={history} /> : <p className="mt-3">{t("No saved pool-log entries were found.")}</p>}
         </section> : null}
 
         <PoolReport key={facility?.id || "unselected"} facilityId={facility?.id} disabled={loading || saving || dirty} />

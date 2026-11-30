@@ -517,11 +517,6 @@ export function createAskCmpriLiveVoiceController(options: AskCmpriLiveVoiceOpti
 
   mediaDevices?.addEventListener?.("devicechange", () => { void refreshMicrophone(); }, { signal: events.signal });
   window.addEventListener("pagehide", stop, { signal: events.signal });
-  window.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || event.defaultPrevented || !state.active) return;
-    event.preventDefault();
-    stop();
-  }, { signal: events.signal });
 
   function dispose() {
     disposed = true;

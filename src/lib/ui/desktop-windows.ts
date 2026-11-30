@@ -4,6 +4,10 @@ export type WindowSize = { width: number; height: number };
 export type DesktopBounds = WindowSize;
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
+export const ASK_DESKTOP_WINDOW = "ask-cmpri";
+export const ASK_DESKTOP_WINDOW_EVENT = "cmpri-ask-desktop-window";
+export const ASK_DESKTOP_HOST = "[data-cmpri-ask-desktop-host]";
+
 export const RESIZE_EDGES: ResizeEdge[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 export const MIN_WINDOW_SIZE: WindowSize = { width: 320, height: 200 };
 /** Below this desktop width a window fills the desktop so it stays usable on phones. */

@@ -877,7 +877,7 @@ export default function GlobalModalHost() {
 
   useEffect(() => {
     const openFromEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ href?: string; title?: string; origin?: string; clickedAt?: number; opener?: HTMLElement; openerRect?: DOMRect }>).detail;
+      const detail = (event as CustomEvent<{ href?: string; title?: string; origin?: string; clickedAt?: number; opener?: HTMLElement; openerRect?: DOMRect; desktop?: boolean }>).detail;
       if (event.defaultPrevented || !detail?.href || !isSameOriginInternal(detail.href)) return;
       if (window.parent !== window) {
         window.parent.postMessage({
@@ -888,9 +888,9 @@ export default function GlobalModalHost() {
         }, window.location.origin);
         return;
       }
-      // Engineering owns Ask record windows in its existing desktop manager.
+      // Engineering owns Ask's desktop launches and its existing record windows.
       if (detail.origin === "ask-cmpri" && document.querySelector("[data-cmpri-engineering-window-owner]")
-        && isAskRecordRoute(detail.href, window.location.origin)) return;
+        && (detail.desktop || isAskRecordRoute(detail.href, window.location.origin))) return;
       const desktop = technicianDesktopRef.current;
       const clickedAt = Number.isFinite(detail.clickedAt) ? detail.clickedAt : undefined;
       const opener = detail.opener instanceof HTMLElement ? detail.opener : undefined;

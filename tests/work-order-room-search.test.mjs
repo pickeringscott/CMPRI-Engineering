@@ -111,7 +111,7 @@ test('reopening an expired saved page keeps Room124/Open/Oldest First and return
   Object.defineProperty(globalThis,'navigator',{configurable:true,value:dom.window.navigator});
   const React=await import('react'),{createRoot}=await import('react-dom/client'),jsx=await import('react/jsx-runtime');
   const requested=[];
-  const Component=loadTs('src/components/desktop/WorkOrderListWindow.tsx',{
+  const dependencies={
     react:React,'react/jsx-runtime':jsx,
     '@/components/UiLanguageProvider':uiLanguageDependency,
     '@/lib/work-order-reference.js':references,'@/lib/work-order-search':search,'@/lib/work-order-list-preferences':preferences,'@/lib/work-order-sort':{sortWorkOrders},
@@ -121,6 +121,10 @@ test('reopening an expired saved page keeps Room124/Open/Oldest First and return
     '@/lib/events/browser':{subscribeResources:(_topics,load)=>{void load();return ()=>{};}},
     '@/lib/dashboard/kpi-filters':{normalizeKpiStatus:status=>status,filterKpiWorkOrders:(data,filter)=>filter==='all'?data:data.filter(row=>row.status==='Open')},
     '@/lib/room-availability':{roomStatusBadge:()=>null},'@/lib/room-operations-reports':{normalizePrintedTime:()=>null},'@/lib/constants':{HOTEL_TIME_ZONE:'America/Chicago'},
+  };
+  const WorkOrderListRow=loadTs('src/components/desktop/WorkOrderListRow.tsx',dependencies);
+  const Component=loadTs('src/components/desktop/WorkOrderListWindow.tsx',{
+    ...dependencies,'@/components/desktop/WorkOrderListRow':WorkOrderListRow,
   },{window:dom.window,URLSearchParams,AbortController,setTimeout,clearTimeout,fetch:async url=>{
     const query=new URL(url,dom.window.location.origin).searchParams;requested.push(Object.fromEntries(query));
     return {ok:true,json:async()=>({work_orders:query.get('page')==='0'?rows.slice(0,3):[],total:3,counts:{open:3}})};

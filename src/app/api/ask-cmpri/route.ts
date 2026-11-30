@@ -565,10 +565,10 @@ export async function POST(request: NextRequest) {
         value: ["Add the new value or note text for this change.", "Añade el nuevo valor o el texto de la nota para este cambio."],
         photo: ["Attach the requested photo before reviewing this work order.", "Adjunta la foto solicitada antes de revisar esta orden."],
       };
-      const summary = chief ? details[action.needs][es ? 1 : 0] : action.clarification || details[action.needs][es ? 1 : 0];
+      const summary = action.clarification || details[action.needs][es ? 1 : 0];
       return NextResponse.json({
         title: es ? "Faltan detalles del cambio" : "Change needs details", summary,
-        ...(!chief ? { question: summary } : {}),
+        question: summary,
         context: attest(createContext(input, plan, responseLanguage, undefined, pendingAction(action.needs)), auth.principal),
       } satisfies AskResponse, { headers });
     }
@@ -642,7 +642,7 @@ export async function POST(request: NextRequest) {
     }, auth.principal);
     const englishClarification = needsCode ? "What code is shown on the equipment display?" : "What is the make and model on the equipment label?";
     const spanishClarification = needsCode ? "¿Qué código aparece en la pantalla del equipo?" : "¿Cuál es la marca y el modelo que aparecen en la etiqueta del equipo?";
-    const clarity = chief || reformat ? "" : action.clarification || (focus
+    const clarity = reformat ? "" : action.clarification || (focus
       ? es ? spanishClarification : englishClarification : !items.length ? askText(plan.clarification, 200) : "");
     if (clarity) {
       return NextResponse.json({

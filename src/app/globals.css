@@ -416,7 +416,8 @@ h1.cmpri-desktop-heading {
   box-shadow: 0 18px 40px -12px rgb(0 0 0 / 0.75);
 }
 
-.cmpri-desktop-window[data-active="true"] {
+.cmpri-desktop-window[data-active="true"],
+[data-cmpri-ask-desktop-host][data-active="true"] > .cmpri-desktop-window {
   border-color: rgb(251 191 36 / 0.55);
   box-shadow: 0 22px 50px -12px rgb(0 0 0 / 0.85), 0 0 0 1px rgb(251 191 36 / 0.15);
 }
@@ -453,7 +454,8 @@ h1.cmpri-desktop-heading {
 .cmpri-assets-title-icon { width: 1.5rem; height: 1.5rem; flex: none; }
 .cmpri-assets-titlebar button.cmpri-desktop-close { font-size: 1.4rem !important; }
 
-.cmpri-desktop-window[data-active="true"] .cmpri-desktop-titlebar {
+.cmpri-desktop-window[data-active="true"] .cmpri-desktop-titlebar,
+[data-cmpri-ask-desktop-host][data-active="true"] > .cmpri-ask .cmpri-desktop-titlebar {
   background: var(--cmpri-modal-surface, #202020);
   color: #fff;
 }

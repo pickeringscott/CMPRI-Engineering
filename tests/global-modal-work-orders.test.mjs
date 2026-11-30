@@ -53,6 +53,24 @@ const click = async element => { assert.ok(element); await React.act(async()=>el
 const button = label => Array.from(document.querySelectorAll('button')).find(item=>item.textContent===label && !item.closest('[inert]'));
 const openProfile = async()=>React.act(async()=>window.dispatchEvent(new dom.window.CustomEvent('cmpri-open-modal',{detail:{href:'/profile',title:'Profile'}})));
 
+test('the global host leaves Ask desktop launches to Engineering and still opens ordinary screens', async () => {
+  const owner = document.createElement('main');
+  owner.dataset.cmpriEngineeringWindowOwner = '';
+  document.body.append(owner);
+  const root = createRoot(document.getElementById('root'));
+  try {
+    await React.act(async () => root.render(React.createElement(Component)));
+    const open = detail => React.act(async () => window.dispatchEvent(new dom.window.CustomEvent('cmpri-open-modal', { detail })));
+    await open({ href: '/pool', title: 'Pool', origin: 'ask-cmpri', desktop: true });
+    assert.equal(document.querySelector('dialog[data-cmpri-global-modal-shell]'), null);
+    await open({ href: '/pool', title: 'Pool' });
+    assert.ok(document.querySelector('dialog[data-cmpri-global-modal-shell] iframe[title="Pool"]'));
+  } finally {
+    await React.act(async () => root.unmount());
+    owner.remove();
+  }
+});
+
 test('switching among a generic modal and work orders preserves mounted frames and guarded drafts',async()=>{
   const root = createRoot(document.getElementById('root'));
   await React.act(async()=>root.render(React.createElement(Component)));

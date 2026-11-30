@@ -14,7 +14,7 @@ import {mergeConfirmedWorkOrder,reconcileWorkOrderList,workOrderListSnapshot} fr
 import { formatWorkOrder } from "@/lib/work-order-reference.js";
 import { claimWorkOrder, releaseWorkOrder } from "@/lib/open-work-orders";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import { getValidSession, signOutDevice } from "@/lib/supabase/client";
 import { enforceSessionPreference } from "@/lib/auth/session-preference";
@@ -32,6 +32,8 @@ import {
   type WorkOrderNotification,
 } from "@/lib/dashboard/work-order-notifications";
 import {
+  ASK_DESKTOP_WINDOW,
+  ASK_DESKTOP_WINDOW_EVENT,
   COMPACT_DESKTOP_WIDTH,
   defaultWindowRect,
   desktopFrameHref,
@@ -463,6 +465,16 @@ export default function EngineeringDashboardPage() {
   }, []);
 
   useEffect(() => {
+    const askWindow = (event: Event) => {
+      const detail = (event as CustomEvent<{ open: boolean }>).detail;
+      if (detail?.open === true) raise(ASK_DESKTOP_WINDOW);
+      if (detail?.open === false) setZOrder(current => current.filter(key => key !== ASK_DESKTOP_WINDOW));
+    };
+    window.addEventListener(ASK_DESKTOP_WINDOW_EVENT, askWindow);
+    return () => window.removeEventListener(ASK_DESKTOP_WINDOW_EVENT, askWindow);
+  }, [raise]);
+
+  useEffect(() => {
     const key = pendingFocusRef.current;
     if (!key || zOrder.at(-1) !== key) return;
     pendingFocusRef.current = "";
@@ -613,8 +625,9 @@ export default function EngineeringDashboardPage() {
   useEffect(() => {
     if (!cmpriSession || window.parent !== window) return;
     const openAskRecord = (event: Event) => {
-      const detail = (event as CustomEvent<{ origin?: string; href?: string; title?: string; opener?: HTMLElement; openerRect?: DOMRect }>).detail;
-      if (detail?.origin !== "ask-cmpri" || typeof detail.href !== "string" || !isAskRecordRoute(detail.href, window.location.origin)) return;
+      const detail = (event as CustomEvent<{ origin?: string; href?: string; title?: string; opener?: HTMLElement; openerRect?: DOMRect; desktop?: boolean }>).detail;
+      if (detail?.origin !== "ask-cmpri" || typeof detail.href !== "string") return;
+      if (!(detail.desktop ? isDesktopRoute : isAskRecordRoute)(detail.href, window.location.origin)) return;
       if (!event.cancelable) event.stopImmediatePropagation();
       event.preventDefault();
       const opener = detail.opener instanceof HTMLElement ? detail.opener : undefined;
@@ -892,7 +905,7 @@ export default function EngineeringDashboardPage() {
       <DesktopWorkspaceResume session={session}
         allowedHrefs={availableLaunchers.flatMap(item => item.href ? [item.href] : [])}
         views={windows.filter(entry => !entry.weatherCached).map(entry => ({ key: entry.key, kind: entry.kind, ...(entry.src ? { href: entry.src } : {}) }))}
-        zOrder={zOrder} onRestore={restoreWorkspaceDesktop}
+        zOrder={zOrder.filter(key => key !== ASK_DESKTOP_WINDOW)} onRestore={restoreWorkspaceDesktop}
         onSessionChanged={() => window.location.reload()}
         onStorageError={() => setMessage("This device could not save the open workspace. Keep this window open to preserve the current view.")} />
       <header className="cmpri-desktop-topbar cmpri-dashboard-titlebar relative flex shrink-0 flex-col items-start gap-1 border-b border-slate-800 bg-gradient-to-b from-slate-900/95 to-slate-950/95 px-3 pt-[8pt] shadow-lg shadow-black/30 lg:gap-3">
@@ -961,6 +974,8 @@ export default function EngineeringDashboardPage() {
           </div>
         )}
         <div ref={desktopRef} className="cmpri-dashboard-window-layer">
+          <div data-cmpri-ask-desktop-host className="contents" data-active={activeKey === ASK_DESKTOP_WINDOW}
+            style={{ "--ask-desktop-z": 10 + Math.max(0, zOrder.indexOf(ASK_DESKTOP_WINDOW)) } as CSSProperties} />
           {windows.map((entry) => {
             const rect = rects[entry.key];
             if (!rect) return null;

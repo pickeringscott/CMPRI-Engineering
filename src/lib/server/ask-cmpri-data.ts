@@ -64,6 +64,7 @@ export const askContextSchema = z.object({
   contextProof: z.string().max(90).optional(),
   native: z.object({
     summary: z.string().max(4000),
+    clarification: z.object({ request: z.string().max(1000), question: z.string().min(1).max(350) }).optional(),
     userTurns: z.array(z.string().max(1000)).max(6).optional(),
     documents: z.array(z.object({ assetId: z.string().uuid(), name: z.string().max(255),
       sourceUrl: z.string().max(4000), token: z.string().max(16000) })).max(8).optional(),

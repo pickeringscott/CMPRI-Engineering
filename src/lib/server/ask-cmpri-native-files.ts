@@ -198,11 +198,12 @@ export function saveAskNotepadFiles(request: NextRequest): Promise<Response> {
 
 export function importAskAssetFile(request: NextRequest): Promise<Response> {
   return handle(async () => {
-    const body = await input(request, ["fileToken", "assetId", "verify", "revisionReason"]);
+    const body = await input(request, ["fileToken", "assetId", "verify", "useForTroubleshooting", "revisionReason"]);
     if (typeof body.assetId !== "string" || !UUID.test(body.assetId)) throw new NativeFileError("Choose the actual saved equipment.");
     const fileToken = token(body.fileToken), assetId = body.assetId;
     const { importAskReviewedDocument } = await import("./ask-cmpri-vendor-workflow");
-    return importAskReviewedDocument(nativeRequest(request, "/api/ask-cmpri/vendor-import", "POST", { documentToken: fileToken, verify: body.verify, revisionReason: body.revisionReason }), async (incoming, token) => {
+    return importAskReviewedDocument(nativeRequest(request, "/api/ask-cmpri/vendor-import", "POST", { documentToken: fileToken,
+      verify: body.verify, useForTroubleshooting: body.useForTroubleshooting, revisionReason: body.revisionReason }), async (incoming, token) => {
       const { loadAskVendorAsset, askVendorSerialReview } = await import("./ask-cmpri-vendor-document");
       const { inspectManualPdf, manualPdfMatchesEquipment } = await import("@/lib/manual-pdf-knowledge");
       const { serialRangeStatus } = await import("@/lib/manual-applicability");
@@ -213,9 +214,9 @@ export function importAskAssetFile(request: NextRequest): Promise<Response> {
       const complete = Boolean(source.text.trim()) && source.pages.length === source.total_pages && !source.warnings.length && !source.pages.some(page => page.needs_ocr);
       const serial = askVendorSerialReview(source.text);
       const serialMatches = serial.status === "unrestricted" || serial.status === "range" && serialRangeStatus(current.asset.serial_number, serial.range) === "match";
-      return { ...current, descriptor, bytes: original.bytes, text: source.text, sha256: descriptor.sha256, sourceUrl: "", sourceLabel: "selected original PDF", fileName: descriptor.name,
+      return { auth: current.auth, asset: current.asset, descriptor, bytes: original.bytes, text: source.text, sha256: descriptor.sha256, sourceUrl: "", sourceLabel: "selected original PDF", fileName: descriptor.name,
         identityMatch: complete && serialMatches && manualPdfMatchesEquipment(source.text, current.asset),
-        review: { complete, serial, intended: body.verify === true ? "verify" as const : "reference" as const } };
+        review: { complete, serial, intended: body.verify === true ? "verify" : body.useForTroubleshooting === true ? "guide" : "reference" } };
     });
   });
 }
