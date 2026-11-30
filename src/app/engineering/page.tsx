@@ -11,7 +11,6 @@ import { canOpenEnseo, canOpenGss, canOpenRoomOperations, canOpenWeather, isChie
 import { dashboardMenuGroups, usesThreeTabDashboard, WEATHER_MENU_PATH } from "@/lib/dashboard/menu-groups";
 import { canReadChiefModules } from "@/lib/dashboard/chief-module-access";
 import {mergeConfirmedWorkOrder,reconcileWorkOrderList,workOrderListSnapshot} from "@/lib/work-order-list-sync";
-import { formatWorkOrder } from "@/lib/work-order-reference.js";
 import { claimWorkOrder, releaseWorkOrder } from "@/lib/open-work-orders";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
@@ -65,7 +64,6 @@ import DashboardNotificationBell from "@/components/DashboardNotificationBell";
 import TroubleshootingGuideDropdown from "@/components/TroubleshootingGuideDropdown";
 import WorkOrderListWindow, { isPendingApproval, type DesktopWorkOrder, type DesktopWorkOrderDraft } from "@/components/desktop/WorkOrderListWindow";
 import WorkOrderApprovalsWindow from "@/components/desktop/WorkOrderApprovalsWindow";
-import WorkOrderWindowSwitcher from "@/components/desktop/WorkOrderWindowSwitcher";
 import { canAccessTroubleshootingGuides } from "@/lib/room-ranker-access";
 import { likelyDuplicate } from "@/lib/work-order-duplicates";
 
@@ -946,17 +944,6 @@ export default function EngineeringDashboardPage() {
       </header>
 
       <div className="flex shrink-0 flex-col items-start gap-0.5 px-0.5 empty:hidden">
-        {hasCapability(session, "view_work_orders") && <WorkOrderWindowSwitcher
-          tickets={windows.filter(entry => /^\/work-orders\/[^/]+$/.test(entry.key)).map(entry => {
-            const details = windowGuests[entry.key] || orders.find(order => entry.key === `/work-orders/${order.id}`);
-            if (!details) return entry;
-            const title = formatWorkOrder(details.display_id);
-            return { ...entry, title: title + (details.room ? ` · ${String(details.room)}` : "") };
-          })}
-          activeKey={activeKey}
-          onRaise={key => raise(key, true)}
-        />}
-
         {canOpenTroubleshootingGuides && (chiefEngineerMobileLayout ? <div className="hidden lg:contents"><TroubleshootingGuideDropdown /></div> : <TroubleshootingGuideDropdown />)}
       </div>
 

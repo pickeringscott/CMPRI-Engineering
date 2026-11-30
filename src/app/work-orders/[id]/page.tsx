@@ -1,5 +1,5 @@
 "use client";
-import { WorkOrderAiDictation, WorkOrderAiExport, WorkOrderAiGuide, WorkOrderAiPriority } from "@/components/WorkOrderAi";
+import { WorkOrderAiDictation, WorkOrderAiExport, WorkOrderAiGuide } from "@/components/WorkOrderAi";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 import { useTimeFormat } from "@/components/TimeFormatProvider";
 import type { TimeFormat } from "@/lib/profile-preferences";
@@ -2495,9 +2495,6 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
                     <div className="cmpri-ticket-metadata-field min-w-0" data-changed={metadataSelectionChanged("priority", priority, order.priority || "Medium")}>
                       <label htmlFor="ticket-priority" className="mb-1 block text-xs font-semibold text-slate-400">{t("Priority")}{order.ranker_base_priority && order.ranker_base_priority !== order.priority && <span className="text-red-500" aria-label={t("Raised by Room Ranker")}> !</span>}{pendingField("priority")}</label>
                       <select id="ticket-priority" value={priority} onChange={event => saveMetadataSelection("priority", event.target.value)} disabled={saving || !canEditField("priority")} className="cmpri-ticket-select">{priorityOptions.map(option => <option key={option.value} value={option.value}>{t(option.label)}</option>)}</select>
-                      {canEditField("priority") && <WorkOrderAiPriority key={`${cmpriSession?.user.id}:${order.id}`} t={t} language={language}
-                        userId={cmpriSession?.user.id} issue={issue} priority={priority} disabled={saving || metadataSaving}
-                        onApply={value => { void saveMetadataSelection("priority", value); }} />}
                       {canEditFrontDeskPriority && ticketReady && !metadataSaving && priority !== (order.priority || "Medium") && (
                         <button type="button" disabled={saving} className="mt-1 text-xs underline" onClick={() => void saveMetadataSelection("priority", priority)}>{t("Retry")}</button>
                       )}

@@ -23,6 +23,7 @@ async def main():
   page=await ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(e.stack or str(e)))
   await page.goto(BASE+'/engineering');await page.locator('[data-dashboard-title]').wait_for(timeout=60000)
   bar=page.get_by_role('navigation',name='Work order windows')
+  await expect(bar).to_have_count(0)
   list_menu=page.locator('[data-key="work-order-list"]:visible').first
   lst=page.locator('[data-cmpri-desktop-window="work-order-list"]')
   for item in fixtures[:1]:
@@ -40,7 +41,10 @@ async def main():
    await lst.get_by_text(item['issue'],exact=False).first.click()
    await expect(page.locator('[data-cmpri-desktop-window="/work-orders/'+item['id']+'"]')).to_have_count(1)
   first=page.locator('[data-cmpri-desktop-window="/work-orders/'+fixtures[0]['id']+'"]')
-  await bar.get_by_label('Switch open work order').select_option('/work-orders/'+fixtures[0]['id'])
+  await expect(bar).to_have_count(0)
+  await list_menu.click()
+  await lst.get_by_text(fixtures[0]['issue'],exact=False).first.click()
+  await expect(first).to_have_attribute('data-active','true')
   editor=first.locator('iframe').content_frame.locator('#technician-note-editor')
   await editor.fill('Desktop draft must remain',timeout=60000)
   await page.evaluate('''() => {const d=document.createElement('dialog');d.id='mixed-source';d.innerHTML='<h2>Other modal</h2><input aria-label="Other draft" value="Keep me"/>';document.body.appendChild(d);d.showModal()}''')

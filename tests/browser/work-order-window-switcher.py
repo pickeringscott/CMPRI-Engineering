@@ -1,4 +1,4 @@
-"""Mocked browser check of multiple mounted work orders and the window switcher."""
+"""Mocked browser check of multiple mounted work orders and list-based activation."""
 import asyncio, os
 os.environ.setdefault('CMPRI_UI_BASE', 'http://localhost:3116')
 from cmpri_fixture import *
@@ -19,12 +19,18 @@ async def main():
    page=await ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
    await page.goto(BASE+'/engineering'); await page.locator('[data-dashboard-title]').wait_for(timeout=30000)
    bar=page.get_by_role('navigation',name='Work order windows')
-   assert await bar.count() == 0
+   switch=page.get_by_role('combobox',name='Switch open work order')
+   await expect(bar).to_have_count(0)
+   await expect(switch).to_have_count(0)
    list_menu=page.locator('[data-key="work-order-list"]:visible').first
    await list_menu.click()
    await page.locator('[data-cmpri-desktop-window="work-order-list"]').wait_for()
    lst=page.locator('[data-cmpri-desktop-window="work-order-list"]')
-   await lst.get_by_text('Fixture drain needs repair',exact=False).first.click()
+   async def open_from_list(ticket):
+    if await lst.get_attribute('data-active') != 'true': await list_menu.click()
+    await lst.get_by_text(ticket['issue'],exact=False).first.click()
+   ticket_windows=page.locator('[data-cmpri-desktop-window^="/work-orders/"]')
+   await open_from_list(orders[0])
    first=page.locator('[data-cmpri-desktop-window="/work-orders/'+WID+'"]');await expect(first).to_be_visible()
    frm=first.locator('iframe').content_frame
    editor=frm.locator('#technician-note-editor');await editor.wait_for(timeout=30000);await editor.fill('Keep this unsaved note')
@@ -34,36 +40,35 @@ async def main():
    notes_window=page.locator('[data-cmpri-desktop-window="/staff-notes"]');await expect(notes_window).to_have_count(1)
    await page.locator('[data-key="/management/rooms"]:visible').first.click()
    locations_window=page.locator('[data-cmpri-desktop-window="/management/rooms"]');await expect(locations_window).to_have_count(1)
-   await list_menu.click()
    await expect(pool).to_have_count(1)
-   await lst.get_by_text('Second fixture',exact=False).first.click()
+   await open_from_list(second)
    other=page.locator('[data-cmpri-desktop-window="/work-orders/'+second['id']+'"]');await expect(other).to_be_visible()
-   switch=bar.get_by_label('Switch open work order');await expect(switch.locator('option')).to_have_count(3)
-   await switch.select_option('/work-orders/'+WID)
+   await expect(ticket_windows).to_have_count(2)
+   await expect(bar).to_have_count(0)
+   await expect(switch).to_have_count(0)
+   await open_from_list(orders[0])
    await expect(editor).to_have_value('Keep this unsaved note')
    assert await first.get_attribute('data-active') == 'true'
    assert await other.count() == 1
    for ticket in extras[:3]:
-    await list_menu.click()
-    await lst.get_by_text(ticket['issue'],exact=False).first.click()
+    await open_from_list(ticket)
     await expect(page.locator('[data-cmpri-desktop-window="/work-orders/'+ticket['id']+'"]')).to_have_count(1)
-   await expect(switch.locator('option')).to_have_count(6)
+   await expect(ticket_windows).to_have_count(5)
+   await expect(switch).to_have_count(0)
    await expect(notes_window).to_have_count(1)
    await expect(locations_window).to_have_count(1)
    await expect(lst).to_have_count(1)
-   await list_menu.click()
-   await lst.get_by_text(extras[3]['issue'],exact=False).first.click()
+   await open_from_list(extras[3])
    await expect(page.get_by_role('alert').filter(has_text='up to five work orders')).to_be_visible()
    await expect(page.locator('[data-cmpri-desktop-window="/work-orders/'+extras[3]['id']+'"]')).to_have_count(0)
    # A ticket that is already open still raises at the cap and closing it frees a slot.
-   await switch.select_option('/work-orders/'+second['id'])
+   await open_from_list(second)
    assert await other.get_attribute('data-active') == 'true'
    await other.locator('[data-cmpri-window-close]').click(no_wait_after=True)
    await expect(other).to_have_count(0)
-   if await lst.get_attribute('data-active') != 'true': await list_menu.click()
-   await lst.get_by_text(extras[3]['issue'],exact=False).first.click()
+   await open_from_list(extras[3])
    await expect(page.locator('[data-cmpri-desktop-window="/work-orders/'+extras[3]['id']+'"]')).to_have_count(1)
-   await switch.select_option('/work-orders/'+WID)
+   await open_from_list(orders[0])
    await expect(editor).to_have_value('Keep this unsaved note')
    assert not errors, errors
    print('PASS',width,'five-ticket cap, sixth blocked, existing raised, slot reused, preserved note',flush=True)
