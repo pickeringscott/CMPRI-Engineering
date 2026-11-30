@@ -2557,9 +2557,9 @@ function WorkOrderTicketEditor({ id }: { id: string }) {
             </details>
 
 
-            <details data-ticket-accordion="troubleshooting" onToggle={event => { setTroubleshootingOpen(event.currentTarget.open); if (event.currentTarget.open) troubleshootingOpened.current = true; else if (troubleshootingOpened.current) { troubleshootingOpened.current = false; void finishTroubleshootingSection(); } }} className="cmpri-troubleshooting-guide rounded-2xl bg-slate-900 p-1">
-              <summary className="cmpri-ticket-accordion-title cursor-pointer">
-                <h2 className="text-base font-bold leading-tight tracking-tight">
+            <details data-ticket-accordion="troubleshooting" onToggle={event => { setTroubleshootingOpen(event.currentTarget.open); if (event.currentTarget.open) troubleshootingOpened.current = true; else if (troubleshootingOpened.current) { troubleshootingOpened.current = false; void finishTroubleshootingSection(); } }} className="cmpri-troubleshooting-guide rounded-2xl border border-slate-800 bg-slate-900 p-1">
+              <summary className="cmpri-ticket-accordion-title cursor-pointer text-amber-400">
+                <h2 className="text-base font-bold leading-tight tracking-tight text-amber-400">
                   <WorkOrderSectionIcon section="troubleshooting" />{t("Suggested Troubleshooting")} </h2>
               </summary>
 
