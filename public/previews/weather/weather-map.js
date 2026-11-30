@@ -1313,7 +1313,7 @@
     if ($('frameRange')) {
       const input = $('frameRange'); input.max = Math.max(0, count - 1); input.value = state.frame;
       input.setAttribute('aria-valuetext', 'Scan ' + (state.frame + 1) + ' of ' + count + '; ' + ready + ' scans ready. ' + scanTime());
-      input.title = ready + ' of ' + count + ' observed scans ready. White segments are ready.';
+      input.title = ready + ' of ' + count + ' observed scans ready';
       input.style.backgroundImage = count ? 'linear-gradient(to right,' + progress.map((frame, index) => {
         const color = frame.status === 'ready' ? '#fff' : '#000';
         return color + ' ' + index / count * 100 + '%,' + color + ' ' + (index + 1) / count * 100 + '%';
