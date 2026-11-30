@@ -78,10 +78,42 @@ test('profile sign-out carries the embedded modal token accepted by the host', (
 
 test('inner embedded forms get first refusal on Escape before the host closes', () => {
   assert.match(source, /keyEvent\.defaultPrevented/);
-  assert.match(source, /cmpri-modal-cancel-request/);
-  assert.match(source, /const requestModalClose = useCallback\(\(entryId: string\)/);
-  assert.match(source, /if \(frameDocument\.dispatchEvent\(cancelRequest\)\) closeModal\(entryId\)/);
   assert.match(source, /requestModalClose\(entry\.id\)/);
+
+  const host = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'GlobalModalHost');
+  const closeRequest = host?.body?.statements
+    .filter(ts.isVariableStatement)
+    .flatMap(node => [...node.declarationList.declarations])
+    .find(node => ts.isIdentifier(node.name) && node.name.text === 'requestModalClose');
+  assert.ok(closeRequest, 'the host must handle modal close requests');
+
+  const frameDocument = new EventTarget();
+  const launcher = { key: 'weather-widget' };
+  const closed = [];
+  const requests = [];
+  let rejectClose = true;
+  frameDocument.addEventListener('cmpri-modal-cancel-request', event => {
+    requests.push(event.cancelable);
+    if (rejectClose) event.preventDefault();
+  });
+
+  const { outputText } = ts.transpileModule(`const ${closeRequest.getText(ast)}; requestModalClose;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  });
+  const requestModalClose = vm.runInNewContext(outputText, {
+    Event,
+    useCallback: callback => callback,
+    frameRefs: { current: new Map([['weather', { contentDocument: frameDocument }]]) },
+    closeModal: (entryId, anchor) => closed.push([entryId, anchor]),
+  });
+
+  requestModalClose('weather');
+  assert.deepEqual(closed, [], 'the embedded form can prevent the host from closing');
+  rejectClose = false;
+  requestModalClose('weather', launcher);
+  assert.deepEqual(closed, [['weather', launcher]], 'the host forwards the clicked launcher only after asking the form');
+  assert.deepEqual(requests, [true, true]);
+
   const dashboard = readFileSync(new URL('../src/app/engineering/page.tsx', import.meta.url), 'utf8');
   const workOrder = readFileSync(new URL('../src/app/work-orders/[id]/page.tsx', import.meta.url), 'utf8');
   const createWorkOrder = readFileSync(new URL('../src/app/work-orders/page.tsx', import.meta.url), 'utf8');
