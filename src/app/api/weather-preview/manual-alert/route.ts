@@ -10,7 +10,6 @@ import { propertyWeatherAlertStatus, readPropertyWeatherAlertGap, readPropertyWe
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const preferredRegion = "iad1";
 export const maxDuration = 40;
 
 const CACHE_NAMESPACE = "cmpri-weather-advisory-v1";
