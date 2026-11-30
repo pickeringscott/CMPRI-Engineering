@@ -34,6 +34,7 @@ function fixture() {
   const canvas = {
     getBoundingClientRect: () => ({ ...bounds }),
     classList: { remove() {} },
+    setAttribute() {},
   };
   const context = {
     save() {}, restore() {},
@@ -96,7 +97,12 @@ function fixture() {
       state.opened = true; state.active = true; state.loopMinutes = 120; },
     catalog() { return radarCatalog(generation); },
     prime() { primeFrames(); },
-    draw() { drawRadar(geometry()); }
+    draw() { drawRadar(geometry()); },
+    showRadar(visible) {
+      state.initialized = true;
+      window.cmpriWeatherMap.selectLayer('reflectivity', visible);
+      state.initialized = false;
+    }
   };
 ${marker}`);
   vm.runInNewContext(instrumented, sandbox, { filename: 'weather-map.js' });
@@ -128,6 +134,7 @@ ${marker}`);
   }
   return {
     state, catalog, settle, warm, draw, initialTimes, closed, mapRequests, until,
+    showRadar: visible => probe.showRadar(visible),
     prime: () => probe.prime(),
     bounds: value => { bounds = value; },
     catalogAt(times, timestamp) { advertised = times; now = timestamp; },
@@ -208,5 +215,30 @@ test('an evicted displayed image stays open until the held replacement has decod
     assert.equal(f.closed.has(oldTime), true, 'release the old bitmap only after its replacement draws');
     assert.ok(f.state().imageCacheSize <= f.state().imageCacheLimit);
     assert.equal(f.mapRequests.length, 124, 'each advertised replacement is read only once');
+  } finally { await f.cleanup(); }
+});
+
+test('hidden reflectivity loads fresh scans and reveals the newest ready image without reloading', async () => {
+  const f = fixture();
+  try {
+    await f.warm();
+    f.showRadar(false);
+    assert.equal(f.draw(), 0);
+    const ready = new Date(START).toISOString();
+    const newest = new Date(START + 2 * MINUTE).toISOString();
+    f.catalogAt([...f.initialTimes, ready, newest], START + 3 * MINUTE);
+    f.hold(newest);
+    const refresh = f.catalog();
+    await f.until(() => f.hasHeld() && f.state().frameProgress.some(frame =>
+      frame.time === Date.parse(ready) && frame.status === 'ready'), 'hidden refresh with one decoded scan');
+    assert.equal(f.draw(), 0, 'the hidden overlay must stay invisible after fetching');
+    const requestCount = f.mapRequests.length;
+    f.showRadar(true);
+    assert.equal(f.draw(), 1);
+    assert.equal(f.state().displayedScanTime, Date.parse(ready));
+    assert.equal(f.mapRequests.length, requestCount);
+    f.release(); await refresh; await f.settle();
+    assert.equal(f.draw(), 1);
+    assert.equal(f.state().displayedScanTime, Date.parse(newest));
   } finally { await f.cleanup(); }
 });

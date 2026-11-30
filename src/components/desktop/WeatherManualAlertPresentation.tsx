@@ -24,6 +24,13 @@ function titleInk(background: string) {
   return .2126 * red + .7152 * green + .0722 * blue > .179 ? "#000000" : "#ffffff";
 }
 
+function expirationLabel(formatter: Intl.DateTimeFormat, expires: number) {
+  const { month, day, hour, minute, dayPeriod = "" } = Object.fromEntries(
+    formatter.formatToParts(expires).map(({ type, value }) => [type, value]),
+  );
+  return `EXP. ${month}/${day} ${hour}:${minute}${dayPeriod.toLowerCase()}`;
+}
+
 export default function WeatherManualAlertPresentation({ alert, scope, bulletinHost, wallpaperHost, attentionAlert }: Props) {
   const { t } = useUiLanguage();
   const timeFormat = useTimeFormat();
@@ -31,8 +38,8 @@ export default function WeatherManualAlertPresentation({ alert, scope, bulletinH
   const frame = useRef<HTMLIFrameElement>(null);
   const headingId = useId();
   const stamp = useMemo(() => new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Chicago", month: "short", day: "numeric", timeZoneName: "short",
-    hour: timeFormat === "24h" ? "2-digit" : "numeric", minute: "2-digit", second: "2-digit",
+    timeZone: "America/Chicago", month: "numeric", day: "numeric",
+    hour: timeFormat === "24h" ? "2-digit" : "numeric", minute: "2-digit",
     ...timeFormatOptions(timeFormat),
   }), [timeFormat]);
   const showBanner = Boolean(alert?.custom && alert.text && bulletinHost);
@@ -68,7 +75,7 @@ export default function WeatherManualAlertPresentation({ alert, scope, bulletinH
   const heading = alert && showBanner ? <header className={styles.manualTitle} style={{ color: titleInk(alert.color) }}>
     {headingHost ? <span aria-hidden="true" className={styles.manualTitleBackdrop} style={{ backgroundColor: alert.color }} /> : null}
     <strong id={headingId}>{t("Property Advisory")}</strong>
-    <time dateTime={new Date(alert.expires).toISOString()}>{t("Until")} {stamp.format(alert.expires)}</time>
+    <time dateTime={new Date(alert.expires).toISOString()}>{expirationLabel(stamp, alert.expires)}</time>
   </header> : null;
 
   return <>

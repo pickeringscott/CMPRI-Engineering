@@ -82,16 +82,22 @@ async def cloud_lifecycle(page, frame, fixture, failed):
     fixture.wms_product_gates['cloudCover'].clear();fixture.wms_product_pending['cloudCover'].clear()
     await frame.locator('#radarCanvas').focus();await page.keyboard.press('ArrowRight')
     await asyncio.wait_for(fixture.wms_product_pending['cloudCover'].wait(),timeout=5)
+    cloud_reads=lambda:sum(call['product']=='cloudCover' for call in fixture.wms_requests)
+    pending_reads=cloud_reads();prior_failures=len(failed)
     await select_product(frame,'cloudCover',False)
-    await wait_for(frame,'cmpriWeatherMap.getState().wmsLayers.cloudCover.pending===0')
-    await asyncio.sleep(.1)
-    require(any('product=cloudCover' in row['url'] and row['error']=='net::ERR_ABORTED' for row in failed),
-            'Disabling cloud cover did not abort its pending image read')
+    require((await frame.evaluate('cmpriWeatherMap.getState()'))['wmsLayers']['cloudCover']['pending']>0,
+            'Hiding cloud cover canceled its pending image read')
+    await select_product(frame,'cloudCover',True)
+    await select_product(frame,'cloudCover',False)
     fixture.wms_held_products.discard('cloudCover');fixture.wms_product_gates['cloudCover'].set()
+    await wait_for(frame,'!cmpriWeatherMap.getState().wmsLayers.cloudCover.loading && cmpriWeatherMap.getState().wmsLayers.cloudCover.pending===0')
+    require(not any('product=cloudCover' in row['url'] and row['error']=='net::ERR_ABORTED' for row in failed[prior_failures:]),
+            'An off/on transition aborted the pending cloud-cover read')
     await select_product(frame,'cloudCover',True);await wms_ready(frame,'cloudCover')
+    require(cloud_reads()==pending_reads,'Reselecting cloud cover requested already loaded imagery')
     for name in ['velocity','ptype']: await select_product(frame,name,True)
     return {'selectedOnlyFiveMinuteRefresh':True,'priorPixelsAndForecastTimeRetained':True,
-            'toggleAbortsPendingRead':True,'pausedRadarUnchanged':True}
+            'toggleRetainsPendingAndLoadedRaster':True,'pausedRadarUnchanged':True}
 
 
 async def forecast_cloud(frame, fixture):

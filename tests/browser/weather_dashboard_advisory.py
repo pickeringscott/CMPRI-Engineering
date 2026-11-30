@@ -2,20 +2,26 @@
 
 import asyncio
 import os
-import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from cmpri_fixture import BASE, UID, async_playwright, expect, install
 
 
-async def verify(browser, role, width):
+async def verify(browser, role, width, time_format):
     mobile = width < 640
     context = await browser.new_context(
         viewport={"width": width, "height": 900},
         is_mobile=mobile,
         has_touch=mobile,
+        timezone_id="UTC",
         service_workers="block",
     )
     await install(context, role)
+    await context.route("**/api/profile", lambda route: route.fulfill(json={
+        "preferences": {"appearance": "dark", "language": "en", "time_format": time_format},
+        "chatgpt_connection": {"connected": True},
+    }))
     await context.route_web_socket("wss://**", lambda socket: socket.close())
     await context.add_init_script(f"""
         localStorage.setItem('cmpri:beginners-guide:opened:{UID}', '1');
@@ -43,13 +49,18 @@ async def verify(browser, role, width):
     await expect(safety).to_have_attribute("aria-expanded", "true")
     await safety.evaluate("node => { window.originalSafetyTab = node; }")
 
+    expires = (datetime.now(ZoneInfo("America/Chicago")) + timedelta(days=1)).replace(
+        hour=22, minute=50, second=0, microsecond=0,
+    )
     advisory = {
         "severity": "advisory", "custom": True, "override": False, "attention": False,
         "text": "Use caution on the sidewalks. The full message continues across the banner.",
-        "color": "#302600", "textColor": "#ffe36c", "expires": int((time.time() + 3600) * 1000),
+        "color": "#302600", "textColor": "#ffe36c", "expires": int(expires.timestamp() * 1000),
     }
     heading = rail.locator("[data-weather-advisory-heading-host]")
     await expect(heading.get_by_text("Property Advisory", exact=True)).to_be_visible(timeout=12000)
+    clock = "22:50" if time_format == "24h" else "10:50pm"
+    await expect(heading.locator("time")).to_have_text(f"EXP. {expires.month}/{expires.day} {clock}")
     assert await safety.evaluate("node => node === window.originalSafetyTab")
     await expect(safety).to_have_attribute("aria-expanded", "true")
 
@@ -66,6 +77,8 @@ async def verify(browser, role, width):
             const bubble = box(tab), body = box(panel);
             const title = box(rail.querySelector('[data-weather-advisory-heading-host] strong'));
             const expiry = box(rail.querySelector('[data-weather-advisory-heading-host] time'));
+            const backdrop = rail.querySelector('[data-weather-advisory-heading-host] span[aria-hidden="true"]');
+            const background = box(backdrop);
             const ticker = box(document.querySelector('[data-weather-manual-alert-ticker]'));
             const x = Math.max(body.left, box(rail).left) + 3;
             const y = body.top + body.height / 2;
@@ -74,12 +87,17 @@ async def verify(browser, role, width):
                 horizontalAnchor: bubble.left >= body.left && bubble.left < body.right,
                 verticalGap: body.top - bubble.bottom,
                 tickerClearance: ticker.top - body.bottom,
+                backdropClearance: background.bottom - body.bottom,
+                backdropWidthError: Math.abs(background.width - box(rail).width),
+                backdropColor: getComputedStyle(backdrop).backgroundColor,
                 panelHit: document.elementFromPoint(x, y)?.closest('fieldset') === panel,
             };
         }""")
         assert geometry["lineError"] <= 2, geometry
         assert geometry["horizontalAnchor"] and abs(geometry["verticalGap"]) <= 3, geometry
         assert geometry["tickerClearance"] >= 0 and geometry["panelHit"], geometry
+        assert geometry["backdropClearance"] >= 0 and geometry["backdropWidthError"] <= 1, geometry
+        assert geometry["backdropColor"] == "rgb(48, 38, 0)", geometry
 
     message = page.get_by_text(advisory["text"], exact=True)
     assert await message.evaluate("node => getComputedStyle(node).animationPlayState") == "running"
@@ -92,7 +110,7 @@ async def verify(browser, role, width):
     await expect(heading.get_by_text("Property Advisory", exact=True)).to_have_count(0, timeout=12000)
     assert abs((await rail.bounding_box())["height"] - 14) <= 1
     await context.close()
-    print(f"{role} at {width}px: shared header line, anchored open panels, scrolling message below", flush=True)
+    print(f"{role} at {width}px: shared header line, {time_format} Central expiry, backdrop under open panels, scrolling message below", flush=True)
 
 
 async def main():
@@ -100,9 +118,9 @@ async def main():
         browser = await playwright.chromium.launch(
             executable_path=os.environ.get("CHROMIUM_PATH", "/usr/bin/chromium"), args=["--no-sandbox"],
         )
-        await verify(browser, "chief_engineer", 1440)
-        await verify(browser, "front_desk", 390)
-        await verify(browser, "technician", 1100)
+        await verify(browser, "chief_engineer", 1440, "24h")
+        await verify(browser, "front_desk", 390, "12h")
+        await verify(browser, "technician", 1100, "12h")
         await browser.close()
 
 

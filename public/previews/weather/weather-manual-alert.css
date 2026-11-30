@@ -171,8 +171,8 @@
   font: inherit;
   resize: vertical;
 }
-.manual-alert-actions { display: flex; flex-wrap: wrap; gap: 5px; }
-.manual-alert-actions button { min-block-size: 34px; font-size: 12px; }
+.manual-alert-actions { display: flex; gap: 5px; }
+.manual-alert-actions button { flex: 0 1 86px; min-inline-size: 0; min-block-size: 34px; padding-inline: 4px; font-size: 12px; }
 #previewAlert { color: #1d1506; background: #a68b47; border-color: #bc9f58; }
 #previewAlert:active { background: #ffdc69; }
 #publishAlert { color: #fff8e6; background: #833e43; border-color: #a95c62; }

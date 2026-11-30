@@ -34,8 +34,7 @@
 :global([data-weather-advisory-heading-host]) .manualTitle time { grid-column: 3; }
 .manualTitleBackdrop {
   position: absolute;
-  inset: 0 0 auto;
-  block-size: var(--cmpri-menu-tab-band);
+  inset: 0;
   pointer-events: none;
 }
 .manualTicker:hover .tickerTrack { animation-play-state: running; }

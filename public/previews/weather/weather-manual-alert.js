@@ -337,15 +337,15 @@
       window.parent.postMessage({ type: 'cmpri-weather-manual-alert-submit', modalToken, mode }, location.origin);
       return;
     }
-    const custom = $('customEnabled').checked;
     const text = $('bannerText').value.trim();
+    const custom = text.length > 0;
     const selectedSeverity = severity.value || 'advisory';
     const override = selectedSeverity !== 'notice' && $('radarOverride').checked;
     const now = Date.now();
     const expires = utcFromCentral($('expiresAt').value);
     const error = text.length > 2000 ? 'Use 2,000 characters or fewer for the banner.'
-      : custom && !text ? 'Enter banner text or turn the custom banner off.'
-      : (custom || override) && (!Number.isFinite(expires) || expires <= now) ? 'Choose a future expiration.' : '';
+      : !custom && !override ? 'Enter banner text or select live radar.'
+      : !Number.isFinite(expires) || expires <= now ? 'Choose a future expiration.' : '';
     showResult(error, Boolean(error));
     if (error) return;
     if (mode === 'publish') {
@@ -355,8 +355,7 @@
     window.parent.postMessage({
       type: 'cmpri-weather-manual-alert-submit', modalToken, mode,
       payload: {
-        custom, text, severity: selectedSeverity, override,
-        expires: Number.isFinite(expires) && expires > now ? expires : now + 3_600_000,
+        custom, text, severity: selectedSeverity, override, expires,
         color: $('bannerColor').value, textColor: $('bannerTextColor').value,
         attention: !$('alertNotepad').disabled && $('alertNotepad').checked,
       },

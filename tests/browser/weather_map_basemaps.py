@@ -542,8 +542,9 @@ async def run_viewport(browser, base, output, width, height):
         require(await frame.locator('.loop').evaluate('el=>parseFloat(getComputedStyle(el).opacity)')==1,
                 'Pending new scan dims the entire playback bar')
         bar=frame.locator('#frameRange')
-        require('scans ready' in await bar.get_attribute('aria-valuetext') and 'linear-gradient' in await bar.evaluate('el=>el.style.backgroundImage'),
-                'Playback bar lacks per-scan loading progress')
+        gradient=await bar.evaluate('el=>el.style.backgroundImage')
+        require('scans ready' in await bar.get_attribute('aria-valuetext') and 'rgb(0, 0, 0)' in gradient and 'rgb(255, 255, 255)' in gradient,
+                'Playback bar must paint unloaded segments black and loaded segments white')
         fixture.radar_held_gate.set()
         await wait_for(frame,'cmpriWeatherMap.getState().readyFrameCount===cmpriWeatherMap.getState().frameCount',timeout=15000)
         loaded=await frame.evaluate('cmpriWeatherMap.getState()')
@@ -554,6 +555,7 @@ async def run_viewport(browser, base, output, width, height):
         require(len(fixture.exports)==calls,'Playing ready loop frames re-requested cached PNGs')
         wanted=loaded['frameCount']//2;await set_range(frame,'frameRange',wanted)
         await wait_for(frame,'wanted=>{const s=cmpriWeatherMap.getState();return s.frame===wanted && s.displayedScanTime===s.scanTimes[wanted];}',wanted)
+        require(await frame.locator('#returnLive').count()==0,'Latest button duplicates the timeline endpoint')
         evidence['cachePressureAndDelayedNewScan']={'warmedScans':warmed['readyFrameCount'],'requestsBeyondCacheLimit':len(fixture.exports)>64,
             'displayedRasterRetained':retained['displayedRasterRetained'],'coveredPixel':retained_pixel,'cachedReadyCoverageReused':True,
             'delayedNewScanKeepsOldReadyFrames':True,'readyPlaybackNoRefetch':True,'pauseStableAfterBackgroundLoad':True}

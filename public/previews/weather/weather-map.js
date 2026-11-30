@@ -155,6 +155,7 @@
   };
   let canvas, context, shell, observer, raf = null, loop = null, gesture = null, viewportTimer = null;
   let playbackRunning = false, followLatest = false, playbackGeneration = 0, frameSelection = 0;
+  let revealNewest = false;
   let queuedFrame = null;
   let frameQueue = [];
   let frameViewport = '';
@@ -326,7 +327,7 @@
         const bitmaps = new Set([...images.values(), displayedRaster].filter(Boolean).map(({ bitmap }) => bitmap));
         bitmaps.forEach((bitmap) => bitmap.close?.()); images.clear(); displayedRaster = null;
         state.frames = []; state.catalogFrames = []; state.displayedTime = null; state.catalogFetchedAt = null;
-        state.frame = 0; followLatest = true; frameViewport = ''; failedImages.clear();
+        state.frame = 0; followLatest = true; revealNewest = false; frameViewport = ''; failedImages.clear();
         if (reflectivityLegendUrl) URL.revokeObjectURL(reflectivityLegendUrl);
         reflectivityLegendUrl = null;
         Object.assign(reflectivity, product || REFLECTIVITY, { region: product?.region || null, station: product?.station || null,
@@ -453,16 +454,19 @@
       });
     }
   }
-  function stopTemperatures() {
+  function hideTemperatures() {
     clearTimeout(temperatureTimer); temperatureTimer = null; temperatureViewport = '';
+    visibleTemperatureStations = [];
+    temperaturePins.clear();
+    if (temperatureHost) { temperatureHost.replaceChildren(); temperatureHost.hidden = true; }
+  }
+  function stopTemperatures() {
+    hideTemperatures();
     for (const [id, controller] of temperatureRequests) {
       temperatureCache.get(id).retryAfter = 0;
       controller.abort();
     }
     temperatureRequests.clear();
-    visibleTemperatureStations = [];
-    temperaturePins.clear();
-    if (temperatureHost) { temperatureHost.replaceChildren(); temperatureHost.hidden = true; }
   }
   function drawTemperatures(geo) {
     if (!state.temperatures || !temperatureHost) return;
@@ -507,9 +511,6 @@
     mark('temperatures', shown.length ? shown.length + ' recent NWS station observations on this map'
       : 'No recent NWS station observations displayed for this extent');
   }
-  function wmsKey(name, geo) {
-    return [name, wmsLayers[name].state.time, Math.round(geo.center.x), Math.round(geo.center.y), geo.resolution.toFixed(6), Math.round(geo.width), Math.round(geo.height)].join('|');
-  }
   function stopWms(name) {
     const names = name ? [name] : Object.keys(wmsLayers);
     names.forEach((key) => {
@@ -544,34 +545,39 @@
   }
   async function loadWmsView(name) {
     const record = wmsLayers[name], product = productAtLocation(name);
-    if (!record || !product || !state.opened || !state.active || document.hidden || !state.enabled[name] || !record.metadata) return;
+    if (!record || !product || !state.opened || !state.active || document.hidden || !record.metadata) return;
     const geo = geometry(); if (!geo.width || !geo.height) return;
-    const key = wmsKey(name, geo);
-    if (record.raster?.key === key) { if (!record.state.status.startsWith('Unavailable')) record.state.status = wmsLoadedStatus(name); return true; }
+    if (record.raster && record.raster.time === record.state.time && coversViewport(record.raster, geo)) {
+      if (!record.state.status.startsWith('Unavailable')) record.state.status = wmsLoadedStatus(name);
+      return true;
+    }
     if (record.loading) { record.queued = true; return false; }
     record.loading = true;
     const ticket = generation, selection = record.selection, time = record.state.time, extent = viewport(geo);
+    const matchesView = () => ticket === generation && selection === record.selection && state.opened && state.active
+      && time === record.state.time && coversViewport({ extent }, geometry());
     const width = Math.max(1, Math.min(1500, Math.round(geo.width))), height = Math.max(1, Math.min(1500, Math.round(geo.height)));
     record.state.status = product.forecast ? 'Loading NDFD forecast cloud-cover image' : 'Loading observed WMS image'; updateUI();
     try {
       const image = await wmsRequest({ ...productParameters(product), op: 'map', layer: record.state.layer, style: record.state.style,
         time: record.state.sourceTime || time, bbox: [extent.xmin, extent.ymin, extent.xmax, extent.ymax].join(','), width: String(width), height: String(height) }, true, ticket, record);
       const bitmap = await createImageBitmap(image.blob);
-      if (ticket !== generation || selection !== record.selection || !state.opened || !state.active || !state.enabled[name] || key !== wmsKey(name, geometry())) { bitmap.close?.(); return false; }
+      if (!matchesView()) { bitmap.close?.(); return false; }
       if (bitmap.width !== width || bitmap.height !== height) { bitmap.close?.(); throw new Error('Official WMS image dimensions do not match the georeferenced request'); }
       const imageTime = image.time && product.forecast ? image.time + (/Z$/.test(image.time) ? '' : 'Z') : image.time;
       if (imageTime && Date.parse(imageTime) !== Date.parse(time)) { bitmap.close?.(); throw new Error('Official WMS image time did not match the requested source time'); }
-      record.raster?.bitmap.close?.(); record.raster = { key, bitmap, extent, time, product: product.product };
+      record.raster?.bitmap.close?.(); record.raster = { bitmap, extent, time };
       record.state.displayedTime = time; record.state.mapSource = image.source || record.state.source;
       record.state.status = wmsLoadedStatus(name); mark(name, 'Actual independent NOAA WMS layer rendered at its advertised time');
       updateUI(); queueDraw(); return true;
     } catch (error) {
-      if (ticket !== generation || selection !== record.selection) return false;
+      if (!matchesView()) return false;
       record.state.status = 'Unavailable · ' + error.message; mark(name, record.state.status); updateUI(); return false;
     } finally {
       if (selection === record.selection && ticket === generation) {
         record.loading = false;
-        if (record.queued && state.opened && state.active) { record.queued = false; void loadWmsView(name); }
+        const queued = record.queued; record.queued = false;
+        if (queued && state.enabled[name]) void loadWmsView(name);
         updateUI();
       }
     }
@@ -606,7 +612,7 @@
     record.state.status = 'Loading official WMS capabilities'; updateUI();
     try {
       const metadata = await wmsRequest({ ...productParameters(product), op: 'capabilities' }, false, ticket, record);
-      if (ticket !== generation || selection !== record.selection || !state.opened || !state.active || !state.enabled[name]) return;
+      if (ticket !== generation || selection !== record.selection || !state.opened || !state.active) return;
       const layer = metadata.layers?.find((candidate) => candidate.name === product.layer);
       const style = product.forecast && metadata.version === '1.1.1' ? { name: '', title: 'Official source default style' }
         : layer?.styles?.find((candidate) => candidate.name === product.style);
@@ -732,6 +738,13 @@
     if (image && touch) { images.delete(image.key); images.set(image.key, image); }
     return image;
   }
+  function newestLoadedFrame(geo) {
+    let newest = displayedRaster && coversViewport(displayedRaster, geo) ? displayedRaster : null;
+    for (const image of images.values()) {
+      if ((!newest || image.time > newest.time) && coversViewport(image, geo)) newest = image;
+    }
+    return newest;
+  }
   function trimImages(geo) {
     const times = new Set(state.frames.map((frame) => frame.time));
     while (images.size > IMAGE_CACHE_LIMIT) {
@@ -764,7 +777,7 @@
     });
   }
   function pumpFrames() {
-    if (!state.opened || !state.active || document.hidden || !state.showRadar) return;
+    if (!state.opened || !state.active || document.hidden) return;
     while (loadingImages.size < 2 && frameQueue.length) {
       const time = frameQueue.shift(), index = state.frames.findIndex((frame) => frame.time === time);
       if (index < 0) continue;
@@ -773,25 +786,24 @@
     }
   }
   function primeFrames() {
-    if (!state.opened || !state.active || document.hidden || !state.showRadar || !state.frames.length) return;
+    if (!state.opened || !state.active || document.hidden || !state.frames.length) return;
     const geo = geometry(); if (!geo.width || !geo.height) return;
     const viewportKey = [Math.round(geo.center.x), Math.round(geo.center.y), state.zoom, geo.width, geo.height].join('|');
     if (viewportKey !== frameViewport) { frameQueue = []; queuedFrame = null; frameViewport = viewportKey; }
-    const currentTimes = new Set(state.frames.map((frame) => frame.time));
-    frameQueue = frameQueue.filter((time) => currentTimes.has(time));
-    const order = [state.frames[state.frame], ...state.frames].filter(Boolean);
-    const pending = new Set(frameQueue);
-    order.forEach((frame) => {
-      const index = state.frames.findIndex((entry) => entry.time === frame.time), key = imageKey(index, geo);
-      if (!pending.has(frame.time) && !cachedFrame(index, geo) && !loadingImages.has(key) && !failedImages.has(key)) {
-        frameQueue.push(frame.time); pending.add(frame.time);
-      }
+    const indexes = new Map(state.frames.map((frame, index) => [frame.time, index]));
+    const primaryIndex = state.showRadar ? state.frame : state.frames.length - 1;
+    const order = new Set([state.frames[primaryIndex]?.time, ...frameQueue, ...indexes.keys()]);
+    frameQueue = [...order].filter((time) => {
+      const index = indexes.get(time);
+      if (index === undefined || cachedFrame(index, geo)) return false;
+      const key = imageKey(index, geo);
+      return !loadingImages.has(key) && !failedImages.has(key);
     });
     pumpFrames(); updateUI();
   }
   async function loadFrame(index) {
     const product = productAtLocation('reflectivity');
-    if (state.mode !== 'live' || !state.opened || !state.active || !state.showRadar
+    if (state.mode !== 'live' || !state.opened || !state.active || document.hidden
       || !product || !state.frames[index]) return;
     const geo = geometry();
     if (!geo.width || !geo.height) return;
@@ -893,16 +905,18 @@
       const time = Date.parse(advertisedTime);
       if (Number.isFinite(time) && time > 0 && time <= Date.now()) scans.set(time, { time, advertisedTime });
     });
-    state.catalogFrames = Array.from(scans.values()).sort((a, b) => a.time - b.time).slice(-64);
+    const frames = Array.from(scans.values()).sort((a, b) => a.time - b.time).slice(-64);
+    if (!frames.length) throw new Error('No explicit observed NOAA scan times were advertised');
+    state.catalogFrames = frames;
     applyLoopWindow();
-    if (!state.frames.length) throw new Error('No explicit observed NOAA scan times were advertised');
     state.catalogFetchedAt = Date.now();
     Object.assign(reflectivity, product);
     state.radarStatus = 'Catalog verified · loading exact observed scan';
     mark('radar', 'NOAA ' + product.layer + ' verified · ' + state.frames.length + ' explicit advertised scan times');
     updateUI();
     primeFrames();
-    await Promise.allSettled([loadFrame(state.frame), metadata.legendSupported ? loadReflectivityLegend(ticket) : Promise.resolve()]);
+    const index = state.showRadar ? state.frame : state.frames.length - 1;
+    await Promise.allSettled([loadFrame(index), metadata.legendSupported ? loadReflectivityLegend(ticket) : Promise.resolve()]);
   }
   async function impactForecast(ticket) {
     state.impactsStatus = 'Loading WSSI forecast polygons'; updateUI();
@@ -1110,7 +1124,8 @@
   function drawRadar(geo) {
     let changed = false;
     if (state.showRadar) {
-      const image = cachedFrame(state.frame, geo, true) || displayedRaster;
+      const image = (revealNewest && newestLoadedFrame(geo)) || cachedFrame(state.frame, geo, true) || displayedRaster;
+      revealNewest = false;
       if (image) {
         const previous = displayedRaster;
         changed = state.displayedTime !== image.time; displayedRaster = image; state.displayedTime = image.time;
@@ -1295,13 +1310,12 @@
     const buffering = state.opened && state.active && state.showRadar && (loadingImages.size > 0 || state.openAttempted && !count && !state.radarStatus.startsWith('Unavailable'));
     document.querySelectorAll('.loop').forEach((bar) => { bar.dataset.loading = String(Boolean(buffering)); bar.setAttribute('aria-busy', String(Boolean(buffering))); });
     ['playLoop', 'frameRange', 'playbackSpeed', 'loopLength'].forEach((id) => { if ($(id)) $(id).disabled = !state.showRadar || count === 0; });
-    if ($('returnLive')) $('returnLive').disabled = !state.showRadar || !count || followLatest;
     if ($('frameRange')) {
       const input = $('frameRange'); input.max = Math.max(0, count - 1); input.value = state.frame;
       input.setAttribute('aria-valuetext', 'Scan ' + (state.frame + 1) + ' of ' + count + '; ' + ready + ' scans ready. ' + scanTime());
-      input.title = ready + ' of ' + count + ' observed scans ready; gray segments are loading or pending';
+      input.title = ready + ' of ' + count + ' observed scans ready; white segments are ready';
       input.style.backgroundImage = count ? 'linear-gradient(to right,' + progress.map((frame, index) => {
-        const color = frame.status === 'ready' ? '#000000' : '#d3d3d3';
+        const color = frame.status === 'ready' ? '#fff' : '#000';
         return color + ' ' + index / count * 100 + '%,' + color + ' ' + (index + 1) / count * 100 + '%';
       }).join(',') + ')' : '';
     }
@@ -1360,7 +1374,7 @@
   }
   async function setFrame(index, source) {
     const count = frameCount(); if (!count) return;
-    if (source === 'frameRange') followLatest = false;
+    if (source === 'frameRange') followLatest = index === count - 1;
     const selection = ++frameSelection;
     state.frame = (index + count) % count;
     if (source) mark(source, 'Exercised · exact NOAA catalog frame selected');
@@ -1448,18 +1462,43 @@
     else if (name === 'alerts') { state.showAlerts = enabled === undefined ? !state.showAlerts : Boolean(enabled); closeAlertDetails(); }
     else if (name === 'temperatures') {
       state.temperatures = enabled === undefined ? !state.temperatures : Boolean(enabled);
-      if (!state.temperatures) stopTemperatures();
+      if (!state.temperatures) hideTemperatures();
     }
     else if (name === 'reflectivity') {
+      const wasShowing = state.showRadar;
       state.showRadar = enabled === undefined ? !state.showRadar : Boolean(enabled);
-      if (!state.showRadar) { stopPlayback(); frameQueue = []; queuedFrame = null; }
-      else primeFrames();
+      if (!state.showRadar) { queuedFrame = null; revealNewest = false; stopPlayback(); }
+      else if (!wasShowing) {
+        followLatest = true;
+        revealNewest = true;
+        state.frame = Math.max(0, state.frames.length - 1);
+        primeFrames();
+      }
     } else if (WMS_PRODUCTS[name]) {
       state.enabled[name] = enabled === undefined ? !state.enabled[name] : Boolean(enabled);
-      if (state.enabled[name]) void loadWmsProduct(name); else stopWms(name);
+      if (state.enabled[name]) void loadWmsProduct(name);
     } else { mark(name, 'Unavailable · no verified embedded source'); return getState(); }
     state.activeLayer = name; mark(name, 'Independent layer ' + layerSelections()[name]);
     updateUI(); queueDraw(); return getState();
+  }
+  function fitPlaybackBar(bar, sliders) {
+    if (!bar || typeof ResizeObserver !== 'function') return;
+    const first = sliders.querySelector('[for="mapOpacity"] .cmpri-map-slider-title');
+    const last = sliders.querySelector('[for="loopLength"] .cmpri-map-slider-title');
+    if (!first || !last) return;
+    const range = document.createRange();
+    const measure = () => {
+      const bounds = sliders.getBoundingClientRect();
+      if (!bounds.width) return;
+      range.selectNodeContents(first);
+      const left = range.getClientRects()[0]?.left ?? bounds.left;
+      range.selectNodeContents(last);
+      const right = Array.from(range.getClientRects()).at(-1)?.right ?? bounds.right;
+      bar.style.marginLeft = Math.max(0, left - bounds.left) + 'px';
+      bar.style.marginRight = Math.max(0, bounds.right - right) + 'px';
+    };
+    const observer = new ResizeObserver(measure);
+    [sliders, first, last].forEach((element) => observer.observe(element));
   }
   function renderControls() {
     const host = $('mapControlHost'); if (!host) return;
@@ -1478,11 +1517,11 @@
       </div>
       <div class="cmpri-map-playback-options">
         <label class="cmpri-map-slider" for="playbackSpeed">
-          <span>Radar Speed <output id="playbackSpeedValue" for="playbackSpeed" aria-hidden="true">1×</output></span>
+          <span><span class="cmpri-map-slider-title">Radar Speed</span><output id="playbackSpeedValue" for="playbackSpeed" aria-hidden="true">1×</output></span>
           <input id="playbackSpeed" type="range" min="0" max="2" step="1" value="1" aria-valuetext="1×">
         </label>
         <label class="cmpri-map-slider" for="loopLength">
-          <span>Observation Loop <output id="loopLengthValue" for="loopLength" aria-hidden="true">90 min</output></span>
+          <span><span class="cmpri-map-slider-title">Observation Loop</span><output id="loopLengthValue" for="loopLength" aria-hidden="true">90 min</output></span>
           <input id="loopLength" type="range" min="60" max="120" step="30" value="90" aria-valuetext="90 minutes">
         </label>
       </div>
@@ -1499,9 +1538,10 @@
     const sliders = host.querySelector('.cmpri-map-playback-options');
     if (opacity) {
       const label = document.createElement('span');
+      const title = document.createElement('span'); title.className = 'cmpri-map-slider-title'; title.textContent = 'Opacity';
       const value = $('opacityValue');
       value.setAttribute('aria-hidden', 'true');
-      label.append(document.createTextNode('Opacity '), value);
+      label.append(title, value);
       const input = $('mapOpacity');
       opacity.classList.add('cmpri-map-slider'); opacity.replaceChildren(label, input);
       sliders.prepend(opacity);
@@ -1520,10 +1560,9 @@
     attribution.append(source);
     const overlay = document.createElement('div'); overlay.className = 'cmpri-map-overlay';
     const playback = $('playLoop').closest('.map-bottom');
-    const latest = document.createElement('button'); latest.type = 'button'; latest.id = 'returnLive'; latest.textContent = 'Latest'; latest.disabled = true;
-    $('frameRange').after(latest);
     host.append($('scanTime'), $('loopLabel'));
     overlay.append(playback, attribution); shell.append(overlay);
+    fitPlaybackBar(playback.querySelector('.loop'), sliders);
     if ($('mapLegend')) {
       const accordion = document.createElement('details'); accordion.id = 'mapLegendAccordion'; accordion.className = 'cmpri-map-legend-accordion';
       const summary = document.createElement('summary'); summary.id = 'mapLegendSummary'; summary.textContent = 'Legends';
@@ -1576,7 +1615,6 @@
     on('moreNoaaProducts', 'toggle', () => mark('moreNoaaProducts', 'Exercised · optional NOAA product choices ' + ($('moreNoaaProducts').open ? 'expanded' : 'collapsed') + '; no feed request'));
     on('mapLayersMenu', 'toggle', () => mark('mapLayersMenu', 'Exercised · Layers menu ' + ($('mapLayersMenu').open ? 'opened' : 'closed')));
     on('playLoop', 'click', play);
-    on('returnLive', 'click', () => { stopPlayback(); followLatest = true; void setFrame(frameCount() - 1); });
     on('frameRange', 'input', (event) => { const requested = Number(event.target.value); stopPlayback(); setFrame(requested, 'frameRange'); });
     on('mapOpacity', 'input', (event) => { state.opacity = Number(event.target.value) / 100; mark('opacity', 'Exercised · weather-layer opacity ' + Math.round(state.opacity * 100) + '%'); updateUI(); queueDraw(); });
     on('showEchoes', 'change', (event) => { selectLayer('radar', event.target.checked); mark('showEchoes', 'Exercised · selected observed product ' + (state.showRadar ? 'shown' : 'hidden') + '; playback stopped'); });
@@ -1691,7 +1729,11 @@
     init(); if (!state.initialized) return getState();
     state.opened = true; state.active = true;
     window.cmpriGroundMap?.open();
-    if (!state.mapReady) { context = canvas.getContext('2d'); observer = new ResizeObserver(queueDraw); state.mapReady = true; }
+    if (!state.mapReady) {
+      context = canvas.getContext('2d');
+      observer = new ResizeObserver(() => { queueDraw(); scheduleViewportImage(); });
+      state.mapReady = true;
+    }
     observer.observe(canvas); updateUI(); queueDraw(); beginOpenAttempt(); if (state.catalogFrames.length) void loadSelectedImage(); ensureImpacts(); scheduleRefresh(); emit(); return getState();
   }
   function pause() {

@@ -218,11 +218,23 @@ export default function GlobalModalHost() {
   const suspendedDialogsRef = useRef<HTMLDialogElement[]>([]);
   const suspendedCustomRef = useRef<Array<{ element: HTMLElement; value: string; priority: string }>>([]);
   const activeIdRef = useRef<string | null>(null);
-  const requestCloseRef = useRef<(entryId: string) => void>(() => {});
+  const requestCloseRef = useRef<(entryId: string, launcher?: WindowLauncher) => void>(() => {});
   const openingWindows = useRef(new Set<string>());
   const closingWindows = useRef(new Set<string>());
+  const weatherReopenAfterClose = useRef<{ entryId: string; reopen: () => void } | null>(null);
   const resumeScreensRef = useRef<() => void>(() => {});
   useLayoutEffect(() => { stackRef.current = stack; }, [stack]);
+  useEffect(() => {
+    const closed = stack.find(entry => entry.weatherCached && closingWindows.current.has(entry.id));
+    if (!closed) return;
+    closingWindows.current.delete(closed.id);
+    // Commit the hidden frame before reopening so its view-state effect can run.
+    const pending = weatherReopenAfterClose.current;
+    if (pending?.entryId === closed.id) {
+      weatherReopenAfterClose.current = null;
+      pending.reopen();
+    }
+  }, [stack]);
   const modalRootRef = useRef<HTMLDivElement>(null);
   const frameRefs = useRef(new Map<string, HTMLIFrameElement>());
   const embeddedCleanupRefs = useRef(new Map<string, () => void>());
@@ -351,7 +363,29 @@ export default function GlobalModalHost() {
       const key = desktopEntryKey(entry);
       const existing = stackRef.current.find(item => desktopEntryKey(item) === key);
       if (existing) {
-        if (closingWindows.current.has(existing.id)) return;
+        const weatherClick = key === WEATHER_PATH && clickedAt !== undefined;
+        const showExisting = (cached = existing.weatherCached) => {
+          if (cached) {
+            const reopen = (item: ModalEntry) => item.id === existing.id
+              ? { ...item, launcher: entry.launcher, weatherCached: false, openedAt: clickedAt ?? Date.now() } : item;
+            if (entry.launcher) openingWindows.current.add(existing.id);
+            stackRef.current = stackRef.current.map(reopen);
+            setStack(current => current.map(reopen));
+          }
+          refocusAssetWindow(frameRefs.current.get(existing.id), existing.href);
+          setActiveId(existing.id);
+        };
+        if (closingWindows.current.has(existing.id)) {
+          if (weatherClick) {
+            weatherReopenAfterClose.current = weatherReopenAfterClose.current?.entryId === existing.id
+              ? null : { entryId: existing.id, reopen: () => showExisting(true) };
+          }
+          return;
+        }
+        if (weatherClick && !existing.weatherCached) {
+          requestCloseRef.current(existing.id, entry.launcher);
+          return;
+        }
         const sameLauncher = !entry.launcher || !existing.launcher
           || currentWindowLauncher(existing.launcher) === entry.launcher.element;
         if (clickedAt !== undefined && existing.openedAt !== undefined && !existing.weatherCached
@@ -361,15 +395,7 @@ export default function GlobalModalHost() {
           requestCloseRef.current(existing.id);
           return;
         }
-        if (existing.weatherCached) {
-          const reopen = (item: ModalEntry) => item.id === existing.id
-            ? { ...item, launcher: entry.launcher, weatherCached: false, openedAt: clickedAt ?? Date.now() } : item;
-          if (entry.launcher) openingWindows.current.add(existing.id);
-          stackRef.current = stackRef.current.map(reopen);
-          setStack(current => current.map(reopen));
-        }
-        refocusAssetWindow(frameRefs.current.get(existing.id), existing.href);
-        setActiveId(existing.id);
+        showExisting();
         return;
       }
       const preferred = key === WEATHER_PATH ? { width: 1280, height: 800 }
@@ -523,24 +549,33 @@ export default function GlobalModalHost() {
     setActiveId(current => current === entryId ? remaining.filter(entry => !entry.weatherCached).at(-1)?.id ?? null : current);
   }, [owner]);
 
-  const closeModal = useCallback((entryId: string) => {
+  const closeModal = useCallback((entryId: string, closingLauncher?: WindowLauncher) => {
     if (closingWindows.current.has(entryId)) return;
     const entry = stackRef.current.find(item => item.id === entryId);
-    const motion = entry ? animateWindowTelescope(windowPanel(entry), entry.launcher, "close") : null;
+    const cacheWeather = Boolean(entry?.rect && desktopEntryKey(entry) === WEATHER_PATH);
+    if (cacheWeather && entry?.weatherCached) return;
+    const motion = entry ? animateWindowTelescope(windowPanel(entry), closingLauncher ?? entry.launcher, "close") : null;
+    if (cacheWeather) openingWindows.current.delete(entryId);
+    if (motion || cacheWeather) closingWindows.current.add(entryId);
     if (!motion) { removeModal(entryId); return; }
-    closingWindows.current.add(entryId);
-    void motion.finished.then(() => removeModal(entryId)).catch(() => undefined)
-      .finally(() => closingWindows.current.delete(entryId));
+    const clearClose = () => {
+      closingWindows.current.delete(entryId);
+      if (weatherReopenAfterClose.current?.entryId === entryId) weatherReopenAfterClose.current = null;
+    };
+    void motion.finished.then(() => {
+      removeModal(entryId);
+      if (!cacheWeather || !stackRef.current.some(item => item.id === entryId)) clearClose();
+    }).catch(clearClose);
   }, [removeModal, windowPanel]);
 
-  const requestModalClose = useCallback((entryId: string) => {
+  const requestModalClose = useCallback((entryId: string, launcher?: WindowLauncher) => {
     const frameDocument = frameRefs.current.get(entryId)?.contentDocument;
     if (!frameDocument) {
-      closeModal(entryId);
+      closeModal(entryId, launcher);
       return;
     }
     const cancelRequest = new Event("cmpri-modal-cancel-request", { cancelable: true });
-    if (frameDocument.dispatchEvent(cancelRequest)) closeModal(entryId);
+    if (frameDocument.dispatchEvent(cancelRequest)) closeModal(entryId, launcher);
   }, [closeModal]);
   useLayoutEffect(() => { activeIdRef.current = activeId; requestCloseRef.current = requestModalClose; }, [activeId, requestModalClose]);
 

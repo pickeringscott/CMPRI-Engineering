@@ -195,10 +195,20 @@ export default function EngineeringDashboardPage() {
   const windowOpenedAtRef = useRef(new Map<string, number>());
   const openingWindows = useRef(new Set<string>());
   const closingWindows = useRef(new Set<string>());
+  const weatherReopenAfterClose = useRef<(() => void) | null>(null);
   const pendingFocusRef = useRef("");
   const ordersRef = useRef<DesktopWorkOrder[]>([]);
 
-  useEffect(() => { windowsRef.current = windows; }, [windows]);
+  useEffect(() => {
+    windowsRef.current = windows;
+    if (windows.some(entry => entry.key === WEATHER_PREVIEW_PATH && entry.weatherCached)
+      && closingWindows.current.delete(WEATHER_PREVIEW_PATH)) {
+      // Commit the hidden frame before reopening so its view-state effect can run.
+      const reopen = weatherReopenAfterClose.current;
+      weatherReopenAfterClose.current = null;
+      reopen?.();
+    }
+  }, [windows]);
   useEffect(() => { ordersRef.current = orders; }, [orders]);
 
   // ---------- Notification inbox: items stay until this user clears them ----------
@@ -542,18 +552,27 @@ export default function EngineeringDashboardPage() {
     frameRefs.current.delete(key);
   }, []);
 
-  const closeWindow = useCallback((key: string) => {
+  const closeWindow = useCallback((key: string, closingLauncher?: WindowLauncher) => {
     if (closingWindows.current.has(key)) return;
-    const launcher = windowsRef.current.find(entry => entry.key === key)?.launcher;
+    const entry = windowsRef.current.find(item => item.key === key);
+    const cacheWeather = key === WEATHER_PREVIEW_PATH;
+    if (cacheWeather && (!entry || entry.weatherCached)) return;
+    const launcher = closingLauncher ?? entry?.launcher;
     const panel = windowPanel(key);
     const motion = animateWindowTelescope(panel, launcher, "close");
+    if (cacheWeather) openingWindows.current.delete(key);
+    if (motion || cacheWeather) closingWindows.current.add(key);
     if (!motion) { removeWindow(key); return; }
-    closingWindows.current.add(key);
     void motion.finished.then(() => {
       const returnFocus = launcher && panel?.contains(document.activeElement);
       removeWindow(key);
       if (returnFocus) currentWindowLauncher(launcher)?.focus({ preventScroll: true });
-    }).catch(() => undefined).finally(() => closingWindows.current.delete(key));
+    }).catch(() => {
+      closingWindows.current.delete(key);
+      if (cacheWeather) weatherReopenAfterClose.current = null;
+    }).finally(() => {
+      if (!cacheWeather) closingWindows.current.delete(key);
+    });
   }, [removeWindow, windowPanel]);
 
   useEffect(() => () => {
@@ -565,15 +584,15 @@ export default function EngineeringDashboardPage() {
     }
   }, []);
 
-  const requestCloseWindow = useCallback((key: string) => {
+  const requestCloseWindow = useCallback((key: string, launcher?: WindowLauncher) => {
     const frameDocument = frameRefs.current.get(key)?.contentDocument;
     if (!frameDocument) {
-      closeWindow(key);
+      closeWindow(key, launcher);
       return;
     }
     // Screens with unsaved work cancel this event and confirm before closing themselves.
     const cancelRequest = new Event("cmpri-modal-cancel-request", { cancelable: true });
-    if (frameDocument.dispatchEvent(cancelRequest)) closeWindow(key);
+    if (frameDocument.dispatchEvent(cancelRequest)) closeWindow(key, launcher);
   }, [closeWindow]);
 
   function commitRect(key: string, rect: WindowRect) {
@@ -827,17 +846,29 @@ export default function EngineeringDashboardPage() {
     openWindow({key:"pool-status",title:"Pool",kind:"pool-status",accent:"bg-green-400",preferred:{width:360,height:frontDeskLayout?230:300},launcher:captureWindowLauncher(opener)});
   }
 
+  function launchWeather(href: string, launcher: Launcher, opener?: HTMLElement) {
+    // Resume the sound during a user gesture for warnings that arrive later.
+    void armWeatherWarningSound();
+    const anchor = captureWindowLauncher(opener);
+    const open = () => openRoute(href, launcher.label, launcher, anchor);
+    if (closingWindows.current.has(WEATHER_PREVIEW_PATH)) {
+      weatherReopenAfterClose.current = weatherReopenAfterClose.current ? null : open;
+    } else if (windowsRef.current.some(entry => entry.key === WEATHER_PREVIEW_PATH && !entry.weatherCached)) {
+      requestCloseWindow(WEATHER_PREVIEW_PATH, anchor);
+    } else {
+      open();
+    }
+  }
+
   function launch(launcher: Launcher, clickedAt: number, opener?: HTMLElement) {
     if (launcher.key === "pool-status") openPoolStatus(opener);
     else if (launcher.action === "work-order-list") launchWindow(WORK_ORDER_LIST_KEY, clickedAt, () => openWorkOrderList(captureWindowLauncher(opener)), opener);
     else if (launcher.action === "sign-out") void signOut();
     else if (launcher.href) {
       const href = launcher.href;
-      // Resume the local warning sound during this genuine user gesture so an
-      // asynchronously arriving NWS warning can play on mobile browsers too.
-      if (href.split(/[?#]/)[0] === WEATHER_PREVIEW_PATH) void armWeatherWarningSound();
       const key = desktopWindowKeyForHref(href, window.location.origin);
-      launchWindow(key, clickedAt, () => openRoute(href, launcher.label, { ...launcher, label: launcher.label.replace(/ \(\d+\)$/, "") }, captureWindowLauncher(opener)), opener);
+      if (key === WEATHER_PREVIEW_PATH) launchWeather(href, launcher, opener);
+      else launchWindow(key, clickedAt, () => openRoute(href, launcher.label, { ...launcher, label: launcher.label.replace(/ \(\d+\)$/, "") }, captureWindowLauncher(opener)), opener);
     }
   }
 
