@@ -19,7 +19,6 @@
   const SOURCES = { history: 'https://api.weather.gov/stations/KCMI/observations', observation: 'https://api.weather.gov/stations/KCMI/observations/latest', alerts: 'https://api.weather.gov/alerts/active?point=40.138080,-88.251416', points: 'https://api.weather.gov/points/40.1381,-88.2514' };
   const CACHE_TTL = 5 * 60000;
   const fetchedParts = new Map(), observedReports = new Map(), forecastHours = new Map();
-  let clearedAccumulationGrid = null, displayedAccumulationGrid = null;
   let accumulationAdvisory = null, accumulationCountdownTimer = null;
   let observedExtremes = null;
   let astronomyDecoration = null;
@@ -464,20 +463,14 @@
       return row;
     }));
   }
-  function newerAccumulationGrid(current, cleared) {
-    if (!current) return false;
-    if (current.issued !== null && cleared.issued !== null && current.issued !== cleared.issued) return current.issued > cleared.issued;
-    return current.contents !== cleared.contents;
-  }
   function renderAccumulationCountdown() {
     if (accumulationCountdownTimer !== null) clearTimeout(accumulationCountdownTimer);
     accumulationCountdownTimer = null;
-    const output = byId('accumulationCountdown'), panel = byId('weatherAccumulations');
-    if (!output || !panel) return;
+    const output = byId('accumulationCountdown');
+    if (!output) return;
     const remaining = (accumulationAdvisory?.expires || 0) - Date.now();
     const active = remaining > 0;
     output.hidden = !active;
-    panel.hidden = !active && byId('accumulationForecast').hidden;
     if (!active) {
       output.textContent = '';
       return;
@@ -491,19 +484,11 @@
     }
   }
   function renderAccumulations() {
-    const forecast = byId('accumulationForecast');
-    if (!forecast) return;
+    if (!byId('accumulationForecast')) return;
     const envelope = resource('grid'), p = envelope.status === 'unavailable' ? null : envelope.data?.properties;
     const snow = accumulationRows(p?.snowfallAmount), ice = accumulationRows(p?.iceAccumulation);
-    const grid = p ? { issued: date(p.updateTime) ?? date(envelope.sourceTimestamp), contents: JSON.stringify([snow, ice]) } : null;
-    if (clearedAccumulationGrid && envelope.status === 'live' && newerAccumulationGrid(grid, clearedAccumulationGrid)) {
-      clearedAccumulationGrid = null;
-    }
-    forecast.hidden = Boolean(clearedAccumulationGrid);
     const now = Date.now();
     const snowSummary = accumulationSummary(snow, now), iceSummary = accumulationSummary(ice, now);
-    displayedAccumulationGrid = !forecast.hidden && (snowSummary.intervals.length || iceSummary.intervals.length) ? grid : null;
-    byId('clearAccumulationForecast').hidden = !displayedAccumulationGrid;
     const status = byId('accumulationStatus');
     status.textContent = envelope.status === 'stale' ? 'The last reported forecast may be out of date.'
       : envelope.pending && !p ? 'Loading NWS grid intervals…' : '';
@@ -657,11 +642,6 @@
   function init() {
     if (initialized) return getState();
     initialized = true;
-    byId('clearAccumulationForecast')?.addEventListener('click', () => {
-      if (!displayedAccumulationGrid) return;
-      clearedAccumulationGrid = displayedAccumulationGrid;
-      renderAccumulations();
-    });
     if (typeof ResizeObserver === 'function') {
       const widths = new WeakMap(); let pending = false;
       const observer = new ResizeObserver((entries) => {

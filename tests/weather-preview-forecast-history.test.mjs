@@ -22,7 +22,7 @@ function fixture(initialNow = NOW) {
   const dom = new JSDOM('<!doctype html><section id="currentConditionsSection"><span id="liveTemperature"></span></section>'
     + '<div id="currentConditionsGraphs"></div><div id="hourlyForecast"><div id="hourlyForecastCards" style="column-gap:12px"></div>'
     + '<div id="hourlyForecastGraphs"></div></div><div id="extendedForecast"></div>'
-    + '<section id="weatherAccumulations"><button id="clearAccumulationForecast" hidden>Clear</button>'
+    + '<section id="weatherAccumulations">'
     + '<p id="accumulationCountdown" hidden></p><div id="accumulationForecast"><p id="accumulationStatus"></p>'
     + '<strong id="liveSnow"></strong><p id="liveSnowCoverage"></p><ul id="liveSnowIntervals"></ul>'
     + '<strong id="liveIce"></strong><p id="liveIceCoverage"></p><ul id="liveIceIntervals"></ul></div></section>', {
@@ -110,7 +110,7 @@ test('snow and ice preserve published interval amounts and separate known hours 
   } finally { f.close(); }
 });
 
-test('Clear dismisses only the displayed forecast revision until new NWS data arrives', () => {
+test('the forecast stays visible when the generated advisory is removed or expires', () => {
   const f = fixture();
   try {
     const snow = gridSeries('wmoUnit:mm', [valid(17, 25.4, 'PT2H')]);
@@ -120,24 +120,18 @@ test('Clear dismisses only the displayed forecast revision until new NWS data ar
     const signal = (detail) => f.window.dispatchEvent(new f.window.CustomEvent('cmpri-weather-snow-advisory', { detail }));
     signal({ expires: NOW + HOUR, sourceKey: 'advisory-a' });
     assert.equal(byId('accumulationCountdown').textContent, 'Advisory time remaining 01:00:00');
-    byId('clearAccumulationForecast').click();
-    assert.equal(byId('accumulationForecast').hidden, true);
-    assert.equal(byId('weatherAccumulations').hidden, false, 'the authoritative advisory remains visible');
     f.setNow(NOW + HOUR);
-    f.setGrid({ updateTime: iso(NOW), snowfallAmount: snow }, { receivedAt: iso(NOW + HOUR) });
     f.accumulations();
-    assert.equal(byId('weatherAccumulations').hidden, true);
+    assert.equal(byId('accumulationCountdown').hidden, true);
     assert.equal(byId('accumulationCountdown').textContent, '');
-    f.setGrid({ updateTime: iso(NOW - HOUR), snowfallAmount: gridSeries('wmoUnit:mm', [valid(17, 50.8, 'PT2H')]) });
-    f.accumulations();
-    assert.equal(byId('weatherAccumulations').hidden, true, 'an older issue cannot replace a dismissed grid');
-    f.setGrid({ updateTime: iso(NOW + HOUR), snowfallAmount: snow });
-    f.accumulations();
     assert.equal(byId('weatherAccumulations').hidden, false);
+    assert.equal(byId('accumulationForecast').hidden, false);
     assert.equal(byId('liveSnow').textContent, '1 in reported');
     signal({ expires: NOW + 2 * HOUR, sourceKey: 'advisory-b' });
     signal(null);
     assert.equal(byId('accumulationCountdown').hidden, true, 'removal ends the countdown immediately');
+    assert.equal(byId('accumulationForecast').hidden, false);
+    assert.equal(byId('liveSnow').textContent, '1 in reported');
   } finally { f.close(); }
 });
 

@@ -1313,7 +1313,11 @@
     if ($('frameRange')) {
       const input = $('frameRange'); input.max = Math.max(0, count - 1); input.value = state.frame;
       input.setAttribute('aria-valuetext', 'Scan ' + (state.frame + 1) + ' of ' + count + '; ' + ready + ' scans ready. ' + scanTime());
-      input.title = ready + ' of ' + count + ' observed scans ready';
+      input.title = ready + ' of ' + count + ' observed scans ready. White segments are ready.';
+      input.style.backgroundImage = count ? 'linear-gradient(to right,' + progress.map((frame, index) => {
+        const color = frame.status === 'ready' ? '#fff' : '#000';
+        return color + ' ' + index / count * 100 + '%,' + color + ' ' + (index + 1) / count * 100 + '%';
+      }).join(',') + ')' : '';
     }
     if ($('scanTime')) $('scanTime').textContent = scanTime();
     if ($('loopLabel')) $('loopLabel').textContent = count ? 'Observed loop · ' + availableWindowMinutes() + ' min available / ' + state.loopMinutes + ' min requested' : '';
@@ -1481,8 +1485,7 @@
     if (!bar || typeof ResizeObserver !== 'function') return;
     const first = sliders.querySelector('[for="mapOpacity"] .cmpri-map-slider-title');
     const last = sliders.querySelector('[for="loopLength"] .cmpri-map-slider-title');
-    const play = bar.querySelector('#playLoop');
-    if (!first || !last || !play) return;
+    if (!first || !last) return;
     const range = document.createRange();
     const measure = () => {
       const bounds = sliders.getBoundingClientRect();
@@ -1491,10 +1494,8 @@
       const left = range.getClientRects()[0]?.left ?? bounds.left;
       range.selectNodeContents(last);
       const right = Array.from(range.getClientRects()).at(-1)?.right ?? bounds.right;
-      const start = Math.max(0, left - bounds.left);
-      bar.style.setProperty('--timeline-start', start + 'px');
+      bar.style.setProperty('--timeline-start', Math.max(0, left - bounds.left) + 'px');
       bar.style.setProperty('--timeline-end', Math.max(0, bounds.right - right) + 'px');
-      bar.toggleAttribute('data-stacked', start < play.getBoundingClientRect().width + 4);
     };
     const observer = new ResizeObserver(measure);
     [sliders, first, last].forEach((element) => observer.observe(element));
