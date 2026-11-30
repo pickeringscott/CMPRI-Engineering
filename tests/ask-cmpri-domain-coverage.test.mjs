@@ -125,7 +125,7 @@ test("all Weather and Airport operations execute their native handler and return
   assert.equal(f.state.authorizations.length, paths.length, "Every Weather-modal source lookup verifies the current account");
 });
 
-test("Weather-modal data follows the existing role admission before any public source handler runs", async () => {
+test("Weather-modal data follows Weather access before any public source handler runs", async () => {
   const paths = [
     ["weather.read", "/api/weather-preview"], ["weather.map", "/api/weather-preview/map"],
     ["weather.basemap", "/api/weather-preview/basemap"], ["weather.wms", "/api/weather-preview/wms"],
@@ -140,7 +140,7 @@ test("Weather-modal data follows the existing role admission before any public s
   for (const [role, allowed] of [
     ["chief_engineer", true], ["system_admin", true], ["senior_management", true],
     ["manager", true], ["technician", true], ["front_desk", true], ["housekeeping", true],
-    ["assistant_manager", false], ["front_desk_manager", false], ["unknown", false],
+    ["assistant_manager", true], ["front_desk_manager", true], ["unknown", false],
   ]) {
     f.state.auth = { ok: true, mcp: false, principal: { ...principal, profile: { ...principal.profile, role } } };
     for (const [operation] of paths) {
@@ -152,7 +152,7 @@ test("Weather-modal data follows the existing role admission before any public s
     }
   }
   assert.equal(f.state.authorizations.length, paths.length * 10);
-  f.state.auth = { ok: true, mcp: false, principal: { ...principal, profile: { ...principal.profile, role: "assistant_manager", secondary_roles: ["technician"] } } };
+  f.state.auth = { ok: true, mcp: false, principal: { ...principal, profile: { ...principal.profile, role: "unknown", secondary_roles: ["technician"] } } };
   assert.equal((await f.read({ operation: "weather.read" })).ok, true, "Existing permitted secondary roles are retained");
   for (const auth of [{ ok: false, reason: "profile-inactive" }, { ok: false, reason: "verify-failed" }, { ok: true, mcp: true, principal }]) {
     f.state.auth = auth;
