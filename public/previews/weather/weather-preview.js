@@ -4,6 +4,7 @@
   const byId = (id) => document.getElementById(id);
   const query = new URLSearchParams(location.search);
   const embedded = query.get('embedded') === '1' && window.parent !== window;
+  const modalToken = query.get('modalToken');
   if (embedded) {
     document.documentElement.classList.add('cmpri-weather-embedded');
     byId('weatherWindow').removeAttribute('role');
@@ -72,6 +73,7 @@
     if (!embedded) byId('closeWeather').focus();
   }
   function close(notifyParent = true) {
+    if (!opened) return;
     window.notificationPreview?.closeSafety?.();
     map.close();
     window.nwsLiveView.close();
@@ -84,7 +86,7 @@
     byId('weatherLauncher').dataset.open = 'false';
     lifecycle();
     returnFocus?.focus();
-    if (embedded && notifyParent) window.parent.postMessage({ type: 'cmpri-modal-close', modalToken: query.get('modalToken') }, location.origin);
+    if (embedded && notifyParent) window.parent.postMessage({ type: 'cmpri-modal-close', modalToken }, location.origin);
   }
   byId('weatherLauncher').addEventListener('click', () => opened ? close() : open());
   byId('openWeather').addEventListener('click', open);
@@ -97,7 +99,7 @@
   });
   window.addEventListener('message', (event) => {
     if (!embedded || event.origin !== location.origin || event.source !== window.parent
-      || event.data?.modalToken !== query.get('modalToken') || event.data?.type !== 'cmpri-weather-view-state') return;
+      || event.data?.modalToken !== modalToken || event.data?.type !== 'cmpri-weather-view-state') return;
     if (event.data.visible === true) open();
     else close(false);
   });
@@ -126,5 +128,10 @@
   modeTiles();
   window.weatherPreview = { open, close, setTab, layer: map.selectLayer,
     getState: () => ({ ...map.getState(), opened, activeTab, airport: airport?.getState(), astronomy: window.cmpriWeatherAstronomyFeed?.getState(), databaseCalls: 0, pushes: 0 }) };
-  if (embedded || query.get('weather') === 'open') open();
+  // A cached frame might finish initializing after the dashboard closed it.
+  if (embedded && modalToken && query.get('weatherViewState') === 'parent') {
+    window.parent.postMessage({ type: 'cmpri-weather-view-ready', modalToken }, location.origin);
+  } else if (embedded || query.get('weather') === 'open') {
+    open();
+  }
 })();

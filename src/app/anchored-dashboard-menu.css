@@ -58,8 +58,12 @@ header.cmpri-dashboard-titlebar:has(~ [data-weather-desktop-bulletin-host] [data
   pointer-events: none;
 }
 
-/* The advisory shares the tab line. Let the native menu reserve its open
-   action rows in flow so every panel ends before the scrolling message. */
+/* Keep the advisory heading on the tab line and its expiry below it. The
+   native menu and advisory both reserve space above the scrolling message. */
+header.cmpri-dashboard-titlebar:has(> .cmpri-dashboard-menu-rail > [data-weather-advisory-heading-host]:not(:empty)) {
+  border-block-end-width: 0;
+}
+
 .cmpri-dashboard-menu-rail > [data-weather-advisory-heading-host] {
   display: contents;
 }
@@ -67,7 +71,7 @@ header.cmpri-dashboard-titlebar:has(~ [data-weather-desktop-bulletin-host] [data
 .cmpri-dashboard-menu-rail:has(> [data-weather-advisory-heading-host]:not(:empty)) {
   --cmpri-active-weather-ticker-depth: 0px;
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: start;
   column-gap: clamp(3px, 1vw, 12px);
   block-size: auto;

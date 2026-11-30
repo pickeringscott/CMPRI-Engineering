@@ -1,3 +1,5 @@
+import type { WeatherOfficialAdvisory } from "./manual-alert";
+
 export const NWS_WEATHER_API = "https://api.weather.gov";
 const PROPERTY_WEATHER_POINT = "40.138080,-88.251416";
 const ALERT_SOURCE = `${NWS_WEATHER_API}/alerts/active?point=${PROPERTY_WEATHER_POINT}`;
@@ -71,9 +73,22 @@ function endTimes(properties: Record<string, unknown>) {
 }
 
 /** A positive result lasts until the last verified active bulletin ends. */
-export function propertyWeatherAlertStatus(data: unknown, now: number): { known: boolean; activeUntil: number } {
+export type PropertyOfficialBulletin = {
+  id: string;
+  issued: number;
+  expires: number;
+  event: string;
+  text: string;
+  severity: WeatherOfficialAdvisory["severity"];
+};
+
+function originalText(value: unknown) {
+  return typeof value === "string" && value.trim() ? value : "";
+}
+
+export function propertyWeatherAlertStatus(data: unknown, now: number): { known: boolean; activeUntil: number; bulletins: PropertyOfficialBulletin[] } {
   const features = record(data)?.features;
-  if (!Array.isArray(features)) return { known: false, activeUntil: 0 };
+  if (!Array.isArray(features)) return { known: false, activeUntil: 0, bulletins: [] };
   const canceled = new Set<string>();
   for (const feature of features) {
     const properties = record(record(feature)?.properties);
@@ -82,6 +97,7 @@ export function propertyWeatherAlertStatus(data: unknown, now: number): { known:
 
   let known = true;
   let activeUntil = 0;
+  const bulletins = new Map<string, PropertyOfficialBulletin>();
   for (const entry of features) {
     const feature = record(entry);
     const properties = record(feature?.properties);
@@ -91,10 +107,21 @@ export function propertyWeatherAlertStatus(data: unknown, now: number): { known:
     if (effective !== null && effective > now) continue;
     const times = endTimes(properties);
     if (!times.length) { known = false; continue; }
-    const finish = Math.min(...times);
-    if (finish > now) activeUntil = Math.max(finish, activeUntil);
+    const expires = Math.min(...times);
+    if (expires <= now) continue;
+    activeUntil = Math.max(expires, activeUntil);
+    const event = originalText(properties.event);
+    const level = /\b(advisory|watch|warning)$/i.exec(event.trim())?.[1].toLowerCase();
+    if (level !== "advisory" && level !== "watch" && level !== "warning") continue;
+    const issued = alertTime(properties.sent) ?? effective ?? 0;
+    const description = originalText(properties.description) || originalText(properties.headline) || event;
+    const instruction = originalText(properties.instruction);
+    const text = instruction ? `${description}\n\n${instruction}` : description;
+    const id = identities(feature, properties)[0] ?? `${event}:${issued}:${expires}`;
+    const prior = bulletins.get(id);
+    if (!prior || prior.issued <= issued) bulletins.set(id, { id, issued, expires, event, text, severity: level });
   }
-  return { known: known || activeUntil > now, activeUntil };
+  return { known: known || activeUntil > now, activeUntil, bulletins: [...bulletins.values()] };
 }
 
 /** Replay the bounded point archive after a gap in live reads. Null means the gap could not be verified. */

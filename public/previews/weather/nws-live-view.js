@@ -19,6 +19,7 @@
   const SOURCES = { history: 'https://api.weather.gov/stations/KCMI/observations', observation: 'https://api.weather.gov/stations/KCMI/observations/latest', alerts: 'https://api.weather.gov/alerts/active?point=40.138080,-88.251416', points: 'https://api.weather.gov/points/40.1381,-88.2514' };
   const CACHE_TTL = 5 * 60000;
   const fetchedParts = new Map(), observedReports = new Map(), forecastHours = new Map();
+  let accumulationAdvisory = null, accumulationCountdownTimer = null;
   let observedExtremes = null;
   let astronomyDecoration = null;
   let requests = 0, checkedAt = null, resources = {}, lastError = '', loading = false;
@@ -405,27 +406,96 @@
       renderDailyGraphs(day, graphs);
     }
   }
-  function accumulation(series, now) {
-    if (!series || !Array.isArray(series.values)) return { text: 'Unavailable · NWS accumulation field not supplied' };
+  function accumulationRows(series) {
+    if (!Array.isArray(series?.values)) return [];
+    return series.values.flatMap((row) => {
+      const span = interval(row?.validTime);
+      if (!span || !finite(new Date(span.end).getTime())) return [];
+      const amount = quantity({ value: row.value, unitCode: series.uom || series.unitCode }, 'accumulation');
+      return [{ ...span, inches: finite(amount) && amount >= 0 ? amount : null }];
+    }).sort((a, b) => a.start - b.start || a.end - b.end);
+  }
+  function accumulationSummary(rows, now) {
     const windowEnd = now + 24 * HOUR;
-    const rows = series.values.map((row) => ({ ...interval(row.validTime), value: quantity({ value: row.value, unitCode: series.uom }, 'accumulation') }))
-      .filter((row) => finite(row.start) && finite(row.end) && row.value !== null && row.value >= 0 && row.start >= now && row.end <= windowEnd)
-      .sort((a, b) => a.start - b.start);
-    if (!rows.length) return { text: 'Unavailable · no complete provided accumulation intervals inside the next 24 hours' };
-    if (rows.some((row, i) => i > 0 && row.start < rows[i - 1].end)) return { text: 'Unavailable · overlapping NWS accumulation intervals cannot be safely totaled' };
-    const coverage = rows.reduce((sum, row) => sum + row.end - row.start, 0);
-    const total = rows.reduce((sum, row) => sum + row.value, 0);
-    const partial = coverage < 24 * HOUR - 1000;
-    return { text: (total > 0 && total < .01 ? '<0.01' : round(total, 2)) + ' in · ' + (partial ? 'PARTIAL coverage: ' + round(coverage / HOUR, 1) + ' of 24 hours; remaining time unknown' : 'provided 24-hour coverage'),
-      span: stamp(rows[0].start) + ' → ' + stamp(rows[rows.length - 1].end), intervals: rows.length };
+    const intervals = rows.filter((row) => row.start < windowEnd && row.end > now);
+    const available = intervals.filter((row) => row.inches !== null);
+    let coveredThrough = now, covered = 0;
+    for (const row of available) {
+      const end = Math.min(row.end, windowEnd);
+      if (end <= coveredThrough) continue;
+      covered += end - Math.max(row.start, coveredThrough);
+      coveredThrough = end;
+    }
+    // Whole published amounts cannot be prorated or added across overlapping intervals.
+    const canTotal = available.length && available.every((row, i) =>
+      row.start >= now && row.end <= windowEnd && (i === 0 || row.start >= available[i - 1].end));
+    const total = canTotal ? available.reduce((sum, row) => sum + row.inches, 0) : null;
+    return { intervals, covered, total };
+  }
+  function hoursLabel(duration) {
+    const hours = duration / HOUR, value = hours > 0 && hours < .1 ? '<0.1' : round(hours, 1);
+    return value + (value === '1' ? ' hour' : ' hours');
+  }
+  function inchesLabel(inches) {
+    return (inches > 0 && inches < .01 ? '<0.01' : round(inches, 2)) + ' in';
+  }
+  function accumulationTime(time, fields) {
+    const result = node('time', clock ? clock.format(time, fields) : stamp(time));
+    result.dateTime = new Date(time).toISOString();
+    return result;
+  }
+  function renderAccumulationKind(id, { intervals, covered, total }) {
+    const summary = byId(id), list = byId(id + 'Intervals');
+    if (!summary || !list) return;
+    summary.hidden = covered > 0 && total === null;
+    summary.textContent = covered === 0 ? 'Unavailable' : total === null ? '' : inchesLabel(total) + ' reported';
+    text(id + 'Coverage', 'Available for ' + hoursLabel(covered) + ' · ' + hoursLabel(24 * HOUR - covered) + ' unknown');
+    list.hidden = !intervals.length;
+    list.replaceChildren(...intervals.map(({ start, end, inches }) => {
+      const row = node('li', undefined, 'accumulation-interval');
+      const range = node('span');
+      const sameDay = clock?.dayKey(start) === clock?.dayKey(end);
+      const sameZone = clock?.parts(start)?.timeZoneName === clock?.parts(end)?.timeZoneName;
+      const dateFields = { month: 'short', day: 'numeric' };
+      range.append(accumulationTime(start, { ...dateFields, ...(sameZone ? {} : { timeZoneName: 'short' }) }), ' – ',
+        accumulationTime(end, { ...(sameDay ? {} : dateFields), timeZoneName: 'short' }));
+      row.append(range, node('strong', inches === null ? 'Unavailable' : inchesLabel(inches), 'accumulation-amount'));
+      return row;
+    }));
+  }
+  function renderAccumulationCountdown() {
+    if (accumulationCountdownTimer !== null) clearTimeout(accumulationCountdownTimer);
+    accumulationCountdownTimer = null;
+    const output = byId('accumulationCountdown');
+    if (!output) return;
+    const remaining = (accumulationAdvisory?.expires || 0) - Date.now();
+    const active = remaining > 0;
+    output.hidden = !active;
+    if (!active) {
+      output.textContent = '';
+      return;
+    }
+    const seconds = Math.ceil(remaining / 1000);
+    const clockText = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map((value) => String(value).padStart(2, '0')).join(':');
+    output.textContent = 'Advisory time remaining ' + clockText;
+    if (opened && !document.hidden) {
+      accumulationCountdownTimer = setTimeout(renderAccumulationCountdown, Math.min(1000, remaining));
+    }
   }
   function renderAccumulations() {
-    const envelope = resource('grid'), p = envelope.data?.properties;
+    if (!byId('accumulationForecast')) return;
+    const envelope = resource('grid'), p = envelope.status === 'unavailable' ? null : envelope.data?.properties;
+    const snow = accumulationRows(p?.snowfallAmount), ice = accumulationRows(p?.iceAccumulation);
     const now = Date.now();
-    const snow = envelope.status === 'unavailable' ? { text: 'Unavailable' } : accumulation(p?.snowfallAmount, now);
-    const ice = envelope.status === 'unavailable' ? { text: 'Unavailable' } : accumulation(p?.iceAccumulation, now);
-    text('liveSnow', (envelope.status === 'stale' ? 'STALE · ' : '') + snow.text);
-    text('liveIce', (envelope.status === 'stale' ? 'STALE · ' : '') + ice.text);
+    const snowSummary = accumulationSummary(snow, now), iceSummary = accumulationSummary(ice, now);
+    const status = byId('accumulationStatus');
+    status.textContent = envelope.status === 'stale' ? 'The last reported forecast may be out of date.'
+      : envelope.pending && !p ? 'Loading NWS grid intervals…' : '';
+    status.hidden = !status.textContent;
+    renderAccumulationKind('liveSnow', snowSummary);
+    renderAccumulationKind('liveIce', iceSummary);
+    renderAccumulationCountdown();
   }
   function alertId(value) {
     if (typeof value !== 'string') return '';
@@ -597,10 +667,21 @@
     opened = false; generation += 1; abortReads(); loading = false;
     if (alertExpiryTimer !== null) clearTimeout(alertExpiryTimer);
     alertExpiryTimer = null;
+    if (accumulationCountdownTimer !== null) clearTimeout(accumulationCountdownTimer);
+    accumulationCountdownTimer = null;
     astronomyDecoration?.close();
     return getState();
   }
   window.addEventListener('cmpri-weather-astronomy', () => { if (opened) decorateAstronomy(); });
+  window.addEventListener('cmpri-weather-snow-advisory', (event) => {
+    const detail = event.detail;
+    const next = finite(detail?.expires) && typeof detail.sourceKey === 'string' && detail.sourceKey
+      ? { expires: detail.expires, sourceKey: detail.sourceKey } : null;
+    if (next?.sourceKey === accumulationAdvisory?.sourceKey && next?.expires === accumulationAdvisory?.expires) return;
+    accumulationAdvisory = next;
+    renderAccumulationCountdown();
+  });
+  document.addEventListener('visibilitychange', renderAccumulationCountdown);
   window.cmpriTimeFormat?.subscribe(() => {
     if (!initialized) return;
     text('liveObservationTime', 'As of: ' + stamp(resource('observation').data?.properties?.timestamp) + ' · Willard (KCMI)');

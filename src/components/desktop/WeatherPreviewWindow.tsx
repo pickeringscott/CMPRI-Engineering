@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import DesktopWindow from "@/components/desktop/DesktopWindow";
 import DesktopFrame from "@/components/desktop/DesktopFrame";
@@ -75,6 +75,7 @@ export default function WeatherPreviewWindow(props: Props) {
   const frameSrc = useMemo(() => {
     const url = new URL(props.src, "https://cmpri.invalid");
     url.searchParams.set("timeFormat", initialTimeFormat);
+    url.searchParams.set("weatherViewState", "parent");
     return url.pathname + url.search + url.hash;
   }, [props.src, initialTimeFormat]);
   const central = useMemo(() => new Intl.DateTimeFormat("en-US", {
@@ -109,6 +110,11 @@ export default function WeatherPreviewWindow(props: Props) {
   const send = useCallback((type: string, extra: Record<string, unknown> = {}) => {
     frameRef.current?.contentWindow?.postMessage({ type, modalToken: token, ...extra }, window.location.origin);
   }, [token]);
+  const sendEditorState = useCallback(() => {
+    const { alert, official, preview } = manualActions.current;
+    send("cmpri-weather-manual-alert-access", { allowed: manualAccess.current, official,
+      snow: alert?.source === "snow-ice" ? alert : null, wallpaper: Boolean(preview?.override || alert?.override) });
+  }, [send]);
   const openDetails = useCallback((key: string) => {
     const value = snapshot.current.alerts.find(item => item.key === key) || snapshot.current.notifications.find(item => item.key === key);
     if (!value) return;
@@ -149,12 +155,12 @@ export default function WeatherPreviewWindow(props: Props) {
         frame.contentWindow?.postMessage({ type: "cmpri-time-format-updated", timeFormat: timeFormatRef.current }, window.location.origin);
         frame.contentWindow?.postMessage({ type: "cmpri-weather-view-state", visible: visibleRef.current, modalToken: token }, window.location.origin);
         frame.contentWindow?.postMessage({ type: "cmpri-weather-safety-request-state", modalToken: token }, window.location.origin);
-        frame.contentWindow?.postMessage({ type: "cmpri-weather-manual-alert-access", allowed: manualAccess.current, modalToken: token }, window.location.origin);
+        sendEditorState();
       };
       frame.addEventListener("load", request);
       frameCleanup.current = () => frame.removeEventListener("load", request);
     }
-  }, [token]);
+  }, [token, sendEditorState]);
 
   useEffect(() => {
     timeFormatRef.current = timeFormat;
@@ -163,10 +169,10 @@ export default function WeatherPreviewWindow(props: Props) {
 
   useEffect(() => {
     manualAccess.current = manualAllowed;
-    send("cmpri-weather-manual-alert-access", { allowed: manualAllowed });
-  }, [manualAllowed, send]);
+    sendEditorState();
+  }, [manualAllowed, manualAlerts.alert, manualAlerts.official, manualAlerts.preview, sendEditorState]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     visibleRef.current = props.visible;
     send("cmpri-weather-view-state", { visible: props.visible });
   }, [props.visible, send]);
@@ -182,15 +188,20 @@ export default function WeatherPreviewWindow(props: Props) {
       if (window.matchMedia("(max-width: 700px)").matches) returnToDesktop.current();
     };
     async function submitManual(mode: unknown, payload: unknown) {
-      if (!manualAccess.current || !visibleRef.current || (mode !== "preview" && mode !== "publish" && mode !== "delete")) return;
-      const alert = mode === "delete" ? null : parseWeatherManualAlert(payload);
-      if (mode !== "delete" && !alert) {
+      if (!manualAccess.current || !visibleRef.current || (mode !== "preview" && mode !== "publish" && mode !== "delete" && mode !== "remove-wallpaper")) return;
+      const editing = mode === "preview" || mode === "publish";
+      const data = editing ? object(payload) : null;
+      const official = data?.kind === "nws-addition" && typeof data.key === "string" && typeof data.addition === "string"
+        && data.key.length <= 100 && data.addition.length <= 2000 ? { key: data.key, addition: data.addition } : null;
+      const alert = editing && !official ? parseWeatherManualAlert(payload) : null;
+      if (editing && !alert && !official) {
         manualResult(false, "Review the alert settings and choose a future expiration.", mode === "publish" ? false : undefined);
         return;
       }
-      if (mode === "preview" && alert) {
+      if (mode === "preview") {
         try {
-          manualActions.current.showPreview(alert);
+          if (official) manualActions.current.showOfficialPreview(official.key, official.addition);
+          else if (alert) manualActions.current.showPreview(alert);
           manualResult(true, "Private weather preview updated.");
           closeMobile();
         } catch (error) {
@@ -202,11 +213,16 @@ export default function WeatherPreviewWindow(props: Props) {
       manualMutation.current = true;
       try {
         if (mode === "delete") {
+          const wasOfficial = Boolean(manualActions.current.official);
           await manualActions.current.deleteAlert();
-          manualResult(true, "Weather alert deleted.", false);
-        } else if (alert) {
-          await manualActions.current.publish(alert);
-          manualResult(true, "Weather alert published.", false);
+          manualResult(true, wasOfficial ? "Property additions cleared. The NWS alert is still active." : "Weather alert deleted.", false);
+        } else if (mode === "remove-wallpaper") {
+          await manualActions.current.removeWallpaper();
+          manualResult(true, "Radar wallpaper removed.", false);
+        } else {
+          if (official) await manualActions.current.publishOfficial(official.key, official.addition);
+          else if (alert) await manualActions.current.publish(alert);
+          manualResult(true, official ? "Property additions published." : "Weather alert published.", false);
           closeMobile();
         }
       } catch (error) {
@@ -218,8 +234,12 @@ export default function WeatherPreviewWindow(props: Props) {
     function receive(event: MessageEvent) {
       const data = object(event.data), frame = frameRef.current;
       if (!data || !frame || !token || event.origin !== window.location.origin || event.source !== frame.contentWindow || data.modalToken !== token) return;
+      if (data.type === "cmpri-weather-view-ready") {
+        send("cmpri-weather-view-state", { visible: visibleRef.current });
+        return;
+      }
       if (data.type === "cmpri-weather-manual-alert-request-access") {
-        send("cmpri-weather-manual-alert-access", { allowed: manualAccess.current });
+        sendEditorState();
       } else if (data.type === "cmpri-weather-manual-alert-submit") {
         void submitManual(data.mode, data.payload);
       } else if (data.type === "cmpri-weather-safety-state") {
@@ -247,7 +267,7 @@ export default function WeatherPreviewWindow(props: Props) {
     window.addEventListener("message", receive);
     send("cmpri-weather-safety-request-state");
     return () => { window.removeEventListener("message", receive); frameCleanup.current?.(); stopWeatherWarningSound(); };
-  }, [token, send, openDetails, closeDetails, playWarning]);
+  }, [token, send, sendEditorState, openDetails, closeDetails, playWarning]);
 
   useEffect(() => {
     const dialog = dialogRef.current;

@@ -21,7 +21,11 @@ const valid = (hour, value, duration = 'PT1H', start = DAY) => ({ validTime: iso
 function fixture(initialNow = NOW) {
   const dom = new JSDOM('<!doctype html><section id="currentConditionsSection"><span id="liveTemperature"></span></section>'
     + '<div id="currentConditionsGraphs"></div><div id="hourlyForecast"><div id="hourlyForecastCards" style="column-gap:12px"></div>'
-    + '<div id="hourlyForecastGraphs"></div></div><div id="extendedForecast"></div>', {
+    + '<div id="hourlyForecastGraphs"></div></div><div id="extendedForecast"></div>'
+    + '<section id="weatherAccumulations">'
+    + '<p id="accumulationCountdown" hidden></p><div id="accumulationForecast"><p id="accumulationStatus"></p>'
+    + '<strong id="liveSnow"></strong><p id="liveSnowCoverage"></p><ul id="liveSnowIntervals"></ul>'
+    + '<strong id="liveIce"></strong><p id="liveIceCoverage"></p><ul id="liveIceIntervals"></ul></div></section>', {
     url: 'https://preview.example/previews/cmpri-weather-preview.html?clock=24', runScripts: 'outside-only',
   });
   const { window } = dom;
@@ -53,7 +57,8 @@ function fixture(initialNow = NOW) {
     raw: providedHourlyPeriods,
     current: renderCurrentDial,
     cards() { renderForecast('hourly', 'hourlyForecastCards', true); },
-    daily: renderDailyForecast
+    daily: renderDailyForecast,
+    accumulations: renderAccumulations
   };
 ${seam}`));
   const probe = window.forecastHistoryProbe;
@@ -64,7 +69,7 @@ ${seam}`));
     setGrid(properties, extra) { probe.set('grid', envelope({ properties }, extra)); },
     set(name, data, extra) { probe.set(name, envelope(data, extra)); },
     timeline: () => plain(probe.timeline()), days: () => plain(probe.days()),
-    current: () => probe.current(), cards: () => probe.cards(), daily: () => probe.daily(),
+    current: () => probe.current(), cards: () => probe.cards(), daily: () => probe.daily(), accumulations: () => probe.accumulations(),
     raw: () => plain(probe.raw()), state: () => plain(window.nwsLiveView.getState()),
     close() {
       window.nwsLiveView.close();
@@ -79,6 +84,56 @@ ${seam}`));
 }
 const at = (periods, hour, start = DAY) => periods.find(period => Date.parse(period.startTime) <= start + hour * HOUR && Date.parse(period.endTime) > start + hour * HOUR);
 
+test('snow and ice preserve published interval amounts and separate known hours from unknown hours', () => {
+  const f = fixture();
+  try {
+    f.setGrid({
+      snowfallAmount: gridSeries('wmoUnit:mm', [
+        valid(11, 25.4, 'PT3H'), valid(13, 2.54, 'PT3H'), valid(16, 0, 'PT2H'), valid(20, null, 'PT2H'),
+        valid(35.5, 12.7, 'PT3H'), valid(37, 25.4),
+      ]),
+      iceAccumulation: gridSeries('wmoUnit:mm', [valid(22, null, 'PT2H')]),
+    });
+    f.accumulations();
+    const doc = f.window.document;
+    const snow = Array.from(doc.querySelectorAll('#liveSnowIntervals li'));
+    assert.deepEqual(snow.map(row => row.querySelector('strong').textContent), ['1 in', '0.1 in', '0 in', 'Unavailable', '0.5 in']);
+    const times = row => Array.from(row.querySelectorAll('time')).map(time => time.dateTime);
+    assert.deepEqual(times(snow[0]), [iso(DAY + 11 * HOUR), iso(DAY + 14 * HOUR)]);
+    assert.deepEqual(times(snow[4]), [iso(DAY + 35.5 * HOUR), iso(DAY + 38.5 * HOUR)]);
+    assert.match(snow[0].textContent, /Nov 20.*11:00.*14:00 CST/);
+    assert.equal(doc.getElementById('liveSnowCoverage').textContent, 'Available for 6.5 hours · 17.5 hours unknown');
+    assert.equal(doc.getElementById('liveSnow').hidden, true, 'overlapping and clipped amounts cannot establish a total');
+    assert.equal(doc.getElementById('liveIce').textContent, 'Unavailable');
+    assert.equal(doc.getElementById('liveIceCoverage').textContent, 'Available for 0 hours · 24 hours unknown');
+    assert.equal(doc.getElementById('accumulationCountdown').hidden, true, 'the grid window alone starts no countdown');
+  } finally { f.close(); }
+});
+
+test('the forecast stays visible when the generated advisory is removed or expires', () => {
+  const f = fixture();
+  try {
+    const snow = gridSeries('wmoUnit:mm', [valid(17, 25.4, 'PT2H')]);
+    f.setGrid({ updateTime: iso(NOW), snowfallAmount: snow });
+    f.window.nwsLiveView.init();
+    const byId = (id) => f.window.document.getElementById(id);
+    const signal = (detail) => f.window.dispatchEvent(new f.window.CustomEvent('cmpri-weather-snow-advisory', { detail }));
+    signal({ expires: NOW + HOUR, sourceKey: 'advisory-a' });
+    assert.equal(byId('accumulationCountdown').textContent, 'Advisory time remaining 01:00:00');
+    f.setNow(NOW + HOUR);
+    f.accumulations();
+    assert.equal(byId('accumulationCountdown').hidden, true);
+    assert.equal(byId('accumulationCountdown').textContent, '');
+    assert.equal(byId('weatherAccumulations').hidden, false);
+    assert.equal(byId('accumulationForecast').hidden, false);
+    assert.equal(byId('liveSnow').textContent, '1 in reported');
+    signal({ expires: NOW + 2 * HOUR, sourceKey: 'advisory-b' });
+    signal(null);
+    assert.equal(byId('accumulationCountdown').hidden, true, 'removal ends the countdown immediately');
+    assert.equal(byId('accumulationForecast').hidden, false);
+    assert.equal(byId('liveSnow').textContent, '1 in reported');
+  } finally { f.close(); }
+});
 
 test('Current preserves forecast intervals while past observed gap fill retains separate provenance', () => {
   const f = fixture();

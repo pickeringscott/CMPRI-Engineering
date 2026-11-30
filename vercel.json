@@ -5,6 +5,11 @@
       "codex/notepad-approved-html": false
     }
   },
+  "functions": {
+    "src/app/api/weather-preview/manual-alert/route.ts": {
+      "regions": ["iad1"]
+    }
+  },
   "crons": [
     {
       "path": "/api/integrations/drive-po/maintenance",
