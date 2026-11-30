@@ -3,7 +3,8 @@ import test from 'node:test';
 import { loadTs } from './helpers/load-ts.mjs';
 
 const NOW = Date.parse('2026-11-26T18:00:00Z');
-const PREVIEW_BRANCH = 'codex/weather-alert-radar-review';
+const PREVIEW_ENV = {VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_URL: 'cmpri-preview.vercel.app', VERCEL_GIT_COMMIT_REF: 'feature-branch'};
+const PRODUCTION_ENV = {VERCEL: '1', VERCEL_ENV: 'production', VERCEL_URL: 'cmpri-production.vercel.app', VERCEL_GIT_COMMIT_REF: 'main'};
 const FIXTURE_ROLES = ['chief_engineer', 'system_admin', 'engineer', 'tech', 'front_desk', 'manager', 'housekeeping'];
 const roles = loadTs('src/lib/server/roles.ts');
 const issuer = (end = 120_000, modifications = {}) => ({id: 'urn:nws:test', properties: {
@@ -16,7 +17,7 @@ const advisory = (text = 'Icy sidewalks') => ({severity: 'watch', custom: true, 
 function fixture(options = {}) {
   const current = options.current ?? {time: NOW, features: [], outage: false, pauses: []};
   const shared = options.shared ?? new Map();
-  const env = options.env ?? {VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: PREVIEW_BRANCH};
+  const env = options.env ?? PREVIEW_ENV;
   const Clock = class extends Date { static now() { return current.time; } };
   const requests = [];
   const authReads = [];
@@ -47,7 +48,7 @@ function fixture(options = {}) {
     }},
     '@/lib/server/roles': roles,
     '@/lib/weather/manual-alert': loadTs('src/lib/weather/manual-alert.ts', {}, globals),
-    '@/lib/weather/manual-alert-preview': loadTs('src/lib/weather/manual-alert-preview.ts', {}, globals),
+    '@/lib/weather/manual-alert-environment': loadTs('src/lib/weather/manual-alert-environment.ts', {}, globals),
     '@/lib/weather/property-alerts': loadTs('src/lib/weather/property-alerts.ts', {}, globals),
     'node:timers/promises': {setTimeout: async ms => {
       current.time += ms;
@@ -61,21 +62,37 @@ function fixture(options = {}) {
   return { send, current, shared, requests, authReads, cacheReads };
 }
 
-test('delivery is scoped to that Vercel preview and authenticates browser sessions before cache or feed reads', async () => {
-  for (const env of [{}, {VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_REF: PREVIEW_BRANCH},
-    {VERCEL_ENV: 'preview', VERCEL: '1'}, {VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'another-branch'}]) {
+test('delivery in production and preview authenticates browser sessions before cache or feed reads', async () => {
+  for (const env of [{}, {VERCEL_ENV: 'development'}, {VERCEL_ENV: 'preview', VERCEL: '1'}]) {
     const f = fixture({env});
     assert.equal((await f.send('GET', 'chief_engineer')).status, 404);
     assert.equal((await f.send('POST', 'system_admin', advisory())).status, 404);
     assert.equal((await f.send('DELETE', 'chief_engineer')).status, 404);
     assert.equal(f.authReads.length + f.cacheReads.length + f.requests.length, 0);
   }
-  const f = fixture();
-  assert.equal((await f.send('GET')).status, 401);
-  assert.equal((await f.send('POST', 'cmpri_mcp_fixture', advisory())).status, 401);
-  assert.equal((await f.send('POST', 'engineer', advisory())).status, 403);
-  assert.equal((await f.send('DELETE', 'manager')).status, 403);
-  assert.equal(f.cacheReads.length + f.requests.length, 0);
+  for (const env of [PREVIEW_ENV, PRODUCTION_ENV, {VERCEL_ENV: 'preview'}]) {
+    const f = fixture({env});
+    assert.equal((await f.send('GET')).status, 401);
+    assert.equal((await f.send('POST', 'cmpri_mcp_fixture', advisory())).status, 401);
+    assert.equal((await f.send('POST', 'engineer', advisory())).status, 403);
+    assert.equal((await f.send('DELETE', 'manager')).status, 403);
+    assert.equal(f.cacheReads.length + f.requests.length, 0);
+  }
+});
+
+test('production and independent previews keep advisories separate', async () => {
+  const preview = fixture();
+  const production = fixture({env: PRODUCTION_ENV, shared: preview.shared});
+  const anotherPreview = fixture({env: {...PREVIEW_ENV, VERCEL_URL: 'cmpri-other-preview.vercel.app'}, shared: preview.shared});
+  const nextProduction = fixture({env: {...PRODUCTION_ENV, VERCEL_URL: 'cmpri-next-production.vercel.app'}, shared: preview.shared});
+
+  assert.equal((await preview.send('POST', 'chief_engineer', advisory('Preview advisory'))).status, 200);
+  assert.equal((await (await production.send('GET', 'front_desk')).json()).alert, null);
+  assert.equal((await (await anotherPreview.send('GET', 'front_desk')).json()).alert, null);
+  assert.equal((await production.send('POST', 'system_admin', advisory('Production advisory'))).status, 200);
+  assert.equal((await (await nextProduction.send('GET', 'front_desk')).json()).alert.text, 'Production advisory');
+  assert.equal((await (await preview.send('GET', 'front_desk')).json()).alert.text, 'Preview advisory');
+  assert.equal((await (await anotherPreview.send('GET', 'front_desk')).json()).alert, null);
 });
 
 test('a phone-style publisher and waiting app sessions on other preview instances share state', async () => {

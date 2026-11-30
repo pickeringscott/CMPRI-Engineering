@@ -5,7 +5,7 @@ import type { NextRequest } from "next/server";
 import { requireUser } from "@/lib/server/auth";
 import { profileIsChiefEngineerOrSystemAdmin } from "@/lib/server/roles";
 import { parseWeatherManualAlert, type WeatherManualAlert } from "@/lib/weather/manual-alert";
-import { isHostedWeatherPreview, isManualWeatherPreview } from "@/lib/weather/manual-alert-preview";
+import { manualWeatherAlertScope } from "@/lib/weather/manual-alert-environment";
 import { propertyWeatherAlertStatus, readPropertyWeatherAlertGap, readPropertyWeatherAlerts } from "@/lib/weather/property-alerts";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export const runtime = "nodejs";
 export const preferredRegion = "iad1";
 export const maxDuration = 40;
 
-const CACHE_NAMESPACE = "cmpri-engineering-pr69-weather-v1";
+const CACHE_NAMESPACE = "cmpri-weather-advisory-v1";
 const OFFICIAL_REFRESH_MS = 25_000;
 const OFFICIAL_ERROR_RETRY_MS = 10_000;
 const OFFICIAL_PUBLISH_MAX_AGE_MS = 5_000;
@@ -34,7 +34,8 @@ function response(value: unknown, status = 200) {
 }
 
 async function access(request: NextRequest, write = false) {
-  if (!isManualWeatherPreview()) {
+  const scope = manualWeatherAlertScope();
+  if (!scope) {
     return response({ error: "Weather alert delivery is unavailable on this deployment." }, 404);
   }
   if (/^Bearer\s+cmpri_mcp_/i.test(request.headers.get("authorization") ?? "")) {
@@ -45,7 +46,7 @@ async function access(request: NextRequest, write = false) {
   if (write && !profileIsChiefEngineerOrSystemAdmin(auth.principal.profile)) {
     return response({ error: "Only the Chief Engineer and System Admin can publish or delete Weather alerts." }, 403);
   }
-  return getCache({ namespace: `${CACHE_NAMESPACE}${isHostedWeatherPreview() ? "" : "-local"}-${auth.principal.hotelId}` });
+  return getCache({ namespace: `${CACHE_NAMESPACE}-${scope}-${auth.principal.hotelId}` });
 }
 
 function ttl(until: number) {
@@ -114,7 +115,7 @@ async function snapshot(cache: RuntimeCache, nwsStatus: OfficialStatus): Promise
 }
 
 function unavailable() {
-  return response({ error: "Preview Weather alert delivery is temporarily unavailable." }, 503);
+  return response({ error: "Weather alert delivery is temporarily unavailable." }, 503);
 }
 
 export async function GET(request: NextRequest) {
