@@ -1,4 +1,4 @@
-"""Verify that both dashboard launchers toggle the same cached Weather window."""
+"""Verify that both dashboard launchers reuse the same cached Weather window."""
 
 import asyncio
 import os
@@ -36,13 +36,20 @@ async def verify(browser, path, role):
     modal = page.locator("[data-weather-cached-window]")
     frame = modal.locator("iframe")
 
+    await page.evaluate("() => { window.launcherTestTime = Date.now(); Date.now = () => window.launcherTestTime; }")
     await dial.click(position={"x": 116, "y": 30})
     await expect(modal).to_have_attribute("data-weather-visible", "true", timeout=10000)
     await expect(frame).to_be_visible()
     await expect_weather_open(page, True)
     await frame.evaluate("node => { window.originalWeatherFrame = node; }")
 
+    # The other launcher keeps the existing instance open, even during the quick-close interval.
     await button.click()
+    await expect_weather_open(page, True)
+    await expect(modal).to_have_count(1)
+    assert await frame.evaluate("node => node === window.originalWeatherFrame")
+
+    await dial.click(position={"x": 116, "y": 30})
     await expect(modal).to_have_attribute("data-weather-visible", "false", timeout=3000)
     await expect(frame).to_be_hidden()
     await expect_weather_open(page, False)
@@ -53,9 +60,14 @@ async def verify(browser, path, role):
     await expect_weather_open(page, True)
     assert await frame.evaluate("node => node === window.originalWeatherFrame")
 
-    # Test an established window beyond the general launchers' quick-close interval.
-    await page.evaluate("() => { const now = Date.now.bind(Date); Date.now = () => now() + 6000; }")
-    await dial.click(position={"x": 116, "y": 30})
+    # Once the quick-close interval passes, even the opening button keeps Weather open.
+    await page.evaluate("() => { window.launcherTestTime += 6000; }")
+    await button.click()
+    await expect_weather_open(page, True)
+    await expect(modal).to_have_count(1)
+    assert await frame.evaluate("node => node === window.originalWeatherFrame")
+
+    await modal.get_by_role("button", name="Close Weather", exact=True).click()
     await expect(modal).to_have_attribute("data-weather-visible", "false", timeout=3000)
     await expect(frame).to_be_hidden()
     await expect_weather_open(page, False)
@@ -67,7 +79,7 @@ async def verify(browser, path, role):
     assert await frame.evaluate("node => node === window.originalWeatherFrame")
     await expect(tab).to_have_attribute("aria-expanded", "true")
     await context.close()
-    print(f"{path}: both launchers toggle one cached Weather window", flush=True)
+    print(f"{path}: both launchers reuse one cached Weather window with the original quick-close behavior", flush=True)
 
 
 async def main():
