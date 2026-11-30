@@ -173,10 +173,10 @@
 }
 .manual-alert-actions { display: flex; gap: 5px; }
 .manual-alert-actions button { flex: 0 1 86px; min-inline-size: 0; min-block-size: 34px; padding-inline: 4px; font-size: 12px; }
-#previewAlert { color: #1d1506; background: #a68b47; border-color: #bc9f58; }
-#previewAlert:active { background: #ffdc69; }
-#publishAlert { color: #fff8e6; background: #833e43; border-color: #a95c62; }
-#publishAlert:active { color: #1d0c0c; background: #ef565f; }
+#previewAlert { color: #1d1506; background: #ffdc69; border-color: #bc9f58; }
+#previewAlert:active { background: #a68b47; }
+#publishAlert { color: #1d0c0c; background: #ef565f; border-color: #a95c62; }
+#publishAlert:active { color: #fff8e6; background: #833e43; }
 #deleteAlert { margin-inline-start: auto; color: #f5f5f5; background: #000; border-color: #4d4d4d; }
 #deleteAlert:is(:hover, :active) { border-color: #aaa; }
 .manual-alert #formMessage { color: #ccc; font-size: 11px; }

@@ -13,7 +13,6 @@ type Props = {
   scope: "preview" | "publish";
   bulletinHost: HTMLElement | null;
   wallpaperHost: HTMLElement | null;
-  attentionAlert?: WeatherManualAlert | null;
 };
 
 function titleInk(background: string) {
@@ -31,7 +30,7 @@ function expirationLabel(formatter: Intl.DateTimeFormat, expires: number) {
   return `EXP. ${month}/${day} ${hour}:${minute}${dayPeriod.toLowerCase()}`;
 }
 
-export default function WeatherManualAlertPresentation({ alert, scope, bulletinHost, wallpaperHost, attentionAlert }: Props) {
+export default function WeatherManualAlertPresentation({ alert, scope, bulletinHost, wallpaperHost }: Props) {
   const { t } = useUiLanguage();
   const timeFormat = useTimeFormat();
   const [initialTimeFormat] = useState(timeFormat);
@@ -47,8 +46,6 @@ export default function WeatherManualAlertPresentation({ alert, scope, bulletinH
     ":scope > header.cmpri-dashboard-titlebar > nav > [data-weather-advisory-heading-host]",
   ) : null;
   const showWallpaper = Boolean(alert?.override && wallpaperHost);
-  const attention = attentionAlert ?? (scope === "publish" ? alert : null);
-  const notepadLevel = attention?.attention && (attention.severity === "watch" || attention.severity === "warning") ? attention.severity : null;
 
   useEffect(() => {
     if (!showWallpaper) return;
@@ -60,17 +57,6 @@ export default function WeatherManualAlertPresentation({ alert, scope, bulletinH
   useEffect(() => {
     frame.current?.contentWindow?.postMessage({ type: "cmpri-time-format-updated", timeFormat }, window.location.origin);
   }, [timeFormat]);
-
-  useEffect(() => {
-    if (!notepadLevel) return;
-    const root = document.documentElement;
-    root.classList.add(styles.notepadAttention);
-    root.dataset.cmpriWeatherNotepad = notepadLevel;
-    return () => {
-      root.classList.remove(styles.notepadAttention);
-      delete root.dataset.cmpriWeatherNotepad;
-    };
-  }, [notepadLevel]);
 
   const heading = alert && showBanner ? <header className={styles.manualTitle} style={{ color: titleInk(alert.color) }}>
     {headingHost ? <span aria-hidden="true" className={styles.manualTitleBackdrop} style={{ backgroundColor: alert.color }} /> : null}

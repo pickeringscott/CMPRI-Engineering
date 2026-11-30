@@ -2,8 +2,13 @@
 
 import asyncio
 import os
+import re
+from contextlib import suppress
+from time import perf_counter
 
 from cmpri_fixture import BASE, UID, async_playwright, expect, install
+from playwright.async_api import Error
+from weather_dashboard_preview import dashboard_weather_launcher
 
 WEATHER_PATH = "/previews/cmpri-weather-preview.html"
 
@@ -126,6 +131,88 @@ async def verify(browser, path, role):
     print(f"{path}: both launchers toggle the cached Weather window from their own anchors, including rapid clicks", flush=True)
 
 
+async def verify_close_with_pending_loads(browser, path, role):
+    context = await browser.new_context(viewport={"width": 1440, "height": 920}, service_workers="block")
+    await install(context, role)
+    await context.route_web_socket("wss://**", lambda socket: socket.close())
+    await context.add_init_script(f"""
+        localStorage.setItem('cmpri:beginners-guide:opened:{UID}', '1');
+        sessionStorage.setItem('cmpri:beginners-guide:session:{UID}', '1');
+    """)
+    script_pending, release_script, release_feeds = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def hold_bootstrap(route):
+        script_pending.set()
+        await release_script.wait()
+        await route.continue_()
+
+    async def hold_feed(route):
+        with suppress(TimeoutError):
+            await asyncio.wait_for(release_feeds.wait(), timeout=10)
+        with suppress(Error):
+            await route.abort()
+
+    await context.route("**/previews/weather/weather-preview.js", hold_bootstrap)
+    await context.route(re.compile(r"/api/weather-preview(?:\?part=(?!dashboard)|/(?:map|basemap|wms|astronomy)\b)"), hold_feed)
+
+    try:
+        page = await context.new_page()
+        await page.goto(BASE + path, wait_until="domcontentloaded")
+        button = await dashboard_weather_launcher(page)
+        await button.click()
+        await asyncio.wait_for(script_pending.wait(), timeout=10)
+        modal = page.locator("[data-weather-cached-window]")
+        close = modal.get_by_role("button", name="Close Weather", exact=True)
+        iframe = modal.locator("iframe")
+        frame = await (await iframe.element_handle()).content_frame()
+        start = perf_counter()
+        await close.click()
+        await expect(modal).to_be_hidden(timeout=2500)
+        cold_close = perf_counter() - start
+        release_script.set()
+        await expect_weather_open(page, False)
+        await iframe.evaluate("node => { window.pendingCloseWeatherFrame = node; }")
+        hidden_reads = await frame.evaluate("""nwsLiveView.getState().requests + cmpriWeatherMap.getState().networkRequests
+            + (weatherPreview.getState().astronomy?.requests || 0)""")
+
+        dial = page.locator("[data-cmpri-weather-dial]")
+        start = perf_counter()
+        await dial.click(position={"x": 116, "y": 30})
+        await expect_weather_open(page, True)
+        first_reopen = perf_counter() - start
+        await frame.wait_for_function("cmpriWeatherMap.getState().pendingRequests > 0 && nwsLiveView.getState().pendingRequests > 0")
+
+        start = perf_counter()
+        await close.click()
+        await expect(modal).to_be_hidden(timeout=2500)
+        await frame.wait_for_function("""!weatherPreview.getState().opened && !cmpriWeatherMap.getState().active
+            && !cmpriWeatherMap.getState().refresh.scheduled && cmpriWeatherMap.getState().pendingRequests === 0
+            && nwsLiveView.getState().pendingRequests === 0""", timeout=2000)
+        slow_close = perf_counter() - start
+
+        start = perf_counter()
+        daily = page.get_by_role("button", name="Daily Work", exact=True)
+        await daily.click()
+        await daily.locator("xpath=ancestor::fieldset[1]").get_by_role("button", name="Work Order List", exact=True).click()
+        await expect(page.locator('[data-cmpri-desktop-window="work-order-list"]')).to_be_visible(timeout=2000)
+        next_window = perf_counter() - start
+
+        start = perf_counter()
+        await dial.click(position={"x": 116, "y": 30})
+        await expect_weather_open(page, True)
+        second_reopen = perf_counter() - start
+        print(f"{path}: cold close {cold_close:.2f}s, {hidden_reads} reads started after closing, "
+              f"reopen {first_reopen:.2f}s, close with slow reads {slow_close:.2f}s, "
+              f"Work Order List {next_window:.2f}s, cached reopen {second_reopen:.2f}s", flush=True)
+        assert await iframe.evaluate("node => node === window.pendingCloseWeatherFrame")
+        assert max(cold_close, first_reopen, slow_close, next_window, second_reopen) < 3
+        return hidden_reads
+    finally:
+        release_script.set()
+        release_feeds.set()
+        await context.close()
+
+
 async def main():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
@@ -133,7 +220,11 @@ async def main():
         )
         await verify(browser, "/engineering", "chief_engineer")
         await verify(browser, "/technician", "technician")
+        eager_reads = [await verify_close_with_pending_loads(browser, path, role) for path, role in (
+            ("/engineering", "chief_engineer"), ("/technician", "technician"),
+        )]
         await browser.close()
+        assert eager_reads == [0, 0], f"Closed Weather started feed requests after the iframe loaded: {eager_reads}"
 
 
 if __name__ == "__main__":

@@ -542,9 +542,10 @@ async def run_viewport(browser, base, output, width, height):
         require(await frame.locator('.loop').evaluate('el=>parseFloat(getComputedStyle(el).opacity)')==1,
                 'Pending new scan dims the entire playback bar')
         bar=frame.locator('#frameRange')
-        gradient=await bar.evaluate('el=>el.style.backgroundImage')
-        require('scans ready' in await bar.get_attribute('aria-valuetext') and 'rgb(0, 0, 0)' in gradient and 'rgb(255, 255, 255)' in gradient,
-                'Playback bar must paint unloaded segments black and loaded segments white')
+        white_track = 'linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))'
+        gradient=await bar.evaluate('el=>getComputedStyle(el).backgroundImage')
+        require('scans ready' in await bar.get_attribute('aria-valuetext') and gradient==white_track,
+                'Timeline must stay white with scans pending and report readiness accessibly')
         fixture.radar_held_gate.set()
         await wait_for(frame,'cmpriWeatherMap.getState().readyFrameCount===cmpriWeatherMap.getState().frameCount',timeout=15000)
         loaded=await frame.evaluate('cmpriWeatherMap.getState()')
@@ -556,19 +557,54 @@ async def run_viewport(browser, base, output, width, height):
         wanted=loaded['frameCount']//2;await set_range(frame,'frameRange',wanted)
         await wait_for(frame,'wanted=>{const s=cmpriWeatherMap.getState();return s.frame===wanted && s.displayedScanTime===s.scanTimes[wanted];}',wanted)
         require(await frame.locator('#returnLive').count()==0,'Latest button duplicates the timeline endpoint')
+        await bar.press('End')
+        await wait_for(frame, '() => {const s=cmpriWeatherMap.getState();return s.displayedScanTime===s.scanTimes.at(-1);}')
+        require(await bar.evaluate('el=>getComputedStyle(el).backgroundImage')==white_track,
+                'The timeline track changed color after scans finished loading')
+        geometry = await frame.evaluate("""() => {
+          const bar = document.querySelector('.loop');
+          const row = bar.getBoundingClientRect();
+          const track = bar.querySelector('#frameRange').getBoundingClientRect();
+          const play = bar.querySelector('#playLoop').getBoundingClientRect();
+          const titles = [...document.querySelectorAll('.cmpri-map-slider-title')];
+          const text = document.createRange();
+          text.selectNodeContents(titles[0]);
+          const left = text.getClientRects()[0].left;
+          text.selectNodeContents(titles.at(-1));
+          const right = Array.from(text.getClientRects()).at(-1).right;
+          return {startError:Math.abs(track.left-left), endError:Math.abs(track.right-right),
+            playWidth:play.width, playHeight:play.height, playOffset:play.left-row.left,
+            stacked:track.top>=play.bottom, sameRowFits:track.left>=play.right+3.96,
+            settings:titles.map(title=>{
+              const label=title.closest('label'), labelBox=label.getBoundingClientRect();
+              const slider=label.querySelector('input').getBoundingClientRect(), titleBox=title.getBoundingClientRect();
+              return {ratio:slider.width/labelBox.width,
+                offset:Math.abs((slider.left+slider.width/2)-(titleBox.left+titleBox.width/2))};
+            })};
+        }""")
+        require(geometry['startError']<1 and geometry['endError']<1 and geometry['playWidth']==55 and
+                geometry['playHeight']==24 and geometry['playOffset']==0 and geometry['stacked']!=geometry['sameRowFits'],
+                'Play and timeline fail the independent label alignment: '+str(geometry))
+        require(all(abs(item['ratio']-.67)<.002 and item['offset']<.05 for item in geometry['settings']),
+                'A settings slider is oversized or off-center: '+str(geometry))
         evidence['cachePressureAndDelayedNewScan']={'warmedScans':warmed['readyFrameCount'],'requestsBeyondCacheLimit':len(fixture.exports)>64,
             'displayedRasterRetained':retained['displayedRasterRetained'],'coveredPixel':retained_pixel,'cachedReadyCoverageReused':True,
             'delayedNewScanKeepsOldReadyFrames':True,'readyPlaybackNoRefetch':True,'pauseStableAfterBackgroundLoad':True}
         evidence['seekSliderUsesRequestedFrame']=True
-        # Verify all four inputs resolve to the vertical-bar thumb rule.
         thumbs = await frame.evaluate("""() => ['frameRange','mapOpacity','playbackSpeed','loopLength'].map(id=>{
-          const el=document.getElementById(id),matching=[];
-          function scan(rules){for(const rule of rules){if(rule.cssRules?.length)scan(rule.cssRules);if(rule.selectorText?.includes('::-webkit-slider-thumb')){
-            for(const selector of rule.selectorText.split(',')){try{if(el.matches(selector.replace('::-webkit-slider-thumb','')))matching.push({width:rule.style.width,height:rule.style.height,radius:rule.style.borderRadius});}catch{}}
-          }}}for(const sheet of document.styleSheets){try{scan(sheet.cssRules);}catch{}}
-          return {id,rule:matching.at(-1)};
+          const el=document.getElementById(id), css=getComputedStyle(el), matching=[];
+          function scan(rules){for(const rule of rules){
+            if(rule.cssRules?.length)scan(rule.cssRules);
+            if(rule.selectorText?.includes('::-webkit-slider-thumb') && el.matches(rule.selectorText.replaceAll('::-webkit-slider-thumb',''))){
+              matching.push({width:rule.style.width,height:rule.style.height,background:rule.style.background});
+            }
+          }}for(const sheet of document.styleSheets){try{scan(sheet.cssRules);}catch{}}
+          return {id,rule:matching.at(-1), width:parseFloat(css.getPropertyValue('--thumb-width')),
+            thumbColor:css.getPropertyValue('--thumb-color').trim(), track:css.backgroundImage};
         })""")
-        require(all(row.get("rule") and float(row["rule"]["height"].replace("px",""))>float(row["rule"]["width"].replace("px","")) for row in thumbs),
+        require(all(row.get('rule') and row['rule']['width']=='var(--thumb-width)' and
+                    row['rule']['background']=='var(--thumb-color)' and float(row['rule']['height'].removesuffix('px'))>row['width'] and
+                    row['thumbColor']==('#000' if row['id']=='frameRange' else '#fff') and row['track']==white_track for row in thumbs),
                 "Not every slider has a vertical-bar thumb style: "+str(thumbs))
         evidence["fourVerticalBarThumbs"] = thumbs
         evidence["gestures"] = [await anchored_zoom(page, frame, "pinch", True)] if width < 640 else [

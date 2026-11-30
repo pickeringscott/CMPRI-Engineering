@@ -8,8 +8,13 @@
   if (!form || !modalToken || query.get('embedded') !== '1' || window.parent === window) return;
   let permitted = false;
   let mutationPending = false;
+  let pendingAction = null;
   const publish = $('publishAlert');
   const remove = $('deleteAlert');
+  const removeWallpaper = $('removeWeatherWallpaper');
+  const editor = $('bannerText');
+  const initialText = editor.value;
+  let official = null, snow = null, editingKey = '', syncedText = initialText;
   const message = $('formMessage');
 
   function showResult(text, error = false) {
@@ -22,6 +27,7 @@
     mutationPending = pending;
     publish.disabled = pending;
     remove.disabled = pending;
+    removeWallpaper.disabled = pending;
   }
 
   function inputValue(time) {
@@ -72,15 +78,20 @@
     const picker = bindPositionedPicker(swatch);
     const map = picker.querySelector('.manual-color-map');
     const hue = picker.querySelector('.manual-hue');
-    const [red, green, blue] = swatch.value.slice(1).match(/../g).map(hex => parseInt(hex, 16) / 255);
-    let brightness = Math.max(red, green, blue);
-    const spread = brightness - Math.min(red, green, blue);
-    let saturation = brightness ? spread / brightness : 0;
-    const sector = spread === 0 ? 0
-      : brightness === red ? (green - blue) / spread
-      : brightness === green ? 2 + (blue - red) / spread
-      : 4 + (red - green) / spread;
-    hue.value = ((sector + 6) % 6) * 60;
+    let brightness, saturation;
+
+    function readSwatch() {
+      const [red, green, blue] = swatch.value.slice(1).match(/../g).map(hex => parseInt(hex, 16) / 255);
+      brightness = Math.max(red, green, blue);
+      const spread = brightness - Math.min(red, green, blue);
+      saturation = brightness ? spread / brightness : 0;
+      const sector = spread === 0 ? 0
+        : brightness === red ? (green - blue) / spread
+        : brightness === green ? 2 + (blue - red) / spread
+        : 4 + (red - green) / spread;
+      hue.value = ((sector + 6) % 6) * 60;
+      paintSelection();
+    }
 
     function paintSelection() {
       map.style.setProperty('--picker-hue', hue.value);
@@ -133,7 +144,8 @@
       chooseColor();
     });
     hue.addEventListener('input', chooseColor);
-    paintSelection();
+    picker.addEventListener('toggle', () => { if (picker.matches(':popover-open')) readSwatch(); });
+    readSwatch();
   }
 
   function bindExpirationPicker() {
@@ -279,6 +291,39 @@
 
   $('expiresAt').value = inputValue(Date.now() + 3_600_000);
   const severity = $('severity');
+  function nwsText() { return official.text.replace(/\r\n?/g, '\n'); }
+  function updateEditor(data) {
+    official = data.official || null;
+    snow = data.snow || null;
+    const key = official ? `nws:${official.key}` : snow ? `snow:${snow.sourceKey}` : '';
+    const draft = official ? `${nwsText()}\n\n${official.addition}` : snow?.text ?? initialText;
+    if (key !== editingKey || editor.value === syncedText) editor.value = draft;
+    syncedText = draft;
+    if (key !== editingKey) {
+      severity.value = official?.severity || snow?.severity || '';
+      $('expiresAt').value = inputValue(official?.expires || snow?.expires || Date.now() + 3_600_000);
+      if (snow) {
+        $('radarOverride').checked = snow.override;
+        for (const [id, color] of [['bannerColor', snow.color], ['bannerTextColor', snow.textColor]]) {
+          const swatch = $(id);
+          swatch.value = color;
+          swatch.style.setProperty('--swatch', color);
+        }
+      }
+      editingKey = key;
+    }
+    severity.disabled = Boolean(official);
+    $('radarOverride').disabled = Boolean(official) || severity.value === 'notice';
+    $('bannerColor').disabled = $('bannerTextColor').disabled = Boolean(official);
+    $('expiresAt').disabled = $('expiryPickerToggle').disabled = Boolean(official || snow);
+    $('weatherAlertEditorHint').hidden = !official;
+    if (official) editor.setAttribute('aria-describedby', 'weatherAlertEditorHint');
+    else editor.removeAttribute('aria-describedby');
+    removeWallpaper.hidden = !data.wallpaper;
+    window.dispatchEvent(new CustomEvent('cmpri-weather-snow-advisory', {
+      detail: snow ? { expires: snow.expires, sourceKey: snow.sourceKey } : null,
+    }));
+  }
   function makeRoomForSeverity() {
     if (!CSS.supports('selector(select:open)') || !severity.matches(':open')) return;
     const menuHeight = [...severity.options].reduce((height, option) => height + option.offsetHeight, 2);
@@ -289,7 +334,6 @@
   severity.addEventListener('keydown', () => requestAnimationFrame(makeRoomForSeverity));
   severity.addEventListener('change', () => {
     $('radarOverride').disabled = severity.value === 'notice';
-    $('alertNotepad').disabled = severity.value !== 'watch' && severity.value !== 'warning';
   });
   if ('popoverTargetElement' in HTMLButtonElement.prototype) {
     form.querySelectorAll('.manual-color-swatch').forEach(bindBannerColor);
@@ -313,10 +357,18 @@
     if (event.data.type === 'cmpri-weather-manual-alert-access') {
       permitted = event.data.allowed === true;
       form.hidden = !permitted;
+      updateEditor(event.data);
       if (!permitted) setMutationPending(false);
     }
     if (permitted && event.data.type === 'cmpri-weather-manual-alert-result') {
-      if (typeof event.data.pending === 'boolean') setMutationPending(event.data.pending);
+      if (typeof event.data.pending === 'boolean') {
+        if (event.data.ok && !event.data.pending) {
+          if (pendingAction === 'delete' && official) editor.value = syncedText = nwsText() + '\n\n';
+          if (pendingAction === 'remove-wallpaper') $('radarOverride').checked = false;
+        }
+        if (!event.data.pending) pendingAction = null;
+        setMutationPending(event.data.pending);
+      }
       if (typeof event.data.message === 'string') showResult(event.data.message, event.data.ok === false);
     }
     if (!permitted || (event.data.type === 'cmpri-weather-view-state' && event.data.visible !== true)) {
@@ -325,40 +377,50 @@
   });
   window.parent.postMessage({ type: 'cmpri-weather-manual-alert-request-access', modalToken }, location.origin);
 
+  function submit(mode, payload) {
+    if (mode !== 'preview') {
+      pendingAction = mode;
+      setMutationPending(true);
+      const progress = { publish: 'Publishing…', delete: 'Deleting…', 'remove-wallpaper': 'Removing wallpaper…' };
+      showResult(progress[mode]);
+    }
+    window.parent.postMessage({ type: 'cmpri-weather-manual-alert-submit', modalToken, mode, payload }, location.origin);
+  }
+
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!permitted) return;
     const mode = event.submitter?.value;
-    if (mode !== 'preview' && mode !== 'publish' && mode !== 'delete') return;
+    if (mode !== 'preview' && mode !== 'publish' && mode !== 'delete' && mode !== 'remove-wallpaper') return;
     if (mode !== 'preview' && mutationPending) return;
-    if (mode === 'delete') {
-      setMutationPending(true);
-      showResult('Deleting…');
-      window.parent.postMessage({ type: 'cmpri-weather-manual-alert-submit', modalToken, mode }, location.origin);
+    if (mode === 'delete' || mode === 'remove-wallpaper') { submit(mode); return; }
+    if (official) {
+      const base = nwsText();
+      if (!editor.value.startsWith(base)) {
+        showResult('Keep the original NWS text. Add property instructions after it.', true);
+        return;
+      }
+      const addition = editor.value.slice(base.length).trim();
+      if (addition.length > 2000) { showResult('Use 2,000 characters or fewer for property instructions.', true); return; }
+      showResult('');
+      submit(mode, { kind: 'nws-addition', key: official.key, addition });
       return;
     }
-    const text = $('bannerText').value.trim();
+    const text = editor.value.trim();
     const custom = text.length > 0;
     const selectedSeverity = severity.value || 'advisory';
     const override = selectedSeverity !== 'notice' && $('radarOverride').checked;
     const now = Date.now();
-    const expires = utcFromCentral($('expiresAt').value);
+    const expires = snow?.expires ?? utcFromCentral($('expiresAt').value);
     const error = text.length > 2000 ? 'Use 2,000 characters or fewer for the banner.'
       : !custom && !override ? 'Enter banner text or select live radar.'
       : !Number.isFinite(expires) || expires <= now ? 'Choose a future expiration.' : '';
     showResult(error, Boolean(error));
     if (error) return;
-    if (mode === 'publish') {
-      setMutationPending(true);
-      showResult('Publishing…');
-    }
-    window.parent.postMessage({
-      type: 'cmpri-weather-manual-alert-submit', modalToken, mode,
-      payload: {
-        custom, text, severity: selectedSeverity, override, expires,
-        color: $('bannerColor').value, textColor: $('bannerTextColor').value,
-        attention: !$('alertNotepad').disabled && $('alertNotepad').checked,
-      },
-    }, location.origin);
+    submit(mode, {
+      custom, text, severity: selectedSeverity, override, expires,
+      color: $('bannerColor').value, textColor: $('bannerTextColor').value,
+      ...(snow && { source: 'snow-ice', sourceKey: snow.sourceKey }),
+    });
   });
 })();

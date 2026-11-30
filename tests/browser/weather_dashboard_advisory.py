@@ -58,9 +58,12 @@ async def verify(browser, role, width, time_format):
         "color": "#302600", "textColor": "#ffe36c", "expires": int(expires.timestamp() * 1000),
     }
     heading = rail.locator("[data-weather-advisory-heading-host]")
-    await expect(heading.get_by_text("Property Advisory", exact=True)).to_be_visible(timeout=12000)
+    title = heading.get_by_text("Property Advisory", exact=True)
+    await expect(title).to_be_visible(timeout=12000)
     clock = "22:50" if time_format == "24h" else "10:50pm"
     await expect(heading.locator("time")).to_have_text(f"EXP. {expires.month}/{expires.day} {clock}")
+    title_position = await title.bounding_box()
+    assert title_position is not None
     assert await safety.evaluate("node => node === window.originalSafetyTab")
     await expect(safety).to_have_attribute("aria-expanded", "true")
 
@@ -74,30 +77,41 @@ async def verify(browser, role, width, time_format):
             const box = element => element.getBoundingClientRect();
             const panel = tab.closest('fieldset');
             const rail = tab.closest('nav');
+            const header = rail.closest('.cmpri-dashboard-titlebar');
             const bubble = box(tab), body = box(panel);
+            const clip = box(tab.closest('.anchored-menu'));
             const title = box(rail.querySelector('[data-weather-advisory-heading-host] strong'));
             const expiry = box(rail.querySelector('[data-weather-advisory-heading-host] time'));
             const backdrop = rail.querySelector('[data-weather-advisory-heading-host] span[aria-hidden="true"]');
             const background = box(backdrop);
             const ticker = box(document.querySelector('[data-weather-manual-alert-ticker]'));
-            const x = Math.max(body.left, box(rail).left) + 3;
+            const panelLeft = Math.max(body.left, clip.left);
+            const x = panelLeft + 3;
             const y = body.top + body.height / 2;
             return {
-                lineError: Math.max(Math.abs(title.bottom - bubble.bottom), Math.abs(expiry.bottom - bubble.bottom)),
+                lineError: Math.abs(title.bottom - bubble.bottom),
+                expiryOffset: Math.abs(expiry.left - title.left),
+                expiryGap: expiry.top - title.bottom,
                 horizontalAnchor: bubble.left >= body.left && bubble.left < body.right,
                 verticalGap: body.top - bubble.bottom,
-                tickerClearance: ticker.top - body.bottom,
+                panelSeparation: panelLeft - Math.max(title.right, expiry.right),
+                tickerClearance: ticker.top - Math.max(body.bottom, expiry.bottom),
                 backdropClearance: background.bottom - body.bottom,
                 backdropWidthError: Math.abs(background.width - box(rail).width),
                 backdropColor: getComputedStyle(backdrop).backgroundColor,
+                dividerWidth: Number.parseFloat(getComputedStyle(header).borderBlockEndWidth),
                 panelHit: document.elementFromPoint(x, y)?.closest('fieldset') === panel,
             };
         }""")
         assert geometry["lineError"] <= 2, geometry
+        assert geometry["expiryOffset"] <= 1 and geometry["expiryGap"] >= 0, geometry
         assert geometry["horizontalAnchor"] and abs(geometry["verticalGap"]) <= 3, geometry
+        assert geometry["panelSeparation"] >= 0, geometry
         assert geometry["tickerClearance"] >= 0 and geometry["panelHit"], geometry
         assert geometry["backdropClearance"] >= 0 and geometry["backdropWidthError"] <= 1, geometry
         assert geometry["backdropColor"] == "rgb(48, 38, 0)", geometry
+        assert geometry["dividerWidth"] == 0, geometry
+        assert await title.bounding_box() == title_position
 
     message = page.get_by_text(advisory["text"], exact=True)
     assert await message.evaluate("node => getComputedStyle(node).animationPlayState") == "running"

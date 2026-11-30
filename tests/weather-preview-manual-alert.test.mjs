@@ -13,6 +13,10 @@ const issuer = (end = 120_000, modifications = {}) => ({id: 'urn:nws:test', prop
 }});
 const advisory = (text = 'Icy sidewalks') => ({severity: 'watch', custom: true, text, override: true, attention: true,
   color: '#f4c54e', textColor: '#000000', expires: NOW + 3_000_000});
+const valid = (start, end, value) => ({validTime: `${new Date(start).toISOString()}/${end}`, value});
+const forecast = ({issued = NOW, snow = [], ice = [], unit = 'wmoUnit:mm'} = {}) => ({properties: {
+  updateTime: new Date(issued).toISOString(), snowfallAmount: {uom: unit, values: snow}, iceAccumulation: {uom: unit, values: ice},
+}});
 
 function fixture(options = {}) {
   const current = options.current ?? {time: NOW, features: [], outage: false, pauses: []};
@@ -32,24 +36,36 @@ function fixture(options = {}) {
       if (options.pauseTombstone && key.startsWith('removed:')) await options.pauseTombstone();
       shared.set(`${namespace}:${key}`, {value, until: current.time + ttl * 1000});
     },
+    async delete(key) { shared.delete(`${namespace}:${key}`); },
   });
   const globals = {Response, Request, URL, URLSearchParams, TextDecoder, Date: Clock, AbortController, AbortSignal,
     fetch: async (source, init) => {
       requests.push({source, init});
-      const archive = new URL(source).pathname === '/alerts';
+      const path = new URL(source).pathname;
+      await options.onWeatherRequest?.(path);
+      if (path === '/points/40.1381,-88.2514') return Response.json({properties: {
+        forecastGridData: current.gridSource ?? 'https://api.weather.gov/gridpoints/ILX/95,71',
+      }});
+      if (path === '/gridpoints/ILX/95,71') return Response.json(current.grid ?? {});
+      const archive = path === '/alerts';
       return current.outage ? Response.json({}, {status: 503}) : Response.json({features: archive ? current.archive ?? [] : current.features});
     }, process: {env}};
+  const propertyAlerts = loadTs('src/lib/weather/property-alerts.ts', {}, globals);
+  const snowIceForecast = loadTs('src/lib/weather/property-snow-ice.ts', {'./property-alerts': propertyAlerts}, globals);
   const route = loadTs('src/app/api/weather-preview/manual-alert/route.ts', {
     '@vercel/functions': {getCache},
     '@/lib/server/auth': {requireUser: async request => {
       authReads.push(request.method);
       const role = request.headers.get('authorization')?.replace('Bearer ', '');
-      return FIXTURE_ROLES.includes(role) || role?.startsWith('cmpri_mcp_') ? {principal: {hotelId: 'fixture-hotel', profile: {role}}} : null;
+      return FIXTURE_ROLES.includes(role) || role?.startsWith('cmpri_mcp_') ? {principal: {hotelId: options.hotelId ?? 'fixture-hotel', profile: {role}}} : null;
     }},
     '@/lib/server/roles': roles,
+    '@/lib/server/weather-snow-ice-advisory': loadTs('src/lib/server/weather-snow-ice-advisory.ts', {
+      '@/lib/weather/property-snow-ice': snowIceForecast,
+    }, globals),
     '@/lib/weather/manual-alert': loadTs('src/lib/weather/manual-alert.ts', {}, globals),
     '@/lib/weather/manual-alert-environment': loadTs('src/lib/weather/manual-alert-environment.ts', {}, globals),
-    '@/lib/weather/property-alerts': loadTs('src/lib/weather/property-alerts.ts', {}, globals),
+    '@/lib/weather/property-alerts': propertyAlerts,
     'node:timers/promises': {setTimeout: async ms => {
       current.time += ms;
       await current.pauses.shift()?.();
@@ -98,7 +114,7 @@ test('production and independent previews keep advisories separate', async () =>
 test('a phone-style publisher and waiting app sessions on other preview instances share state', async () => {
   const publisher = fixture(), viewer = fixture({current: publisher.current, shared: publisher.shared});
   const first = await (await viewer.send('GET', 'front_desk')).json();
-  assert.deepEqual(first, {alert: null, publicationId: null, revision: 'none:clear', nwsActive: false, nwsStatus: 'clear'});
+  assert.deepEqual(first, {alert: null, official: null, publicationId: null, revision: 'none:clear', nwsActive: false, nwsStatus: 'clear'});
   publisher.current.pauses.push(async () => {
     assert.equal((await publisher.send('POST', 'system_admin', advisory())).status, 200);
   });
@@ -122,7 +138,11 @@ test('a verified active NWS alert deletes the custom revision permanently even i
   f.current.features = [issuer()];
   f.current.time += 28_000;
   const superseded = (await (await f.send('GET', 'front_desk')).json());
-  assert.deepEqual(superseded, {alert: null, publicationId: null, revision: 'none:active', nwsActive: true, nwsStatus: 'active'});
+  assert.equal(superseded.alert, null);
+  assert.equal(superseded.publicationId, null);
+  assert.equal(superseded.nwsStatus, 'active');
+  assert.equal(superseded.nwsActive, true);
+  assert.equal(superseded.official.text, 'Winter Storm Warning');
   assert.equal((await f.send('POST', 'system_admin', advisory('New message'))).status, 409);
   f.current.features = [];
   f.current.time += 130_000;
@@ -154,7 +174,7 @@ test('an alert entirely between two viewing sessions is recovered from the fixed
   const after = await (await f.send('GET', 'housekeeping')).json();
   assert.equal(after.nwsActive, false);
   assert.equal(after.alert, null);
-  const archive = new URL(f.requests.at(-1).source);
+  const archive = new URL(f.requests.find(request => new URL(request.source).pathname === '/alerts').source);
   assert.equal(archive.origin + archive.pathname, 'https://api.weather.gov/alerts');
   assert.equal(archive.searchParams.get('point'), '40.138080,-88.251416');
   assert.equal(archive.searchParams.get('start'), new Date(NOW).toISOString());
@@ -190,4 +210,153 @@ test('only actual, effective, uncanceled and unexpired point bulletins affect pr
   assert.equal((await f.send('POST', 'chief_engineer', {...advisory(), text: 'x'.repeat(2001)})).status, 400);
   assert.equal((await f.send('POST', 'chief_engineer', {...advisory(), expires: NOW})).status, 400);
   assert.equal((await f.send('POST', 'chief_engineer', {...advisory(), severity: 'notice', custom: false})).status, 400);
+});
+
+test('official bulletins preserve original text and add only authorized, current property text', async () => {
+  const f = fixture();
+  await f.send('POST', 'chief_engineer', advisory('Separate custom banner'));
+  const warning = issuer(180_000, {description: 'Keep  spacing\nBulletin body.\n', instruction: 'First instructions.\n  Second line.'});
+  const watch = {...issuer(95_000, {event: 'Winter Storm Watch', description: 'Earlier watch body.'}), id: 'urn:nws:watch'};
+  f.current.features = [watch, warning];
+  f.current.time += 26_000;
+  const first = await (await f.send('GET', 'front_desk')).json();
+  const original = 'Keep  spacing\nBulletin body.\n\n\nFirst instructions.\n  Second line.\n\nEarlier watch body.';
+  assert.equal(first.official.text, original);
+  assert.equal(first.official.severity, 'warning');
+  assert.equal(first.official.expires, NOW + 180_000);
+  assert.equal(first.alert, null);
+
+  const addition = {kind: 'nws-addition', key: first.official.key, addition: 'Use the east entrance.\nStay off the ramp.'};
+  assert.equal((await f.send('POST', 'manager', addition)).status, 403);
+  assert.equal((await f.send('POST', 'chief_engineer', {...addition, addition: 'x'.repeat(2001)})).status, 400);
+  const amended = await (await f.send('POST', 'system_admin', {...addition, text: 'Must never replace NWS text'})).json();
+  assert.equal(amended.official.addition, addition.addition);
+  assert.equal(amended.official.text, original);
+  assert.notEqual(amended.revision, first.revision);
+  assert.deepEqual((await (await f.send('GET', 'housekeeping')).json()).official, amended.official);
+  const otherHotel = fixture({ current: f.current, shared: f.shared, hotelId: 'other-fixture-hotel' });
+  const other = await (await otherHotel.send('GET', 'chief_engineer')).json();
+  assert.equal(other.official.text, original);
+  assert.equal(other.official.addition, '');
+
+  f.current.features.reverse();
+  f.current.time += 26_000;
+  assert.deepEqual((await (await f.send('GET', 'engineer')).json()).official, amended.official);
+  const deleted = await (await f.send('DELETE', 'chief_engineer')).json();
+  assert.deepEqual(deleted.official, first.official);
+  assert.equal((await f.send('POST', 'chief_engineer', {...addition, addition: ''})).status, 200);
+
+  f.current.features = [{...warning, properties: {...warning.properties, sent: new Date(NOW + 54_000).toISOString()}}, watch];
+  f.current.time += 27_000;
+  const revisedIssue = await (await f.send('GET', 'tech')).json();
+  assert.notEqual(revisedIssue.official.key, first.official.key);
+  assert.equal(revisedIssue.official.text, original);
+  assert.equal((await f.send('POST', 'chief_engineer', addition)).status, 409);
+  f.current.features = [];
+  f.current.time += 30_000;
+  const clear = await (await f.send('GET', 'tech')).json();
+  assert.equal(clear.official, null);
+  assert.equal(clear.alert, null);
+});
+
+test('Snow & Ice requires a current fixed-point grid and positive valid amounts inside the next 24 hours', async () => {
+  const hour = 3_600_000;
+  for (const [grid, gridSource] of [
+    [forecast({snow: [valid(NOW, 'PT6H', 0), valid(NOW, 'PT6H', null), valid(NOW, 'bad', 4), valid(NOW + 25 * hour, 'PT6H', 4)]})],
+    [forecast({issued: NOW - 7 * hour, snow: [valid(NOW, 'PT6H', 4)]})],
+    [forecast({unit: 'wmoUnit:degC', snow: [valid(NOW, 'PT6H', 4)]})],
+    [forecast({snow: [valid(NOW, 'PT6H', 4)]}), 'https://example.com/gridpoints/ILX/95,71'],
+  ]) {
+    const f = fixture();
+    f.current.grid = grid;
+    f.current.gridSource = gridSource;
+    assert.equal((await (await f.send('GET', 'front_desk')).json()).alert, null);
+    assert.ok(f.requests.every(call => new URL(call.source).origin === 'https://api.weather.gov'));
+  }
+  const f = fixture();
+  f.current.grid = forecast({snow: [valid(NOW, 'PT3H', 2)], ice: [valid(NOW + hour, 'PT3H', .5)]});
+  const state = await (await f.send('GET', 'front_desk')).json();
+  assert.equal(state.alert.source, 'snow-ice');
+  assert.equal(state.alert.expires, NOW + 4 * hour);
+  assert.match(state.alert.text, /^Snow and ice are forecast/);
+  assert.equal(state.publicationId, state.alert.sourceKey);
+  assert.deepEqual(f.requests.filter(call => new URL(call.source).pathname !== '/alerts/active').map(call => call.source),
+    ['https://api.weather.gov/points/40.1381,-88.2514', 'https://api.weather.gov/gridpoints/ILX/95,71']);
+});
+
+test('cold shared snapshots begin independent fixed-property alert and grid reads in parallel', {timeout: 2000}, async () => {
+  let releaseAlert, gridStarted;
+  const holdAlert = new Promise(resolve => { releaseAlert = resolve; });
+  const gridRequest = new Promise(resolve => { gridStarted = resolve; });
+  const f = fixture({onWeatherRequest: async path => {
+    if (path === '/alerts/active') await holdAlert;
+    if (path.startsWith('/gridpoints/')) gridStarted();
+  }});
+  const opened = f.send('GET', 'tech');
+  await gridRequest;
+  releaseAlert();
+  assert.equal((await opened).status, 200);
+});
+
+test('Snow & Ice edits keep source and expiration, wallpaper can be removed, and dismissal survives forecasts shifting', async () => {
+  const f = fixture(), hour = 3_600_000;
+  f.current.grid = forecast({snow: [valid(NOW, 'PT6H', 3)]});
+  const initial = await (await f.send('GET', 'tech')).json();
+  const edit = {...initial.alert, text: 'Use the gritted entrance.', override: true, expires: NOW + 12 * hour};
+  assert.equal((await f.send('POST', 'chief_engineer', {...edit, sourceKey: 'stale-source'})).status, 409);
+  const edited = await (await f.send('POST', 'chief_engineer', edit)).json();
+  assert.equal(edited.alert.text, edit.text);
+  assert.equal(edited.alert.source, 'snow-ice');
+  assert.equal(edited.alert.sourceKey, initial.alert.sourceKey);
+  assert.equal(edited.alert.expires, initial.alert.expires);
+  assert.equal(edited.alert.override, true);
+  assert.notEqual(edited.revision, initial.revision);
+  const detached = await (await f.send('POST', 'system_admin', {kind: 'remove-wallpaper'})).json();
+  assert.equal(detached.alert.override, false);
+  assert.equal(detached.alert.text, edit.text);
+  assert.equal(detached.publicationId, initial.publicationId);
+
+  assert.equal((await (await f.send('DELETE', 'chief_engineer')).json()).alert, null);
+  f.current.time += 6 * 60_000;
+  f.current.grid = forecast({issued: f.current.time, snow: [valid(NOW + 15 * 60_000, 'PT7H', 6)]});
+  assert.equal((await (await f.send('GET', 'tech')).json()).alert, null);
+  f.current.time += 6 * 60_000;
+  f.current.grid = forecast({issued: f.current.time, snow: [valid(NOW + 10 * hour, 'PT2H', 3)]});
+  const next = await (await f.send('GET', 'tech')).json();
+  assert.notEqual(next.alert.sourceKey, initial.alert.sourceKey);
+});
+
+test('a long forecast interval keeps one 24-hour deadline and does not regenerate after it', async () => {
+  const f = fixture(), day = 24 * 3_600_000;
+  const snow = [valid(NOW, 'P2D', 1)];
+  f.current.grid = forecast({snow});
+  const initial = await (await f.send('GET', 'tech')).json();
+  assert.equal(initial.alert.expires, NOW + day);
+  f.current.time += 6 * 60_000;
+  f.current.grid = forecast({snow, issued: f.current.time});
+  const updated = await (await f.send('GET', 'tech')).json();
+  assert.equal(updated.alert.sourceKey, initial.alert.sourceKey);
+  assert.equal(updated.alert.expires, initial.alert.expires);
+  f.current.time = NOW + day + 1000;
+  f.current.grid = forecast({snow, issued: f.current.time});
+  assert.equal((await (await f.send('GET', 'tech')).json()).alert, null);
+});
+
+test('official NWS takes over an edited Snow & Ice advisory without reading the forecast again or restoring it afterward', async () => {
+  const f = fixture();
+  f.current.grid = forecast({snow: [valid(NOW, 'PT6H', 3)]});
+  const first = await (await f.send('GET', 'tech')).json();
+  await f.send('POST', 'chief_engineer', {...first.alert, text: 'Edited snow message'});
+  const reads = f.requests.filter(call => call.source.includes('/gridpoints/')).length;
+  f.current.time += 6 * 60_000;
+  f.current.features = [issuer(9 * 60_000)];
+  const takeover = await (await f.send('GET', 'front_desk')).json();
+  assert.equal(takeover.nwsActive, true);
+  assert.equal(takeover.alert, null);
+  assert.equal(f.requests.filter(call => call.source.includes('/gridpoints/')).length, reads);
+  f.current.time += 4 * 60_000;
+  f.current.features = [];
+  const clear = await (await f.send('GET', 'tech')).json();
+  assert.equal(clear.official, null);
+  assert.equal(clear.alert, null);
 });
