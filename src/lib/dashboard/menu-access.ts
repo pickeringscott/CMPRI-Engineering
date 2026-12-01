@@ -24,5 +24,5 @@ export function canOpenEnseo(profile: MenuProfile): boolean {
 }
 
 export function canOpenWeather(profile: MenuProfile): boolean {
-  return hasMenuRole(profile, [...CHIEF_MENU_ROLES, "manager", "technician", "front_desk", "housekeeping"]);
+  return hasMenuRole(profile, [...CHIEF_MENU_ROLES, "manager", "assistant_manager", "front_desk_manager", "technician", "front_desk", "housekeeping"]);
 }

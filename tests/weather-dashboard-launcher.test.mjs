@@ -47,10 +47,16 @@ test('the compiled Weather launcher is enabled in production, previews and local
   }
 });
 
-test('Weather stays in Safety & Logs for Front Desk and Lead Housekeeper',()=>{
+test('all signed-in staff roles get the same Weather launcher in Safety & Logs',()=>{
   for(const flag of ['0',undefined])assert.equal(launcher(flag,'chief_engineer'),false);
   assert.equal(launcher('1','unknown'),false);
-  for(const role of ['assistant_manager','front_desk_manager'])assert.equal(launcher('1',role),false);
+  for(const role of ['chief_engineer','engineer','senior_management','system_admin','manager',
+    'assistant_manager','front_desk_manager','technician','front_desk','housekeeping']) {
+    const action=launcher('1',role);
+    assert.equal(action.key,path,role);
+    const safety=menu.dashboardMenuGroups(role,[action]).find(group=>group.label==='Safety & Logs');
+    assert.equal(safety.items[0].key,path,role);
+  }
   const action=launcher('1','chief_engineer');
   assert.equal(action.label,'Weather');
   assert.equal(action.key,path);
