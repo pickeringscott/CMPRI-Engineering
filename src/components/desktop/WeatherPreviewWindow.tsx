@@ -72,12 +72,14 @@ export default function WeatherPreviewWindow(props: Props) {
   const manualAlerts = useWeatherManualAlert();
   const manualAllowed = props.canEditManualAlert === true && manualAlerts.enabled;
   const [initialTimeFormat] = useState(timeFormat);
+  const [weatherRelease, setWeatherRelease] = useState(process.env.NEXT_PUBLIC_CMPRI_WEATHER_RELEASE);
   const frameSrc = useMemo(() => {
     const url = new URL(props.src, "https://cmpri.invalid");
     url.searchParams.set("timeFormat", initialTimeFormat);
     url.searchParams.set("weatherViewState", "parent");
+    if (weatherRelease) url.searchParams.set("weatherRelease", weatherRelease);
     return url.pathname + url.search + url.hash;
-  }, [props.src, initialTimeFormat]);
+  }, [props.src, initialTimeFormat, weatherRelease]);
   const central = useMemo(() => new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Chicago", month: "short", day: "numeric",
     hour: timeFormat === "24h" ? "2-digit" : "numeric", minute: "2-digit", ...timeFormatOptions(timeFormat), timeZoneName: "short",
@@ -176,6 +178,19 @@ export default function WeatherPreviewWindow(props: Props) {
     visibleRef.current = props.visible;
     send("cmpri-weather-view-state", { visible: props.visible });
   }, [props.visible, send]);
+
+  useEffect(() => {
+    if (!props.visible || !process.env.NEXT_PUBLIC_CMPRI_WEATHER_RELEASE) return;
+    const controller = new AbortController();
+    const path = new URL(props.src, window.location.origin).pathname;
+    // Check the active release without delaying the open or discarding a warm radar on failure.
+    void fetch(path, { method: "HEAD", cache: "no-store", signal: controller.signal })
+      .then(response => {
+        const release = response.ok ? response.headers.get("X-CMPRI-Weather-Release") : null;
+        if (release && !controller.signal.aborted && visibleRef.current) setWeatherRelease(release);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [props.src, props.visible]);
 
   useEffect(() => {
     const manualResult = (ok: boolean, message: string, pending?: boolean) =>
@@ -292,7 +307,7 @@ export default function WeatherPreviewWindow(props: Props) {
     {props.bulletinHost && ticker ? createPortal(ticker, props.bulletinHost) : null}
     <div hidden={!props.visible} data-weather-cached-window data-weather-visible={props.visible ? "true" : "false"} style={{ display: props.visible ? "contents" : "none" }}>
     <DesktopWindow windowKey={props.windowKey} title={t(props.title)} accentClass={props.accentClass} rect={props.rect} bounds={props.bounds} zIndex={props.zIndex} active={props.active} onFocus={props.onFocus} onClose={props.onClose} onRectCommit={props.onRectCommit}>
-      <DesktopFrame src={frameSrc} title={t(props.title)} registerFrame={attachFrame} onFocus={props.onFocus} onOpen={props.onOpen} onReturnToDesktop={props.onReturnToDesktop} />
+      <DesktopFrame key={weatherRelease} src={frameSrc} title={t(props.title)} registerFrame={attachFrame} onFocus={props.onFocus} onOpen={props.onOpen} onReturnToDesktop={props.onReturnToDesktop} />
     </DesktopWindow>
     </div>
     {typeof document !== "undefined" ? createPortal(<dialog ref={dialogRef} data-weather-guest-safety-dialog data-level={currentRecord && record ? level(record) : "history"} data-fullscreen={fullScreen ? "true" : "false"} className={styles.dialog} aria-labelledby="weather-guest-safety-title" aria-describedby="weather-guest-safety-summary" onCancel={event => { event.preventDefault(); closeDetails(); }} onClose={() => { if (selected.current) closeDetails(); }}>

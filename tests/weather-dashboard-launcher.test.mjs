@@ -47,6 +47,19 @@ test('the compiled Weather launcher is enabled in production, previews and local
   }
 });
 
+test('the Weather document advertises the same release as the dashboard build',async()=>{
+  for (const [env, release] of [
+    [{VERCEL_DEPLOYMENT_ID:'dpl_A',VERCEL_GIT_COMMIT_SHA:'commit-a'},'dpl_A'],
+    [{VERCEL_GIT_COMMIT_SHA:'commit-a'},'commit-a'],
+    [{},''],
+  ]) {
+    const config=loadTs('next.config.ts',{}, {process:{env}}).default;
+    assert.equal(config.env.NEXT_PUBLIC_CMPRI_WEATHER_RELEASE,release);
+    const headers=(await config.headers()).find(rule=>rule.source===path)?.headers;
+    assert.equal(headers?.find(header=>header.key==='X-CMPRI-Weather-Release')?.value,release||undefined);
+  }
+});
+
 test('all signed-in staff roles get the same Weather launcher in Safety & Logs',()=>{
   for(const flag of ['0',undefined])assert.equal(launcher(flag,'chief_engineer'),false);
   assert.equal(launcher('1','unknown'),false);
@@ -139,6 +152,72 @@ test('the weather dial and feed only run at desktop widths without removing the 
     await act(async()=>root.render(React.createElement(Component,null,'Utilities')));assert.equal(dial(),null,'Native role/launcher denial still omits the tile');
   } finally {
     await act(async()=>root.unmount());dom.window.close();
+    for(const [key,value] of Object.entries(prior))if(value===undefined)delete globalThis[key];else globalThis[key]=value;
+  }
+});
+
+test('a Weather reopen replaces the iframe only when the deployment changes',async()=>{
+  const dom=new JSDOM('<!doctype html><div id="root"></div>',{url:'https://fixture.invalid/engineering'});
+  const prior=Object.fromEntries(['window','document','IS_REACT_ACT_ENVIRONMENT'].map(key=>[key,globalThis[key]]));
+  Object.assign(globalThis,{window:dom.window,document:dom.window.document,IS_REACT_ACT_ENVIRONMENT:true});
+  const checks=[];
+  const nothing=()=>{};
+  const Component=loadTs('src/components/desktop/WeatherPreviewWindow.tsx',{
+    react:React,
+    'react/jsx-runtime':jsx,
+    'react-dom':{createPortal:()=>null},
+    '@/components/desktop/DesktopWindow':{default:({children})=>children},
+    '@/components/desktop/DesktopFrame':{default:({src})=>React.createElement('iframe',{src})},
+    '@/components/UiLanguageProvider':{useUiLanguage:()=>({t:value=>value})},
+    '@/components/WeatherManualAlertProvider':{useWeatherManualAlert:()=>({enabled:false})},
+    '@/lib/weather/manual-alert':{parseWeatherManualAlert:()=>null},
+    '@/lib/weather-warning-sound':{stopWeatherWarningSound:nothing},
+    './weather-preview-window.module.css':{default:{}},
+  },{window:dom.window,document:dom.window.document,URL,AbortController,
+    process:{env:{NEXT_PUBLIC_CMPRI_WEATHER_RELEASE:'dpl_A'}},
+    fetch:(url, options)=>new Promise(resolve=>checks.push({url,...options,resolve})),
+  }).default;
+  const {createRoot}=await import('react-dom/client');
+  const root=createRoot(dom.window.document.getElementById('root'));
+  const props={src:path+'?embedded=1&modalToken=fixture-token',title:'Weather',registerFrame:nothing,onReturnToDesktop:nothing};
+  const render=visible=>act(async()=>root.render(React.createElement(Component,{...props,visible})));
+  const respond=(request,release,status=200)=>act(async()=>{
+    request.resolve(new Response(null,{status,headers:{'X-CMPRI-Weather-Release':release}}));
+  });
+  const iframe=()=>dom.window.document.querySelector('iframe');
+  try {
+    await render(true);
+    const original=iframe();
+    assert.equal(new URL(original.src).searchParams.get('weatherRelease'),'dpl_A');
+    assert.equal(checks[0].url,path);
+    assert.equal(checks[0].method,'HEAD');
+    assert.equal(checks[0].cache,'no-store');
+    await respond(checks[0],'dpl_A');
+    await render(false);
+    assert.equal(checks.length,1);
+    await render(true);
+    await respond(checks[1],'dpl_A');
+    assert.equal(iframe(),original);
+    await render(false);
+    await render(true);
+    await render(false);
+    assert.equal(checks[2].signal.aborted,true);
+    await respond(checks[2],'dpl_B');
+    assert.equal(iframe(),original);
+    await render(true);
+    await respond(checks[3],'dpl_B',503);
+    assert.equal(iframe(),original);
+    await render(false);
+    await render(true);
+    await respond(checks[4],'dpl_B');
+    assert.notEqual(iframe(),original);
+    const url=new URL(iframe().src);
+    assert.equal(url.searchParams.get('weatherRelease'),'dpl_B');
+    assert.equal(url.searchParams.get('modalToken'),'fixture-token');
+    assert.equal(checks.length,5);
+  } finally {
+    await act(async()=>root.unmount());
+    dom.window.close();
     for(const [key,value] of Object.entries(prior))if(value===undefined)delete globalThis[key];else globalThis[key]=value;
   }
 });

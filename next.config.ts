@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const CANONICAL_APP_URL = "https://cmpri-engineering.com";
+const WEATHER_RELEASE = process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || "";
 const OCR_RUNTIME = ["node_modules/tesseract.js/**/*", "node_modules/tesseract.js-core/**/*", "node_modules/@tesseract.js-data/eng/package.json", "node_modules/@tesseract.js-data/eng/4.0.0_best_int/**/*"];
 const PDF_RUNTIME = ["node_modules/pdfjs-dist/legacy/build/*.mjs", "node_modules/pdfjs-dist/package.json", "node_modules/pdfjs-dist/standard_fonts/**/*", "node_modules/pdfjs-dist/cmaps/**/*", "node_modules/pdfjs-dist/wasm/**/*", "node_modules/@napi-rs/canvas/**/*", "node_modules/@napi-rs/canvas-*/**/*"];
 
@@ -9,6 +10,7 @@ const nextConfig: NextConfig = {
 		// Keep the existing launcher flag enabled for the released Weather view.
 		NEXT_PUBLIC_CMPRI_WEATHER_PREVIEW: "1",
 		NEXT_PUBLIC_CMPRI_PREVIEW: process.env.VERCEL_ENV === "preview" ? "1" : "0",
+		NEXT_PUBLIC_CMPRI_WEATHER_RELEASE: WEATHER_RELEASE,
 	},
 	// PDF.js uses createRequire(import.meta.url) for its native canvas runtime
 	// and resolves its worker relative to the package. Preserve that boundary.
@@ -36,6 +38,7 @@ const nextConfig: NextConfig = {
 		const immutable = [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }];
 		const revalidate = [{ key: "Cache-Control", value: "no-cache" }];
 		return [
+			...(WEATHER_RELEASE ? [{ source: "/previews/cmpri-weather-preview.html", headers: [{ key: "X-CMPRI-Weather-Release", value: WEATHER_RELEASE }] }] : []),
 			{ source: "/sw.js", headers: revalidate },
 			// Assets are generated from pinned packages and the URL changes with their versions.
 			{ source: "/local-ocr/tesseract-7.0.0-core-7.0.0-eng-1.0.0-pdf-6.3.289-app-v1/:path*", headers: immutable },
