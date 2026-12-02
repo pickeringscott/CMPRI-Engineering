@@ -20,7 +20,7 @@ body { font:14px/1.45 system-ui,sans-serif; }
 #seasonal-estimated {
   position:fixed; z-index:2; bottom:max(12px,env(safe-area-inset-bottom));
   left:max(16px,env(safe-area-inset-left)); margin:0; color:#000;
-  font:11px/1.35 system-ui,sans-serif; letter-spacing:.018em; opacity:.48; pointer-events:none;
+  font:11px/1.35 system-ui,sans-serif; letter-spacing:.018em; opacity:.68; pointer-events:none;
 }
 .seasonal-visually-hidden {
   position:absolute; width:1px; height:1px; padding:0; margin:-1px;
@@ -44,9 +44,9 @@ body { font:14px/1.45 system-ui,sans-serif; }
 }
 .seasonal-outline-icon {
   display:grid; place-items:center; width:40px; height:40px; padding:0;
-  border:0; background:transparent; color:rgba(0,0,0,.52); cursor:pointer;
+  border:0; background:transparent; color:rgba(0,0,0,.72); cursor:pointer;
 }
-.seasonal-outline-icon:hover, .seasonal-outline-icon:focus-visible { color:rgba(0,0,0,.83); }
+.seasonal-outline-icon:hover, .seasonal-outline-icon:focus-visible { color:rgba(0,0,0,.90); }
 .seasonal-outline-icon:focus-visible { outline:none; }
 #seasonal-weather-playback svg { stroke:currentColor; stroke-width:1.45; stroke-linecap:round; stroke-linejoin:round; }
 #seasonal-weather-playback .weather-icon-play,
@@ -193,7 +193,7 @@ body { font:14px/1.45 system-ui,sans-serif; }
       </svg>
     </button>
   </div>
-  <span id="seasonal-estimated" hidden>ESTIMATE</span>
+  <span id="seasonal-estimated" hidden>Estimated intensity</span>
   <span id="seasonal-status" class="seasonal-visually-hidden" role="status" aria-live="polite"></span>
 </main>
 <!--
@@ -841,27 +841,64 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       const manual = Number.isFinite(override);
       const timed = Number.isFinite(pathFraction);
       const fraction = manual ? clamp(override) : timed ? pathFraction : position.fraction;
-      const altitudeRange = position.highest-position.apparentRise;
-      const arc = Math.sin(fraction*Math.PI);
-      const altitude = manual ? position.apparentRise+arc*altitudeRange : position.altitude;
-      const actualHeight = (altitude-position.apparentRise)/altitudeRange;
-      const visualHeight = clamp(timed && fraction >= 0 && fraction <= 1 ? arc : actualHeight);
+      const progress = clamp(fraction);
+      const arc = Math.sin(progress*Math.PI);
+      const altitude = manual ? position.apparentRise+arc*(position.highest-position.apparentRise) : position.altitude;
       const aboveHorizon = timed && !manual ? fraction >= 0 && fraction <= 1 :
         altitude >= position.apparentRise-1e-5 && fraction >= -.012 && fraction <= 1.012;
       const path = this.skyPath(nominalRadius);
-      if (!path) return {...position,altitude,fraction,x:this.width/2,y:this.viewport.top,visible:false};
+      if (!path) return {...position,altitude,fraction,x:this.width/2,y:this.viewport.top,visible:false,opacity:0};
 
-      const progress = clamp(fraction);
-      const x = progress <= .5 ? path.start+(path.center-path.start)*progress*2 :
-        path.center+(path.end-path.center)*(progress-.5)*2;
-      const minY = path.topLimit;
-      const maxY = path.limits[Math.round(x)];
-      const peak = clamp(this.height*.074,minY,maxY);
-      const horizonGuide = this.height*(.223+.015*Math.pow(Math.abs(progress-.5)*2,2));
-      const span = this.viewport.bottom-this.viewport.top;
-      const base = Math.max(horizonGuide,minY+Math.min(span*.19,this.height*.17));
-      const y = peak+(clamp(base,peak,maxY)-peak)*(1-visualHeight);
-      return {...position,altitude,fraction,x,y,minY,maxY,radius:path.radius,visible:aboveHorizon};
+      const {left,top,right,bottom} = this.viewport;
+      const {radius,center} = path;
+      const guard = Math.ceil(radius+3*this.scale);
+      const minY = top+guard;
+      const maxY = bottom-guard;
+      const centered = center === Math.round(this.width/2);
+      const gap = this.width*(147/1920);
+      const branding = this.width*(1432/1920);
+      const opening = this.width*(1794/1920);
+      const first = centered ? clamp(gap,left+guard,center-guard) : path.start;
+      const last = centered ? right-guard : path.end;
+      const reappears = last-radius > opening;
+      const visibleEnd = reappears ? .986 : 1;
+      const climb = .19;
+      const descent = .76;
+      const climbEnd = Math.min(center,Math.max(first+(center-first)*.37,path.start));
+      const signGuide = centered ? clamp(branding,center+(last-center)*.45,center+(last-center)*.70) :
+        center+(last-center)*.46;
+      const sign = Math.min(signGuide,path.end);
+      const between = (a,b,start,stop) => a+(b-a)*clamp((progress-start)/(stop-start));
+      const x = progress <= climb ? between(first,climbEnd,0,climb) :
+        progress <= .5 ? between(climbEnd,center,climb,.5) :
+        progress <= descent ? between(center,sign,.5,descent) :
+        between(sign,last,descent,visibleEnd)+
+          (reappears ? (right+radius+1-last)*smooth(visibleEnd,1,progress) : 0);
+
+      const skyline = column => this.horizon?.[clamp(Math.round(column),0,this.width-1)] ?? this.height*.25;
+      const dipEnd = clamp(this.width*(1717/1920),sign+(last-sign)*.48,sign+(last-sign)*.76);
+      const upper = progress >= climb && progress <= descent;
+      const crown = this.height*.074+15*this.scale*((x-center)/(this.width*.5))**2;
+      const ceiling = path.limits[Math.round(x)];
+      const level = clamp(crown,minY,ceiling >= minY ? Math.min(maxY,ceiling) : maxY);
+      let buriedY = 0;
+      for (let offset=-Math.ceil(radius); offset<=radius; offset++) {
+        const depth = Math.sqrt(Math.max(0,radius*radius-offset*offset));
+        buriedY = Math.max(buriedY,skyline(first+offset)+depth);
+      }
+      const startY = clamp(buriedY+8*this.scale,minY,maxY);
+      const dipY = clamp(reappears ? this.height*(440/1080) : skyline(dipEnd)+radius+7*this.scale,minY,maxY);
+      const rise = smooth(0,climb,progress);
+      const fall = smooth(sign,dipEnd,x);
+      const y = startY+(level-startY)*rise+(dipY-level)*fall;
+
+      const fadeEndStart = reappears ? clamp(opening+radius+15*this.scale,dipEnd,last-1) :
+        dipEnd+(last-dipEnd)*.20;
+      const fade = (1-.40*fall)*(1-smooth(fadeEndStart,last,x));
+      const opacity = centered && buriedY < maxY ? fade : fade*smooth(0,.10,progress);
+      return {...position,altitude,fraction,x,y,minY,
+        maxY:ceiling >= minY ? Math.min(maxY,ceiling) : maxY,
+        radius,upper,opacity,visible:aboveHorizon && opacity > .001};
     }
 
     separateDiscs(sun,moon) {
@@ -925,15 +962,19 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
 
       const directLight = 1-smooth(.06,.97,cloudCover);
       const sunVisible = sun.visible && directLight > .001;
-      let moonVisible = moon.visible && illuminated > .008 && directLight > .001;
-      if (sunVisible && moonVisible) moonVisible = this.separateDiscs(sun,moon);
+      let paired = true;
+      if (sunVisible && moon.visible && sun.upper && moon.upper) paired = this.separateDiscs(sun,moon);
+      else if (sunVisible && moon.visible) {
+        paired = Math.hypot(sun.x-moon.x,sun.y-moon.y) >= sun.radius+moon.radius;
+      }
+      const moonVisible = moon.visible && illuminated > .008 && directLight > .001 && paired;
       if (moonVisible) {
         const angle = Number.isFinite(sunPosition) || Number.isFinite(moonPosition) ?
           Math.atan2(sun.y-moon.y,sun.x-moon.x) : moonLightAngle(observed.sun,observed.moon);
         const side = Number.isFinite(moonPhase) && phase > .5 ? -1 : 1;
-        this.drawMoon(ctx,moon,moon.radius,phaseAngle,angle,illuminated,light,directLight,side);
+        this.drawMoon(ctx,moon,moon.radius,phaseAngle,angle,illuminated,light,directLight*moon.opacity,side);
       }
-      if (sunVisible) this.drawSun(ctx,sun,sun.radius,directLight);
+      if (sunVisible) this.drawSun(ctx,sun,sun.radius,directLight*sun.opacity);
       ctx.restore();
 
       return {
@@ -1574,6 +1615,7 @@ const drawSurfaces = (() => {
       this.pools = {rain: [], snow: [], freezingRain: [], sleet: [], hail: []};
       this.current = {rain: 0, snow: 0, freezingRain: 0, sleet: 0, hail: 0};
       this.fogSprites = null;
+      this.snowVeilSprite = null;
       this.cloudSprites = null;
       this.stormSprites = null;
       this.funnel = null;
@@ -1645,6 +1687,7 @@ const drawSurfaces = (() => {
           const updated = mix(current, precipitation[kind], adjustment);
           this.current[kind] = updated < .0015 ? 0 : updated;
           const draining = kind === 'snow' && precipitation[kind] < .002;
+          if (kind === 'snow') this.drawSnowVeil(frontCtx,this.current.snow,elapsed);
           this.drawPrecipitation(frontCtx, kind, this.current[kind], delta, elapsed, wind, draining);
         }
         this.drawBoards(frontCtx, Boolean(weather.boards && weather.tornado), elapsed);
@@ -1683,8 +1726,10 @@ const drawSurfaces = (() => {
       const hail = kind === 'hail';
       const sleet = kind === 'sleet';
       const icy = kind === 'freezingRain';
-      const limit = flake ? 440 : hail ? 335 : sleet ? 458 : icy ? 560 : 680;
-      const count = draining ? pool.length : Math.ceil(strength ** .88 * limit);
+      const rain = kind === 'rain';
+      const limit = flake ? 2180 : rain ? 1550 : hail ? 335 : sleet ? 458 : 560;
+      const response = strength**(flake ? 1.25 : rain ? 1.13 : .88);
+      const count = draining ? pool.length : Math.ceil(response*limit);
       if (pool.length > count) pool.length = count;
       while (pool.length < count) pool.push(this.spawn(kind, true));
 
@@ -1693,7 +1738,7 @@ const drawSurfaces = (() => {
       const sparkle = new Path2D();
       for (let i = 0; i < pool.length; i += 1) {
         let drop = pool[i];
-        const drift = flake ? 26 + 78 * drop.depth : 117 + drop.depth * 123;
+        const drift = flake ? mix(15,90,strength)+mix(52,189,strength)*drop.depth : 117+drop.depth*123;
         const sway = flake ? Math.sin(t * (1.5 + drop.depth) + drop.phase) * 39 :
           Math.sin(t * 1.2 + drop.phase) * 10;
         const vx = (drift + drop.drift + sway) * wind;
@@ -1703,7 +1748,8 @@ const drawSurfaces = (() => {
           if (!drop.bounce) drop = pool[i] = this.spawn(kind, false);
         } else {
           drop.x += vx * dt;
-          drop.y += drop.speed * (1 + .22 * strength) * dt;
+          const speed = flake || rain ? mix(.72,1.29,strength) : 1+.22*strength;
+          drop.y += drop.speed*speed*dt;
           if (hail && drop.y > drop.floor && drop.floor < HEIGHT) {
             drop.y = drop.floor;
             drop.bounce = random(.14, .27);
@@ -1723,10 +1769,10 @@ const drawSurfaces = (() => {
         const y = drop.y - (drop.bounce ? Math.sin(drop.bounce * 12.4) * 12 * drop.size : 0);
         const x = drop.x;
         if (flake || hail) {
-          const size = (flake ? .75 + 2.4 * drop.depth : 1.1 + 2.9 * drop.depth) * drop.size;
+          const size = (flake ? .65+mix(1.8,3.8,strength)*drop.depth : 1.1+2.9*drop.depth)*drop.size;
           path.moveTo(x + size, y);
           path.ellipse(x, y, size, size * (hail ? .77 : 1), 0, 0, TAU);
-          if (flake && drop.depth > .80 && drop.glint > .72) nearFlakes.push({x, y, size});
+          if (flake && drop.depth > .82 && drop.glint > .91) nearFlakes.push({x,y,size});
           if (hail && drop.glint > .58) {
             sparkle.moveTo(x + size * .44, y - size * .28);
             sparkle.arc(x - size * .23, y - size * .28, size * .34, 0, TAU);
@@ -1734,7 +1780,7 @@ const drawSurfaces = (() => {
           continue;
         }
         const scale = drop.size * (.64 + drop.depth * .66);
-        const length = (sleet ? 8 : icy ? 18 : 29) * scale;
+        const length = (sleet ? 8 : icy ? 18 : mix(9,44,strength**.76))*scale;
         const slant = (vx / drop.speed) * length * .86;
         path.moveTo(x, y);
         path.lineTo(x - slant, y - length);
@@ -1751,14 +1797,14 @@ const drawSurfaces = (() => {
       for (let step = 0; step < paths.length; step += 1) {
         if (flake || hail) {
           ctx.fillStyle = flake ?
-            `rgba(221,230,241,${(.26 + step * .15) * (.56 + alpha * .44)})` :
+            `rgba(221,230,241,${(.24+step*.16)*mix(.47,1.17,strength**.72)})` :
             `rgba(197,214,226,${(.32 + step * .13) * (.58 + alpha * .42)})`;
           ctx.fill(paths[step]);
         } else {
           const palette = icy ? [185,213,235] : sleet ? [205,220,235] : [180,200,219];
-          const opacity = (.16 + step * .09) * (.54 + alpha * .46);
+          const opacity = (.16+step*.09)*(rain ? mix(.40,1.51,strength**.84) : .54+alpha*.46);
           ctx.strokeStyle = `rgba(${palette.join(',')},${opacity})`;
-          ctx.lineWidth = (sleet ? 1.15 : icy ? .72 : .82) + step * .46;
+          ctx.lineWidth = (sleet ? 1.15 : icy ? .72 : mix(.61,1.26,strength))+step*.46;
           ctx.stroke(paths[step]);
         }
       }
@@ -1772,6 +1818,27 @@ const drawSurfaces = (() => {
         ctx.fillRect(flake.x - flake.size * 2.4, flake.y - flake.size * 2.4,
           flake.size * 4.8, flake.size * 4.8);
       }
+      ctx.globalAlpha = 1;
+    }
+
+    drawSnowVeil(ctx,strength,t) {
+      const density = strength**2.65;
+      if (density < .003) return;
+      const veil = ctx.createLinearGradient(0,0,0,HEIGHT);
+      veil.addColorStop(0,`rgba(193,207,224,${density*.19})`);
+      veil.addColorStop(.26,`rgba(188,204,222,${density*.46})`);
+      veil.addColorStop(.61,`rgba(195,209,224,${density*.71})`);
+      veil.addColorStop(1,`rgba(178,197,219,${density*.54})`);
+      ctx.fillStyle = veil;
+      ctx.fillRect(0,0,WIDTH,HEIGHT);
+
+      this.snowVeilSprite ??= cloudSprite(5857,true);
+      const width = 1580;
+      const track = WIDTH+width;
+      const x = (920+t*23)%track-width;
+      ctx.globalAlpha = density*.33;
+      ctx.drawImage(this.snowVeilSprite,x,240,width,630);
+      ctx.drawImage(this.snowVeilSprite,x+track,240,width,630);
       ctx.globalAlpha = 1;
     }
 
@@ -2652,7 +2719,6 @@ const drawSurfaces = (() => {
         sunPosition: null,
         moonPosition: null,
         moonPhase: null,
-        estimate: false,
     });
     const weatherValues = ['intensity', 'mix', 'snow', 'clouds', 'fog', 'lightning'];
     const kinds = new Set(['clear', 'mix', 'rain', 'snow', 'freezingRain', 'sleet', 'hail', 'thunderstorm', 'fog']);
@@ -2725,72 +2791,116 @@ const drawSurfaces = (() => {
     function styleControls() {
         const sheet = document.createElement('style');
         sheet.textContent = `
-          .cmpri-wx-dialog :focus-visible { outline:2px solid #a9d6f6; outline-offset:3px; }
+          .cmpri-wx-dialog :focus-visible { outline:1px solid #fcd34d; outline-offset:2px; }
           .cmpri-wx-dialog {
-            box-sizing:border-box; width:min(440px, calc(100vw - 24px));
-            max-height:calc(100dvh - 112px - env(safe-area-inset-bottom)); margin:auto; padding:0; border:1px solid #4c5663;
-            border-radius:13px; color:#f1f4f7; background:rgba(21,27,36,.97);
-            box-shadow:0 24px 70px rgba(0,0,0,.55); overflow:auto; pointer-events:auto;
-            color-scheme:dark; font:14px/1.35 system-ui, sans-serif;
-            scrollbar-width:thin;
+            position:fixed; inset:auto; top:50%; left:50%; transform:translate(-50%,-50%); margin:0;
+            box-sizing:border-box; width:min(388px,calc(100vw - 16px));
+            height:min(424px,calc(100dvh - 74px)); padding:0;
+            border:1px solid rgba(251,191,36,.55); border-radius:8px;
+            color:#f5f5f5; background:#181818; overflow:hidden;
+            box-shadow:0 0 0 1px rgba(251,191,36,.15),0 14px 35px #0008;
+            color-scheme:dark; font:11px/1.3 system-ui,sans-serif;
           }
-          .cmpri-wx-dialog button { position:static; inset:auto; }
-          .cmpri-wx-dialog::backdrop { background:rgba(9,13,21,.38); }
-          .cmpri-wx-body { box-sizing:border-box; padding:20px; }
-          .cmpri-wx-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; min-height:32px; }
-          .cmpri-wx-head h2 { margin:0; font-size:18px; letter-spacing:-.018em; font-weight:650; }
-          .cmpri-wx-head div { display:flex; align-items:center; gap:2px; margin:-6px -7px -6px 6px; }
+          .cmpri-wx-dialog[open] { display:flex; flex-direction:column; }
+          .cmpri-wx-dialog::backdrop { background:transparent; }
+          .cmpri-wx-titlebar {
+            flex:none; box-sizing:border-box; min-height:29px;
+            display:flex; align-items:center; justify-content:space-between; gap:8px;
+            padding:0 4px 0 9px; background:rgba(243,187,117,.14);
+            border-bottom:1px solid rgba(243,187,117,.42);
+            cursor:grab; touch-action:none; user-select:none;
+          }
+          .cmpri-wx-titlebar:active { cursor:grabbing; }
+          .cmpri-wx-selector {
+            display:flex; align-items:center; gap:6px; margin:0;
+            padding:2px 6px; border:1px solid rgba(252,211,77,.42); border-radius:4px;
+            color:#fcd34d; background:rgba(252,211,77,.14); font:600 12px/1.15 system-ui,sans-serif;
+          }
+          .cmpri-wx-selector::before {
+            content:""; width:5px; height:5px; flex:none; border-radius:50%; background:#fbbf24;
+          }
           .cmpri-wx-icon {
-            display:grid; place-items:center; width:32px; height:32px; padding:0;
-            color:#c8d0dc; background:none; border:0; border-radius:6px; cursor:pointer;
+            display:grid; place-items:center; width:27px; height:23px; padding:0;
+            color:#f5f5f5; background:transparent; border:0; border-radius:4px; cursor:pointer;
           }
-          .cmpri-wx-icon svg { width:17px; height:17px; }
-          .cmpri-wx-icon:hover { color:#fff; background:#343d4b; }
-          .cmpri-wx-fields { display:grid; gap:13px; padding:0; margin:0; border:0; min-inline-size:0; }
+          .cmpri-wx-icon svg { width:14px; height:14px; }
+          .cmpri-wx-close:hover, .cmpri-wx-close:focus-visible { background:#dc2626; }
+          .cmpri-wx-footer {
+            flex:none; display:flex; justify-content:flex-end; align-items:center;
+            min-height:23px; border-top:1px solid #393939; padding:0 5px;
+          }
+          .cmpri-wx-footer .cmpri-wx-icon:hover, .cmpri-wx-footer .cmpri-wx-icon:focus-visible { background:#373737; }
+          .cmpri-wx-scroll {
+            flex:1 1 auto; min-height:0; overflow-y:scroll; overflow-x:hidden;
+            scrollbar-gutter:stable; overscroll-behavior:contain;
+          }
+          .cmpri-wx-scroll::-webkit-scrollbar { width:8px; }
+          .cmpri-wx-scroll::-webkit-scrollbar-thumb { background:#fbbf2466; border-radius:8px; min-height:24px; }
+          .cmpri-wx-scroll::-webkit-scrollbar-track { background:#181818; }
+          @supports not selector(::-webkit-scrollbar) {
+            .cmpri-wx-scroll { scrollbar-width:thin; scrollbar-color:#fbbf2466 #181818; }
+          }
+          .cmpri-wx-body { box-sizing:border-box; padding:9px 10px 10px; }
+          .cmpri-wx-fields { display:grid; gap:5px; padding:0; margin:0; border:0; min-inline-size:0; }
           .cmpri-wx-range { display:block; min-width:0; }
-          .cmpri-wx-range-name { display:flex; justify-content:space-between; gap:10px; align-items:center; font-weight:550; }
-          .cmpri-wx-range output { color:#bac8d7; font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; white-space:nowrap; }
+          .cmpri-wx-range-name { display:flex; justify-content:space-between; align-items:center; gap:5px; font-weight:550; }
+          .cmpri-wx-range output { color:#c9c9c9; font-size:10px; font-weight:500; font-variant-numeric:tabular-nums; white-space:nowrap; }
           .cmpri-wx-range input[type="range"] {
-            accent-color:#b9d8f2; box-sizing:border-box; display:block; margin:5px 0 0; height:19px; width:100%;
-            cursor:pointer;
+            appearance:none; box-sizing:border-box; display:block; width:100%; height:14px;
+            margin:2px 0 0; padding:0; border:0; background:none; cursor:pointer;
           }
-          .cmpri-wx-spectrum { display:flex; justify-content:space-between; padding:0 3px; font-size:11px; color:#c9d3de; margin-top:-12px; }
-          .cmpri-wx-toggles { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-          .cmpri-wx-toggle {
-            display:flex; justify-content:space-between; align-items:center; gap:10px;
-            border:1px solid #455161; border-radius:7px; padding:7px 9px;
-            font-weight:550; cursor:pointer;
+          .cmpri-wx-range input::-webkit-slider-runnable-track { height:1px; background:#838383; }
+          .cmpri-wx-range input::-webkit-slider-thumb {
+            appearance:none; width:2px; height:12px; margin-top:-5.5px; border:0; border-radius:0; background:#fcd34d;
           }
-          .cmpri-wx-toggle input { margin:0; width:17px; height:17px; accent-color:#b9d8f2; cursor:pointer; }
-          .cmpri-wx-actions { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:end; gap:8px; margin-top:18px; }
+          .cmpri-wx-range input::-moz-range-track { height:1px; background:#838383; }
+          .cmpri-wx-range input::-moz-range-thumb { width:2px; height:12px; border:0; border-radius:0; background:#fcd34d; }
+          .cmpri-wx-spectrum { display:flex; justify-content:space-between; padding:0 2px; margin-top:-5px; font-size:9px; color:#bdbdbd; }
+          .cmpri-wx-toggles { display:flex; gap:16px; }
+          .cmpri-wx-toggle { display:flex; align-items:center; gap:5px; border:0; padding:0; cursor:pointer; }
+          .cmpri-wx-toggle input {
+            appearance:none; display:grid; place-items:center; width:11px; height:11px;
+            margin:0; border:0; border-radius:2px; background:#565656; cursor:pointer;
+          }
+          .cmpri-wx-toggle input:checked { background:#fcd34d; }
+          .cmpri-wx-toggle input:checked::after {
+            content:""; width:5px; height:3px; border-left:1.5px solid #1b1b1b;
+            border-bottom:1.5px solid #1b1b1b; transform:translateY(-1px) rotate(-45deg);
+          }
+          .cmpri-wx-actions {
+            display:grid; grid-template-columns:auto minmax(0,1fr) auto;
+            align-items:end; gap:6px; margin-top:8px;
+          }
           .cmpri-wx-actions button {
-            min-height:38px; box-sizing:border-box; border:1px solid transparent; border-radius:7px; color:white;
-            font:600 13px/1.2 system-ui,sans-serif; padding:8px 11px; cursor:pointer;
+            min-height:23px; padding:4px 7px; border:1px solid transparent; border-radius:4px;
+            color:#fff; font:600 10px/1 system-ui,sans-serif; cursor:pointer;
           }
-          .cmpri-wx-publish { background:#b83a42; }
-          .cmpri-wx-publish:hover { background:#d24750; }
-          .cmpri-wx-actions .cmpri-wx-remove { background:#080a0e; border-color:#576170; }
-          .cmpri-wx-actions .cmpri-wx-remove:hover { background:#20252e; }
-          .cmpri-wx-expiration { min-width:0; justify-self:stretch; display:grid; gap:2px; color:#c9d3de; font-size:11px; }
+          .cmpri-wx-publish { background:#b82d35; }
+          .cmpri-wx-publish:hover { background:#d3424b; }
+          .cmpri-wx-actions .cmpri-wx-remove { background:#090909; border-color:#505050; }
+          .cmpri-wx-actions .cmpri-wx-remove:hover { background:#303030; }
+          .cmpri-wx-expiration { min-width:0; display:grid; gap:2px; color:#c9c9c9; font-size:9px; }
           .cmpri-wx-expiration input {
-            box-sizing:border-box; width:100%; min-width:0; min-height:31px; border:1px solid #596474; border-radius:6px;
-            background:#2b3442; color:#eff2f6; font:12px system-ui,sans-serif; padding:2px 6px;
+            box-sizing:border-box; width:100%; min-width:0; min-height:23px; padding:2px 4px;
+            border:1px solid #616161; border-radius:4px; background:#242424;
+            color:#f5f5f5; font:10px system-ui,sans-serif;
           }
-          .cmpri-wx-notice { color:#ffb0b4; margin:9px 0 0; font-size:12px; min-height:0; }
+          .cmpri-wx-notice { color:#ffb0b4; margin:5px 0 0; font-size:10px; }
           .cmpri-wx-notice:empty { display:none; }
-          .cmpri-wx-test {
-            display:grid; gap:9px; border:0; border-top:1px solid #48515e; padding:12px 0 0; margin:15px 0 0;
-          }
-          .cmpri-wx-test h3 { font-size:12px; color:#bac8d7; font-weight:600; margin:0; }
-          .cmpri-wx-test .cmpri-wx-range { font-size:12px; }
-          .cmpri-wx-test .cmpri-wx-range input { margin-top:2px; height:15px; }
-          .cmpri-wx-test .cmpri-wx-range output { font-size:11px; }
-          .cmpri-wx-test .cmpri-wx-toggle { font-size:12px; }
+          .cmpri-wx-test { display:grid; gap:4px; border:0; border-top:1px solid #4d4d4d; padding:6px 0 0; margin:9px 0 0; }
+          .cmpri-wx-test h3 { font:600 10px/1.2 system-ui,sans-serif; color:#ddd; margin:0; }
+          .cmpri-wx-resize { position:absolute; z-index:1; touch-action:none; }
+          .cmpri-wx-resize[data-resize="n"], .cmpri-wx-resize[data-resize="s"] { left:9px; right:9px; height:5px; cursor:ns-resize; }
+          .cmpri-wx-resize[data-resize="w"], .cmpri-wx-resize[data-resize="e"] { top:9px; bottom:9px; width:4px; cursor:ew-resize; }
+          .cmpri-wx-resize[data-resize="ne"], .cmpri-wx-resize[data-resize="nw"],
+          .cmpri-wx-resize[data-resize="se"], .cmpri-wx-resize[data-resize="sw"] { width:9px; height:9px; }
+          .cmpri-wx-resize[data-resize^="n"] { top:0; }
+          .cmpri-wx-resize[data-resize^="s"] { bottom:0; }
+          .cmpri-wx-resize[data-resize$="e"] { right:0; }
+          .cmpri-wx-resize[data-resize$="w"] { left:0; }
+          .cmpri-wx-resize[data-resize="ne"], .cmpri-wx-resize[data-resize="sw"] { cursor:nesw-resize; }
+          .cmpri-wx-resize[data-resize="nw"], .cmpri-wx-resize[data-resize="se"] { cursor:nwse-resize; }
           .cmpri-wx-dialog :disabled { cursor:wait; opacity:.65; }
-          @media (max-width:360px) {
-            .cmpri-wx-body { padding:15px; }
-            .cmpri-wx-toggle { padding:7px; }
-          }
         `;
         document.head.append(sheet);
         return sheet;
@@ -2825,14 +2935,12 @@ const drawSurfaces = (() => {
         const modal = document.createElement('dialog');
         modal.className = 'cmpri-wx-dialog';
         modal.setAttribute('aria-labelledby', 'cmpri-wx-title');
-        modal.innerHTML = `<div class="cmpri-wx-body">
-          <div class="cmpri-wx-head">
-            <h2 id="cmpri-wx-title" tabindex="-1">Desktop Weather Animation Controls</h2>
-            <div>
-              <button type="button" class="cmpri-wx-icon" data-action="minimize" aria-label="Minimize and keep draft" title="Minimize and keep draft">${minimizeIcon}</button>
-              <button type="button" class="cmpri-wx-icon" data-action="close" aria-label="Close and discard draft" title="Close and discard draft">${closeIcon}</button>
-            </div>
-          </div>
+        modal.innerHTML = `
+          <header class="cmpri-wx-titlebar">
+            <h2 class="cmpri-wx-selector" id="cmpri-wx-title" tabindex="-1">Desktop Weather Animation</h2>
+            <button type="button" class="cmpri-wx-icon cmpri-wx-close" data-action="close" aria-label="Close and discard draft" title="Close and discard draft">${closeIcon}</button>
+          </header>
+          <div class="cmpri-wx-scroll"><div class="cmpri-wx-body">
           <fieldset class="cmpri-wx-fields" aria-label="Weather settings">
             ${rangeMarkup('mix', 'Precipitation type')}
             <div class="cmpri-wx-spectrum" aria-hidden="true"><span>Rain</span><span>Ice</span><span>Snow</span></div>
@@ -2849,7 +2957,7 @@ const drawSurfaces = (() => {
           </fieldset>
           <div class="cmpri-wx-actions">
             <button type="button" class="cmpri-wx-publish" data-action="publish">Publish</button>
-            <label class="cmpri-wx-expiration">Expires (Central Time)
+            <label class="cmpri-wx-expiration">Expires
               <input type="datetime-local" step="60" required data-field="expiration" aria-label="Expiration (Central Time)">
             </label>
             <button type="button" class="cmpri-wx-remove" data-action="remove">Remove</button>
@@ -2860,9 +2968,13 @@ const drawSurfaces = (() => {
             ${rangeMarkup('sunPosition', 'Sun position')}
             ${rangeMarkup('moonPosition', 'Moon position')}
             ${rangeMarkup('moonPhase', 'Moon phase')}
-            ${toggleMarkup('estimate', 'ESTIMATE')}
           </fieldset>
-        </div>`;
+          </div></div>
+          <footer class="cmpri-wx-footer">
+            <button type="button" class="cmpri-wx-icon" data-action="minimize" aria-label="Minimize and keep draft" title="Minimize and keep draft">${minimizeIcon}</button>
+          </footer>
+          ${['n','s','w','e','nw','ne','sw','se'].map(edge =>
+            `<div class="cmpri-wx-resize" data-resize="${edge}" aria-hidden="true"></div>`).join('')}`;
         options.iconMount.prepend(button);
         host.append(modal);
 
@@ -2870,10 +2982,71 @@ const drawSurfaces = (() => {
         const outputs = new Map([...modal.querySelectorAll('[data-value]')].map(output => [output.dataset.value, output]));
         const notice = modal.querySelector('.cmpri-wx-notice');
         const title = modal.querySelector('h2');
+        const scroll = modal.querySelector('.cmpri-wx-scroll');
         let scrollPosition = 0;
         const expiration = fields.get('expiration');
         let initialExpiration = '';
         let initialExpirationAt = null;
+        let placement = null;
+        let pointer = null;
+
+        function desktopBounds() {
+            const x = Math.min(8,innerWidth*.06);
+            const y = Math.min(8,innerHeight*.06);
+            return {x,y,right:innerWidth-x,bottom:innerHeight-Math.min(61,innerHeight*.22)};
+        }
+
+        function fit(value,min,max) {
+            return Math.max(min,Math.min(max,value));
+        }
+
+        function positionWindow(box) {
+            const bounds = desktopBounds();
+            const width = Math.min(box.width,bounds.right-bounds.x);
+            const height = Math.min(box.height,bounds.bottom-bounds.y);
+            const left = fit(box.left,bounds.x,bounds.right-width);
+            const top = fit(box.top,bounds.y,bounds.bottom-height);
+            placement = {left,top,width,height};
+            Object.assign(modal.style,{transform:'none',left:left+'px',top:top+'px',width:width+'px',height:height+'px'});
+        }
+
+        function clampOnResize() {
+            if (modal.open && placement) positionWindow(placement);
+        }
+
+        function startWindowGesture(event) {
+            if (event.button !== 0 || pending || event.target.closest('button')) return;
+            const edge = event.target.closest('[data-resize]')?.dataset.resize;
+            if (!edge && !event.target.closest('.cmpri-wx-titlebar')) return;
+            event.preventDefault();
+            const {left,top,width,height} = modal.getBoundingClientRect();
+            pointer = {id:event.pointerId,x:event.clientX,y:event.clientY,edge,left,top,width,height};
+            modal.setPointerCapture(event.pointerId);
+        }
+
+        function updateWindowGesture(event) {
+            if (pointer?.id !== event.pointerId) return;
+            const {edge,left,top,width,height} = pointer;
+            const dx = event.clientX-pointer.x;
+            const dy = event.clientY-pointer.y;
+            if (!edge) {
+                positionWindow({left:left+dx,top:top+dy,width,height});
+                return;
+            }
+            const bounds = desktopBounds();
+            const minWidth = Math.min(320,bounds.right-bounds.x);
+            const minHeight = Math.min(200,bounds.bottom-bounds.y);
+            let x = left, y = top, right = left+width, bottom = top+height;
+            if (edge.includes('w')) x = fit(left+dx,bounds.x,right-minWidth);
+            if (edge.includes('e')) right = fit(right+dx,x+minWidth,bounds.right);
+            if (edge.includes('n')) y = fit(top+dy,bounds.y,bottom-minHeight);
+            if (edge.includes('s')) bottom = fit(bottom+dy,y+minHeight,bounds.bottom);
+            positionWindow({left:x,top:y,width:right-x,height:bottom-y});
+        }
+
+        function endWindowGesture(event) {
+            if (pointer?.id === event.pointerId) pointer = null;
+        }
 
         function resetExpiration() {
             const now = Date.now();
@@ -2909,7 +3082,6 @@ const drawSurfaces = (() => {
                 slider.value = value === null ? (key === 'moonPhase' ? 50 : 25) : value * 100;
                 describeControl(key, value);
             }
-            fields.get('estimate').checked = tests.estimate;
         }
 
         function resetTesting() {
@@ -2943,13 +3115,14 @@ const drawSurfaces = (() => {
             editing = true;
             render();
             modal.showModal();
-            modal.scrollTop = scrollPosition;
+            if (placement) positionWindow(placement);
+            scroll.scrollTop = scrollPosition;
             title.focus({ preventScroll: true });
         }
 
         function minimize() {
             if (pending || !modal.open) return;
-            scrollPosition = modal.scrollTop;
+            scrollPosition = scroll.scrollTop;
             modal.close();
         }
 
@@ -2995,7 +3168,13 @@ const drawSurfaces = (() => {
             }
         }
 
-        button.addEventListener('click', open);
+        button.addEventListener('click',open);
+        modal.addEventListener('pointerdown',startWindowGesture);
+        modal.addEventListener('pointermove',updateWindowGesture);
+        modal.addEventListener('pointerup',endWindowGesture);
+        modal.addEventListener('pointercancel',endWindowGesture);
+        modal.addEventListener('lostpointercapture',endWindowGesture);
+        window.addEventListener('resize',clampOnResize);
         modal.addEventListener('cancel', event => {
             event.preventDefault();
             close();
@@ -3042,6 +3221,7 @@ const drawSurfaces = (() => {
             destroy() {
                 discard();
                 button.remove();
+                window.removeEventListener('resize',clampOnResize);
                 modal.remove();
                 stylesheet.remove();
             },
@@ -3227,7 +3407,7 @@ const SeasonalWeatherState = (() => {
   const overrideKey = 'cmpri.seasonal-weather-preview.v1';
   const surfaceKey = 'cmpri.seasonal-weather-preview.surface.v1';
   const authKey = 'cmpri:auth:v1';
-  const testDefaults = {sunPosition:null, moonPosition:null, moonPhase:null, estimate:false};
+  const testDefaults = {sunPosition:null, moonPosition:null, moonPhase:null};
   let tests = {...testDefaults};
   let live = clear;
   let lastReportedDepthAt = null;
@@ -3370,7 +3550,7 @@ const SeasonalWeatherState = (() => {
 
   function updateEstimate() {
     const base = activeWeather();
-    estimated.hidden = !tests.estimate && !(base.estimated && base.intensity > .006);
+    estimated.hidden = !(base.estimated && base.intensity > .006);
   }
 
   function updateStatus() {
@@ -3496,7 +3676,6 @@ const SeasonalWeatherState = (() => {
           sunPosition:next.sunPosition == null ? null : clamp(next.sunPosition),
           moonPosition:next.moonPosition == null ? null : clamp(next.moonPosition),
           moonPhase:next.moonPhase == null ? null : clamp(next.moonPhase),
-          estimate:next.estimate === true,
         };
         updateEstimate();
       },
