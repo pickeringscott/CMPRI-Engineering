@@ -37,6 +37,21 @@ body { font:14px/1.45 system-ui,sans-serif; }
       88% { opacity: 1; animation-timing-function: ease-in-out; }
       97% { opacity: .12; }
     }
+#seasonal-weather-icons {
+  position:fixed; z-index:20; display:flex; align-items:center; gap:1px;
+  right:max(12px,env(safe-area-inset-right)); bottom:max(12px,env(safe-area-inset-bottom));
+}
+.seasonal-outline-icon {
+  display:grid; place-items:center; width:40px; height:40px; padding:0;
+  border:0; background:transparent; color:rgba(242,246,251,.53); cursor:pointer;
+  filter:drop-shadow(0 1px 2px rgba(0,0,0,.9));
+}
+.seasonal-outline-icon:hover, .seasonal-outline-icon:focus-visible { color:#fff; }
+.seasonal-outline-icon:focus-visible { outline:2px solid #a9d6f6; outline-offset:-3px; }
+#seasonal-weather-playback svg { stroke:currentColor; stroke-width:1.45; stroke-linecap:round; stroke-linejoin:round; }
+#seasonal-weather-playback .weather-icon-play,
+#seasonal-weather-playback.is-paused .weather-icon-pause { display:none; }
+#seasonal-weather-playback.is-paused .weather-icon-play { display:block; }
 </style>
 </head>
 <body>
@@ -170,35 +185,37 @@ body { font:14px/1.45 system-ui,sans-serif; }
   </svg>
     <canvas id="seasonal-front" width="1920" height="1080" aria-hidden="true"></canvas>
   </div>
-  <span id="seasonal-estimated" hidden>Estimated intensity</span>
+  <div id="seasonal-weather-icons" role="group" aria-label="Weather preview controls">
+    <button id="seasonal-weather-playback" class="seasonal-outline-icon" type="button" aria-label="Pause weather" title="Pause weather">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
+        <path class="weather-icon-pause" d="M9 6v12m6-12v12"/>
+        <path class="weather-icon-play" d="M8 5.5 18 12 8 18.5Z"/>
+      </svg>
+    </button>
+  </div>
+  <span id="seasonal-estimated" hidden>ESTIMATE</span>
   <span id="seasonal-status" class="seasonal-visually-hidden" role="status" aria-live="polite"></span>
 </main>
 <!--
-  Preview contract. This file performs no production writes. Published preview
-  overrides, including expiration, are scoped to this browser, and never
-  write to the weather/alert feed. Only observation and alert GETs are used.
+  The preview reads live Champaign weather and official hotel-point alerts.
+  Overrides are stored in this browser only and never publish official alerts.
 
-  The file uses CMPRI Weather's two existing parts on the CMPRI origin.
-  When downloaded and opened locally, it reads the same upstream NWS KCMI
-  observation and official property-point alert data directly, since CMPRI's
-  read endpoint does not expose cross-origin browser access.
+  On CMPRI HTTPS origins, an existing same-origin page can provide
+  CMPRISeasonalWeatherHost with subscribeWeather(onChange,onStatus), or
+  subscribeWeatherResources(listener) with raw CMPRI (part,payload) values.
+  The host owns polling in either case. Without a subscription, this preview
+  reads the existing /api/weather-preview observation and alerts endpoints.
+  A standalone file reads the public upstream NWS endpoints directly.
 
-  A hosted integration can set window.CMPRISeasonalWeatherHost before this script
-  loads, or set it in the same-origin iframe parent. getSession() supplies
-  the authenticated CMPRI /api/session identity. An isRecognizedChiefEngineer
-  boolean must be derived by the host's existing account authorization.
-  subscribeSession(listener) and subscribeWeather(onChange,onStatus) can emit
-  changes and return unsubscribe functions. If subscribed to host weather,
-  this document never starts a second request loop. The weather object uses
-  kind, intensity, mix, fog, lightning, clouds, tornado, and estimated.
-  Alternatively subscribeWeatherResources(listener) can emit (part, payload)
-  with the existing raw CMPRI response envelopes.'
+  Only the verified Chief Engineer can edit. A trusted same-origin host can
+  provide getSession() and subscribeSession(listener) backed by CMPRI's
+  verified identity. Without that host, the preview verifies the existing
+  signed-in session via GET /api/session on the same CMPRI HTTPS origin.
+  A standalone file has public playback and no editing controls.
 
-  #chief-engineer-review opens a local review persona on file and loopback
-  only. Hosted access is gated by verified Chief Engineer role.
-
-  Remove the independent Christmas light SVG and its script
-  to review the weather without decorative light animation.
+  Play/Pause controls weather and sky drawing independently of live checks.
+  Christmas lights use a separate SVG and separate animation. The testing
+  controls are temporary and are never saved by Publish.
 -->
 <!-- Photo and artwork sources
 Hotel exterior photograph — Residence Inn Champaign, Marriott photo gallery
@@ -667,11 +684,11 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
 
     createStars() {
       const random = randomGenerator(87249);
-      return Array.from({length: 196}, () => ({
+      return Array.from({length: 13}, () => ({
         x: random() * this.width,
-        y: Math.pow(random(), 1.32) * this.height * .56,
+        y: (.025+Math.pow(random(),1.22)*.16)*this.height,
         radius: (.48 + Math.pow(random(), 3) * 1.04) * this.scale,
-        brightness: .24 + Math.pow(random(), 1.25) * .61,
+        brightness: .24+Math.pow(random(),1.25)*.45,
         phase: random() * Math.PI * 2,
         rate: .46 + random() * 1.36,
         color: ['#fdf3dd', '#f6faff', '#cadfff'][Math.floor(random() * 3)],
@@ -781,7 +798,8 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
         const angle = Number.isFinite(sunPosition) || Number.isFinite(moonPosition) ?
           Math.atan2(sun.y - moon.y, sun.x - moon.x) :
           moonLightAngle(observed.sun, observed.moon);
-        this.drawMoon(ctx, moon, moonRadius, phaseAngle, angle, illuminated, light, cloudCover);
+        const side = Number.isFinite(moonPhase) && phase > .5 ? -1 : 1;
+        this.drawMoon(ctx,moon,moonRadius,phaseAngle,angle,illuminated,light,cloudCover,side);
       }
       if (sun.visible) this.drawSun(ctx, sun, sunRadius, cloudCover);
       ctx.restore();
@@ -817,7 +835,7 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
 
     drawStars(ctx, solarAltitude, cloudCover, elapsed) {
       const darkness = 1 - smooth(-15, -6, solarAltitude);
-      const transparency = Math.pow(1 - cloudCover, 2.5);
+      const transparency = 1-smooth(.17,.55,cloudCover);
       if (darkness * transparency < .009) return;
       for (const star of this.stars) {
         const shimmer = .88 + .12 * Math.sin(elapsed * star.rate + star.phase);
@@ -857,7 +875,7 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       ctx.restore();
     }
 
-    drawMoon(ctx, moon, radius, phaseAngle, angle, illuminated, daylight, cloudCover) {
+    drawMoon(ctx,moon,radius,phaseAngle,angle,illuminated,daylight,cloudCover,side) {
       const attenuation = 1 - Math.pow(cloudCover, 1.28) * .93;
       const contrast = attenuation * (1 - daylight * .64);
       const warm = 1 - smooth(3, 17, moon.altitude);
@@ -882,10 +900,10 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
 
       // The terminator is the projection of a half-illuminated sphere.
       ctx.beginPath();
-      ctx.arc(0, 0, radius, -Math.PI / 2, Math.PI / 2);
+      ctx.arc(0,0,radius,-Math.PI/2,Math.PI/2,side < 0);
       for (let index = 36; index >= 0; index--) {
         const polar = -Math.PI / 2 + Math.PI * index / 36;
-        ctx.lineTo(Math.cos(polar) * Math.cos(phaseAngle) * radius, Math.sin(polar) * radius);
+        ctx.lineTo(side*Math.cos(polar)*Math.cos(phaseAngle)*radius,Math.sin(polar)*radius);
       }
       ctx.closePath();
       ctx.clip();
@@ -970,7 +988,17 @@ const drawSurfaces = (() => {
   ];
   const metal = [
     [[690,798],[1043,818]], [[704,810],[1043,832]], [[1288,796],[1534,813]], [[1288,807],[1535,822]],
-    [[274,858],[363,860]], [[0,754],[102,748]], [[106,746],[185,748]], [[1512,837],[1593,834]],
+    [[274,858],[363,860]], [[1512,837],[1593,834]],
+  ];
+  const wallCap = [[0,772],[82,769.5],[151.4,768.5],[151.4,773.1],[82,774],[0,776.2]];
+  const vehicleTops = [
+    [[1851,794],[1858,792],[1871,790.8],[1879,792],[1882,795],[1873,794.1],[1857,795.7]],
+    [[1892.5,793],[1904,789.7],[1920,789.4],[1920,792.9],[1904,793.2],[1893,795.4]],
+    [[1880,807.3],[1890,804.8],[1920,805.7],[1920,809.2],[1890,808.4],[1882,810.2]],
+  ];
+  const vehicleSilhouettes = [
+    [[1848,797],[1851,794],[1859,790],[1872,790],[1880,792],[1886,797],[1894,809],[1895,825],[1888,830],[1848,831]],
+    [[1879,807],[1885,802],[1892,793],[1901,790],[1920,788],[1920,830],[1880,830],[1876,823]],
   ];
   const shrubTops = [
     [12,862,16,6],[123,857,26,7],[331,831,32,7],[407,845,15,5],[452,847,17,7],
@@ -1008,6 +1036,19 @@ const drawSurfaces = (() => {
     [[1714.2, 437.3], [1733.7, 443.8]],
     [[1714.2, 517.5], [1733.7, 523.2]],
     [[1715.6, 618.4], [1735.2, 622.8]],
+    [[412,506.5],[499,518]],
+    [[427,642],[504,646.5]],
+    [[551,651],[595,654]],
+    [[366,795.3],[408,796.2]],
+    [[422,796.5],[457,797]],
+    [[511,796.8],[521,797.2]],
+    [[536,797.2],[569,797.6]],
+    [[595,798],[627,798.8]],
+    [[641,798.8],[661,799.1]],
+    [[1075,797],[1127,799]],
+    [[1140,799],[1175,800.3]],
+    [[1193,800.5],[1235,801.7]],
+    [[902,728.1],[959,728.6]],
   ];
   const parking = [[0,907],[224,898],[368,892],[518,885],[669,875],[780,883],[918,878],[1047,878],
     [1163,866],[1303,855],[1450,859],[1590,849],[1698,837],[1833,836],[1920,842],[1920,978],
@@ -1112,6 +1153,7 @@ const drawSurfaces = (() => {
     polygons(context,[parking], 'rgba(255,255,255,.78)');
     polygons(context,walkway,'rgba(255,255,255,.55)');
     polygons(context,roofPlanes,'rgba(255,255,255,.75)');
+    polygons(context,[wallCap,...vehicleTops],'rgba(255,255,255,.72)');
     ribbons(context,ridges,3.4,0,'rgba(255,255,255,.80)',4);
     ribbons(context,sills,1.8,0,'rgba(255,255,255,.68)',8);
     ribbons(context,metal,1.6,0,'rgba(255,255,255,.63)',2);
@@ -1123,6 +1165,8 @@ const drawSurfaces = (() => {
     polygons(context,garden,'rgba(255,255,255,.80)');
     context.filter='none';
     polygons(context,roofPlanes,'rgba(255,255,255,.96)');
+    polygons(context,[wallCap],'rgba(255,255,255,.94)');
+    polygons(context,vehicleTops,'rgba(255,255,255,.80)');
     ribbons(context,ridges,4.8,1.1,'rgba(255,255,255,.94)',1);
     ribbons(context,sills,2.7,.25,'rgba(255,255,255,.89)',2);
     ribbons(context,metal,2.3,.3,'rgba(255,255,255,.77)',3);
@@ -1145,6 +1189,12 @@ const drawSurfaces = (() => {
     }
     preserveForeground(context);
   }
+  function keepVehiclesClear(context) {
+    context.save();
+    context.globalCompositeOperation='destination-out';
+    polygons(context,vehicleSilhouettes);
+    context.restore();
+  }
   function frostLayers() {
     const raised=canvas(), verge=canvas(), road=canvas(), frozen=canvas(), sheen=canvas();
     snowRaised(raised.getContext('2d'));
@@ -1153,8 +1203,10 @@ const drawSurfaces = (() => {
     polygons(vergeCtx,driftBanks);
     polygons(vergeCtx,walkway,'rgba(255,255,255,.69)');
     vergeCtx.filter='none';
+    keepVehiclesClear(vergeCtx);
     const roadCtx=road.getContext('2d');
     polygons(roadCtx,[parking]);
+    keepVehiclesClear(roadCtx);
     // Less powder remains in the two used vehicle tracks leading toward the
     // camera and through the row directly in front of the entrance.
     roadCtx.globalCompositeOperation='destination-out';
@@ -1647,22 +1699,23 @@ const drawSurfaces = (() => {
     startLightning(t, amount) {
       const x = random(105, WIDTH - 90);
       const y = random(25, 100);
-      const tip = random(655, 770);
-      const hasBolt = Math.random() < .29;
+      const proximity = Math.sqrt(amount) * random(.78,1);
+      const tip = mix(255,745,proximity)+random(-42,42);
+      const hasBolt = Math.random() < mix(.12,.32,amount);
       const segments = [[x, y]];
       const forks = [];
       if (hasBolt) {
         let px = x;
-        const drift = random(-135, 135);
+        const drift = random(-135,135)*mix(.42,1.18,proximity);
         let py = y;
         let i = 0;
         while (py < tip) {
-          const interval = random(12, 37);
-          px += random(-22, 25) + drift * (interval / (tip - y));
+          const interval = random(12,37)*mix(.66,1.15,proximity);
+          px += random(-22,25)*mix(.45,1.25,proximity) + drift*(interval/(tip-y));
           py += interval;
           i += 1;
           segments.push([px, py]);
-          if (i > 3 && py < tip * .60 && Math.random() < .20) {
+          if (i > 3 && py < tip*.69 && Math.random() < mix(.06,.27,proximity)) {
             const direction = Math.random() < .5 ? -1 : 1;
             const branch = [[px, py]];
             let bx = px;
@@ -1676,8 +1729,8 @@ const drawSurfaces = (() => {
           }
         }
       }
-      this.flash = {x, y, segments, forks, hasBolt, start: t, volume: random(.72, 1) * amount,
-        offset: random(.115, .23), repeat: Math.random() < .76};
+      this.flash = {x,y,segments,forks,hasBolt,proximity,start:t,volume:random(.72,1)*amount,
+        offset:random(.16,.25),repeat:Math.random() < .76};
       this.nextLightning = t + random(3.5, 8.5) * (1 + (1 - amount) * 2.7);
     }
 
@@ -1690,15 +1743,18 @@ const drawSurfaces = (() => {
       this.nextLightning ??= t + random(.75, 1.8) * (1.6 - amount * .6);
       if (t >= this.nextLightning) this.startLightning(t, amount);
       if (!this.flash) return;
-      const {x, y, segments, forks, hasBolt, start, volume, offset, repeat} = this.flash;
+      const {x,y,segments,forks,hasBolt,proximity,start,volume,offset,repeat} = this.flash;
       const age = t - start;
       if (age < 0 || age > .78) {
         this.flash = null;
         return;
       }
-      const first = Math.exp(-age / .063);
-      const second = repeat && age >= offset ? Math.exp(-(age - offset) / .059) * .83 : 0;
-      const third = repeat && age >= offset + .115 ? Math.exp(-(age - offset - .115) / .047) * .36 : 0;
+      const rise = mix(.078,.043,proximity);
+      const pulse = (seconds, attack, decay) =>
+        smooth(0,attack,seconds) * Math.exp(-Math.max(0,seconds-attack)/decay);
+      const first = pulse(age,rise,.074);
+      const second = repeat ? pulse(age-offset,rise*.78,.059)*.83 : 0;
+      const third = repeat ? pulse(age-offset-.115,rise*.69,.047)*.36 : 0;
       const emission = Math.max(first, second, third);
       if (emission < .013) return;
       const a = volume * emission;
@@ -1709,13 +1765,15 @@ const drawSurfaces = (() => {
       sheet.addColorStop(1, 'rgba(107,129,168,0)');
       ctx.fillStyle = sheet;
       ctx.fillRect(0, 0, WIDTH, 560);
-      const bloom = ctx.createRadialGradient(x, y + 80, 4, x, y + 80, 810);
+      const radius = mix(390,890,proximity);
+      const bloom = ctx.createRadialGradient(x,y+80,4,x,y+80,radius);
       bloom.addColorStop(0, `rgba(194,213,255,${a * .78})`);
       bloom.addColorStop(.28, `rgba(151,177,231,${a * .47})`);
       bloom.addColorStop(.69, `rgba(123,152,210,${a * .16})`);
       bloom.addColorStop(1, 'rgba(123,152,210,0)');
       ctx.fillStyle = bloom;
-      ctx.fillRect(Math.max(0, x - 820), 0, Math.min(WIDTH, x + 820) - Math.max(0, x - 820), 930);
+      const left = Math.max(0,x-radius);
+      ctx.fillRect(left,0,Math.min(WIDTH,x+radius)-left,930);
 
       if (!hasBolt) return;
       const strike = new Path2D();
@@ -1733,16 +1791,16 @@ const drawSurfaces = (() => {
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.strokeStyle = `rgba(125,169,255,${a * .23})`;
-      ctx.lineWidth = 14;
+      ctx.lineWidth = mix(4.5,18,proximity);
       ctx.stroke(strike);
       ctx.strokeStyle = `rgba(151,190,255,${a * .77})`;
-      ctx.lineWidth = 4.8;
+      ctx.lineWidth = mix(1.7,5.8,proximity);
       ctx.stroke(strike);
       ctx.strokeStyle = `rgba(217,232,254,${a * .94})`;
-      ctx.lineWidth = 1.75;
+      ctx.lineWidth = mix(.72,2.7,proximity);
       ctx.stroke(strike);
       ctx.strokeStyle = `rgba(191,214,253,${a * .73})`;
-      ctx.lineWidth = 1.04;
+      ctx.lineWidth = mix(.45,1.5,proximity);
       ctx.stroke(branches);
     }
 
@@ -1828,15 +1886,18 @@ const drawSurfaces = (() => {
         return;
       }
       const shape = this.tornadoLocation(t);
-      if (shape.dipping && !this.lastDip) {
+      const before = this.tornadoLocation(Math.max(this.tornadoStart,t-.025));
+      const after = this.tornadoLocation(t+.025);
+      const descending = after.y+after.length > before.y+before.length;
+      if (shape.dipping && !this.lastDip && descending) {
         this.boardBudget = Math.floor(random(2,4.95));
         this.nextBoard = t+random(.08,.38);
-      } else if (!shape.dipping) {
+      } else if (!shape.dipping || !descending) {
         this.boardBudget = 0;
         this.nextBoard = null;
       }
       this.lastDip = shape.dipping;
-      if (shape.dipping && this.boardBudget > 0 && t >= this.nextBoard) {
+      if (shape.dipping && descending && this.boardBudget > 0 && this.nextBoard !== null && t >= this.nextBoard) {
         this.boardSprites ??= [plankSprite(57), plankSprite(271), plankSprite(599)];
         const source = clamp(shape.tipX+random(-103,91),14,1789);
         this.boards.push({
@@ -1899,14 +1960,17 @@ const drawSurfaces = (() => {
   const types = {rain: 'rain', drizzle: 'rain', snow: 'snow', snow_grains: 'snow', ice_crystals: 'snow',
     ice_pellets: 'sleet', snow_pellets: 'sleet', hail: 'hail', fog: 'fog', fog_mist: 'mist',
     mist: 'mist', thunderstorms: 'thunderstorm', thunderstorm: 'thunderstorm'};
-  const strength = {light: .26, moderate: .49, heavy: .84};
+  const strength = {trace:.10, light:.26, moderate:.49, heavy:.84, downpour:.92};
+  const guideposts = {rain:0, snow:1, freezingRain:.5, sleet:.65, hail:.5};
+  const rateNames = {rain:['rainfallRate','rainRate'], snow:['snowfallRate','snowRate'],
+    freezingRain:['freezingRainRate'], sleet:['sleetRate','icePelletRate'], hail:['hailRate']};
   const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));
   const text = value => typeof value === 'string' ? value.trim() : '';
   const lower = value => text(value).toLowerCase();
   const time = value => typeof value === 'string' ? Date.parse(value) : NaN;
   const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 
-  function metarPhenomena(code, report) {
+  function metarPhenomena(code, report, smallHail) {
     const raw = text(code).toUpperCase();
     const matched = /^([+-]|VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?((?:[A-Z]{2}){0,3})$/.exec(raw);
     if (!matched || !raw) return false;
@@ -1917,7 +1981,8 @@ const drawSurfaces = (() => {
     if (descriptor === 'TS') report('thunderstorm', level, sign === 'VC');
     for (const pair of pairs) {
       if ((descriptor === 'BL' || descriptor === 'DR') && pair === 'SN') continue;
-      const kind = descriptor === 'FZ' && (pair === 'RA' || pair === 'DZ') ? 'freezingRain' : tokens[pair];
+      const kind = descriptor === 'FZ' && (pair === 'RA' || pair === 'DZ') ? 'freezingRain' :
+        pair === 'GS' && smallHail ? 'hail' : tokens[pair];
       if (kind) report(kind, level, sign === 'VC');
     }
     return true;
@@ -1925,24 +1990,33 @@ const drawSurfaces = (() => {
 
   function descriptionPhenomena(description, report) {
     const value = lower(description).replace(/[-/]/g, ' ');
-    if (!value) return;
-    const level = /\bheavy\b/.test(value) ? 'heavy' : /\b(light|drizzle)\b/.test(value) ? 'light' : 'moderate';
-    const nearby = /\b(vicinity|nearby|in the distance)\b/.test(value);
-    const freezing = /\bfreezing (rain|drizzle)\b/.test(value);
-    const nonFallingSnow = /\b(blowing|drifting) snow\b/.test(value);
-    if (/\b(thunderstorms?|t storms?)\b/.test(value)) report('thunderstorm', level, nearby);
-    if (/\bice pellets\b|\bsleet\b|\bsnow pellets\b/.test(value)) report('sleet', level, nearby);
-    if (/\bhail\b/.test(value)) report('hail', level, nearby);
-    if (/\bsnow\b|\bice crystals\b/.test(value) && !nonFallingSnow && !/\bsnow pellets\b/.test(value)) report('snow', level, nearby);
-    if (freezing) report('freezingRain', level, nearby);
-    else if (/\brain\b|\bdrizzle\b|\brain showers\b/.test(value)) report('rain', level, nearby);
-    if (/\bfog mist\b|\bmist\b/.test(value)) report('mist', level, nearby);
-    else if (/\bfog\b/.test(value)) report('fog', level, nearby);
+    const phrases = /\b(freezing\s+(?:rain|drizzle)|(?:snow\s+)?flurr(?:y|ies)|sprinkles?|downpours?|small hail|hail|ice pellets|snow pellets|sleet|ice crystals|(?:blowing|drifting) snow|snow(?: showers)?|(?:rain\s+)?showers|rain|drizzle|thunderstorms?|t storms?|fog mist|fog|mist)\b/g;
+    const matches = [...value.matchAll(phrases)];
+    for (const [index, match] of matches.entries()) {
+      const phrase = match[0];
+      const previous = matches[index-1];
+      const prefix = value.slice(previous ? previous.index+previous[0].length : 0,match.index);
+      const after = value.slice(match.index+phrase.length,matches[index+1]?.index ?? value.length);
+      const nearby = /\b(?:vicinity|nearby|in the distance)\b/.test(prefix) ||
+        /^\s*(?:in (?:the )?vicinity|nearby|in the distance)\b/.test(after);
+      if (/^(?:blowing|drifting) snow$/.test(phrase)) continue;
+      const downpour = phrase.startsWith('downpour');
+      const trace = phrase.includes('flurr') || phrase.startsWith('sprinkle');
+      const level = downpour ? 'downpour' : trace ? 'trace' : /\bheavy\b/.test(prefix) ? 'heavy' :
+        /\blight\b/.test(prefix) || phrase.includes('drizzle') ? 'light' : 'moderate';
+      const kind = phrase.startsWith('freezing') ? 'freezingRain' :
+        phrase.includes('hail') ? 'hail' :
+        /^(?:ice pellets|snow pellets|sleet)$/.test(phrase) ? 'sleet' :
+        /^(?:snow|flurr|ice crystals)/.test(phrase) ? 'snow' :
+        /^(?:thunderstorm|t storm)/.test(phrase) ? 'thunderstorm' :
+        phrase.includes('mist') ? 'mist' : phrase === 'fog' ? 'fog' : 'rain';
+      report(kind, level, nearby);
+    }
   }
 
   function visibilityMeters(measurement) {
     if (!validMeasurement(measurement)) return null;
-    const unit = lower(measurement.unitCode).split(':').at(-1);
+    const unit = lower(measurement.unitCode || measurement.unit).split(':').at(-1);
     const multiplier = {m: 1, km: 1000, mi: 1609.344, 'mi_us': 1609.344, 'mi_stat': 1609.344, ft: .3048}[unit];
     return multiplier ? measurement.value * multiplier : null;
   }
@@ -1954,28 +2028,38 @@ const drawSurfaces = (() => {
 
   function amountInMm(entry, isRate) {
     if (!validMeasurement(entry)) return null;
-    const unit = lower(entry.unitCode).split(':').at(-1).replace(/\s/g, '');
+    const unit = lower(entry.unitCode || entry.unit).split(':').at(-1).replace(/\s/g, '');
     if (isRate && unit === 'kg_m-2_s-1') return entry.value * 3600;
+    if (isRate && unit === 'kg_m-2_h-1') return entry.value;
     const match = /^(mm|cm|m|in|inch)(?:(_h-1|h-1|\/h|\/hr|\/hour|perhour|_s-1|s-1|\/s))?$/.exec(unit);
     if (!match || Boolean(match[2]) !== isRate) return null;
     const factor = {mm: 1, cm: 10, m: 1000, in: 25.4, inch: 25.4}[match[1]];
     return entry.value * factor * (match[2]?.includes('s') ? 3600 : 1);
   }
 
-  function precipitationRate(observation, kind) {
-    const relevant = {rain: ['rainfallRate', 'rainRate'], snow: ['snowfallRate', 'snowRate'],
-      freezingRain: ['freezingRainRate'], sleet: ['sleetRate', 'icePelletRate'], hail: ['hailRate']}[kind] || [];
-    for (const name of [...relevant, 'precipitationRate', 'precipitationIntensity']) {
+  function firstRate(observation, names) {
+    for (const name of names) {
       const value = amountInMm(observation[name], true);
-      if (value !== null) return {value, basis: name.startsWith('snow') ? 'snow depth rate' : 'reported rate'};
+      if (value !== null) return {value, basis:name.startsWith('snow') ? 'snow depth rate' : 'reported rate'};
     }
-    const hourly = amountInMm(observation.precipitationLastHour, false);
-    // A positive accumulation in the last hour is a measured liquid-equivalent
-    // average. The 3/6-hour totals do not describe the current event's rate.
-    return hourly > 0 ? {value: hourly, basis: 'one-hour liquid-equivalent average'} : null;
+    return null;
   }
 
-  function cloudAmount(observation) {
+  function observedSnowDepth(observation) {
+    for (const field of ['snowDepth','snowOnGround','snowDepthOnGround']) {
+      const amount = amountInMm(observation[field],false);
+      if (amount !== null) return {snow:clamp(amount/180), snowReported:true};
+    }
+    return {};
+  }
+
+  function rateStrength(value, kind, basis) {
+    if (value === 0) return 0;
+    const scale = basis === 'snow depth rate' ? 12 : kind === 'snow' ? 2 : 5;
+    return .12+.88*(1-Math.exp(-value/scale));
+  }
+
+  function cloudAmount(observation, wet, fog, lightning) {
     const layers = Array.isArray(observation.cloudLayers) ? observation.cloudLayers : [];
     const known = layers.map(layer => cloudCoverage[text(layer?.amount).toUpperCase()]).filter(Number.isFinite);
     if (known.length) return Math.max(...known);
@@ -1983,12 +2067,16 @@ const drawSurfaces = (() => {
     if (/overcast|cloudy/.test(description)) return /partly/.test(description) ? .45 : /mostly/.test(description) ? .77 : 1;
     if (/mostly clear|few clouds/.test(description)) return .18;
     if (/partly sunny|scattered clouds/.test(description)) return .44;
+    if (lightning > .4) return .85;
+    if (wet) return .68;
+    if (fog) return .44+.24*fog;
     return 0;
   }
 
   function normalizeObservation(observation) {
     if (!record(observation)) return {...clear};
     const found = new Map();
+    const smallHail = /\bsmall[ -]+hail\b/i.test(text(observation.textDescription));
     let lightning = 0;
     const report = (kind, level, nearby) => {
       if (kind === 'thunderstorm') lightning = Math.max(lightning, nearby ? .35 : 1);
@@ -1998,42 +2086,54 @@ const drawSurfaces = (() => {
     for (const entry of structured) {
       if (!record(entry)) continue;
       const raw = text(entry.rawString).toUpperCase();
-      const decoded = metarPhenomena(raw, (kind, level, nearby) => report(kind, level, nearby || entry.inVicinity));
+      const decoded = metarPhenomena(raw, (kind, level, nearby) => report(kind, level, nearby || entry.inVicinity), smallHail);
       if (decoded) continue;
       const weather = lower(entry.weather), modifier = lower(entry.modifier);
       if (!Object.hasOwn(types, weather)) continue;
       if (weather === 'snow' && ['blowing', 'low_drifting'].includes(modifier)) continue;
-      const kind = modifier === 'freezing' && types[weather] === 'rain' ? 'freezingRain' : types[weather];
+      const kind = modifier === 'freezing' && types[weather] === 'rain' ? 'freezingRain' :
+        weather === 'snow_pellets' && smallHail ? 'hail' : types[weather];
       report(kind, lower(entry.intensity), entry.inVicinity);
     }
-    for (const code of text(observation.rawMessage).split(/\bRMK\b/i)[0].split(/\s+/)) metarPhenomena(code, report);
-    const description = (kind, level, nearby) => {
+    for (const code of text(observation.rawMessage).split(/\bRMK\b/i)[0].split(/\s+/)) {
+      metarPhenomena(code, report, smallHail);
+    }
+    descriptionPhenomena(observation.textDescription, (kind, level, nearby) => {
       if (kind === 'thunderstorm' && lightning) return;
       if ((kind === 'fog' || kind === 'mist') && (found.has('fog') || found.has('mist'))) return;
-      if (!['thunderstorm', 'fog', 'mist'].includes(kind) && hasPrecipitation) return;
-      report(kind, level, nearby);
-    };
-    const hasPrecipitation = [...found.keys()].some(kind => kind !== 'fog' && kind !== 'mist');
-    descriptionPhenomena(observation.textDescription, description);
+      if (!found.has(kind)) report(kind, level, nearby);
+    });
 
     const visibility = visibilityMeters(observation.visibility);
     const fogKind = found.has('fog') ? 'fog' : found.has('mist') ? 'mist' : null;
     const fogFallback = fogKind === 'fog' ? (found.get('fog') >= strength.heavy ? .86 : .61) : .34;
     const fog = !fogKind ? 0 : visibility === null ? fogFallback : clamp(1 - visibility / (fogKind === 'fog' ? 5000 : 9000), .12, 1);
-    const snow = found.get('snow') || 0, rain = found.get('rain') || 0;
-    const wet = found.has('hail') ? 'hail' : found.has('freezingRain') ? 'freezingRain' : found.has('sleet') ? 'sleet' :
-      snow && rain ? 'mix' : snow ? 'snow' : rain ? 'rain' : null;
+    const wetTypes = [...found.keys()].filter(kind => Object.hasOwn(guideposts,kind));
+    const generic = wetTypes.length ? firstRate(observation,['precipitationRate','precipitationIntensity']) : null;
+    const weights = {};
+    const scaleTotal = wetTypes.reduce((sum,kind) => sum+found.get(kind),0);
+    let estimated = false;
+    let diagnosticRate = generic;
+    for (const type of wetTypes) {
+      const specific = firstRate(observation,rateNames[type]);
+      if (specific) diagnosticRate ??= specific;
+      const rate = specific || generic;
+      const amount = specific ? specific.value : generic ? generic.value*found.get(type)/scaleTotal : null;
+      weights[type] = rate ? rateStrength(amount,type,rate.basis) : found.get(type);
+      if (!rate) estimated = true;
+    }
+    const intensity = Math.max(0,...Object.values(weights));
+    const weightSum = Object.values(weights).reduce((sum,amount) => sum+amount,0);
+    const mix = weightSum > 0 ? wetTypes.reduce((sum,type) => sum+weights[type]*guideposts[type],0)/weightSum :
+      guideposts[wetTypes[0]] ?? 0;
+    const wet = wetTypes.length > 1 ? 'mix' : wetTypes[0];
     const kind = lightning && (!wet || wet === 'rain') ? 'thunderstorm' : wet || (fog ? 'fog' : 'clear');
-    const rate = wet ? precipitationRate(observation, wet) : null;
-    const scale = rate?.basis === 'snow depth rate' ? 12 : wet === 'snow' ? 2 : 5;
-    const intensity = rate ? (rate.value === 0 ? 0 : .12 + .88 * (1 - Math.exp(-rate.value / scale))) :
-      wet === 'mix' ? Math.max(snow, rain) : wet ? found.get(wet) : kind === 'fog' ? fog : 0;
-    const blend = wet === 'mix' ? snow / (snow + rain) : wet === 'snow' ? 1 : 0;
-    const weights = wet === 'mix' ? {rain: intensity * (1 - blend), snow: intensity * blend} : null;
-    return {kind, intensity, mix: blend, ...(weights ? {weights} : {}),
-      fog, lightning, clouds: cloudAmount(observation), estimated: wet !== null && rate === null,
-      rateMmHour: rate?.value ?? null, rateBasis: rate?.basis ?? null, visibilityMeters: visibility,
-      fogEstimated: Boolean(fogKind && visibility === null)};
+    return {
+      kind, intensity, mix, ...(wetTypes.length ? {weights} : {}), ...observedSnowDepth(observation),
+      fog, lightning, clouds:cloudAmount(observation,wet,fog,lightning), estimated,
+      rateMmHour:diagnosticRate?.value ?? null, rateBasis:diagnosticRate?.basis ?? null,
+      visibilityMeters:visibility, fogEstimated:Boolean(fogKind && visibility === null),
+    };
   }
 
   function ringPosition(location, ring) {
@@ -2145,23 +2245,27 @@ const drawSurfaces = (() => {
   }
 
   function pollingDelay(part, state, failures = 0) {
-    const activePrecipitation = !['clear', 'fog'].includes(state.kind);
-    const activeWarning = state.tornado || /warning|watch/i.test(state.warning);
-    const base = part === 'observation' ? (activePrecipitation || state.fog || activeWarning ? 5 : 10) * minute :
-      (activeWarning ? 60 : state.lightning || activePrecipitation ? 90 : 120) * 1000;
+    const precipitation = state.intensity ?? (!['clear','fog'].includes(state.kind) ? .35 : 0);
+    const activeWarning = state.tornado || /warning\s*$/i.test(state.warning || '');
+    const activeWatch = /watch\s*$/i.test(state.warning || '');
+    const severe = precipitation >= .65 || state.lightning >= .5;
+    const wet = precipitation > .006 || state.lightning > .01;
+    const base = part === 'observation' ?
+      (activeWarning ? 3 : severe || activeWatch ? 4 : wet ? 5 : state.fog ? 7 : 10)*minute :
+      (activeWarning ? 60 : activeWatch ? 75 : severe ? 80 : wet ? 90 : state.fog ? 105 : 120)*1000;
     if (!failures) return base;
     const floor = part === 'observation' ? 5 * minute : minute;
     return Math.max(base, Math.min(floor * 2 ** Math.min(failures - 1, 4), part === 'observation' ? 60 * minute : 10 * minute));
   }
 
   function sameOriginEndpoint() {
-    const domain = globalThis.location?.hostname;
-    return domain === 'cmpri-engineering.com' || domain === 'www.cmpri-engineering.com' ? '/api/weather-preview' : null;
+    return ['https://cmpri-engineering.com','https://www.cmpri-engineering.com'].includes(globalThis.location?.origin) ?
+      '/api/weather-preview' : null;
   }
 
   function emptyPart() {
     return {state: 'waiting', data: null, source: null, stamp: NaN, transport: null,
-      checkedAt: null, startedAt: null, nextPollAt: null, error: null, failures: 0, timer: null, controller: null};
+      checkedAt:null, startedAt:null, nextPollAt:null, retryAt:0, freshUntil:0, error:null, failures:0, timer:null, controller:null};
   }
 
   class CmpriWeatherFeed {
@@ -2187,7 +2291,16 @@ const drawSurfaces = (() => {
       this.generation++;
       this.previous = '';
       this.publish();
-      if (!this.external) parts.forEach(part => void this.poll(part));
+      if (!this.external) for (const part of parts) {
+        const stream = this.streams[part];
+        const waitUntil = Math.max(stream.retryAt,stream.freshUntil);
+        if (waitUntil <= this.now()) void this.poll(part);
+        else {
+          stream.startedAt = this.now();
+          stream.nextPollAt = waitUntil;
+          stream.timer = setTimeout(() => void this.poll(part),waitUntil-this.now());
+        }
+      }
     }
 
     stop() {
@@ -2227,8 +2340,20 @@ const drawSurfaces = (() => {
       try {
         const response = await this.fetcher(endpoint, {signal: timeout.signal, credentials: 'omit', mode: 'cors',
           cache: 'default', redirect: 'error', headers: {Accept: 'application/geo+json, application/json'}});
-        if (!response.ok) throw new Error(`${transport} returned HTTP ${response.status}.`);
-        return validate(part, await response.json(), transport, this.now());
+        const now = this.now();
+        if (!response.ok) {
+          const error = new Error(`${transport} returned HTTP ${response.status}.`);
+          const header = response.headers?.get('Retry-After');
+          const retry = header && /^\d+$/.test(header) ? now+Number(header)*1000 : Date.parse(header);
+          error.retryAt = Number.isFinite(retry) ? retry : 0;
+          error.throttled = response.status === 429 || (response.status === 503 && error.retryAt > now);
+          throw error;
+        }
+        const cache = response.headers?.get('Cache-Control') || '';
+        const maxAge = Number(/(?:^|,)\s*max-age=(\d+)/i.exec(cache)?.[1] || 0);
+        const age = Number(response.headers?.get('Age') || 0);
+        return {...validate(part,await response.json(),transport,now),
+          retryAt:0, freshUntil:now+Math.max(0,maxAge-(Number.isFinite(age) ? age : 0))*1000};
       } finally {
         clearTimeout(timer);
         controller.signal.removeEventListener('abort', abort);
@@ -2245,6 +2370,7 @@ const drawSurfaces = (() => {
       stream.state = stream.data !== null ? 'retrying' : 'unavailable';
       stream.checkedAt = this.now();
       stream.failures++;
+      stream.retryAt = Math.max(stream.retryAt,error?.retryAt || 0);
       stream.error = error instanceof Error ? error.message : String(error);
     }
 
@@ -2265,7 +2391,7 @@ const drawSurfaces = (() => {
             endpoint.searchParams.set('part', part);
             weather = await this.request(part, endpoint.href, 'CMPRI', controller);
           } catch (error) {
-            if (controller.signal.aborted) throw error;
+            if (controller.signal.aborted || error?.throttled) throw error;
           }
         }
         if (!weather) weather = await this.request(part, official[part], 'NWS', controller);
@@ -2287,7 +2413,7 @@ const drawSurfaces = (() => {
       const current = observation.data && validObservationTime(observation.stamp, now);
       const active = normalizeAlerts(alerts.data, alerts.source, now);
       const conditions = current ? observation.data : clear;
-      const next = {...conditions, tornado: active.tornado, warning: active.warning, alerts: active.alertList,
+      const next = {...conditions, observationStamp:current ? observation.stamp : null, tornado: active.tornado, warning: active.warning, alerts: active.alertList,
         boards: false, observationAvailable: Boolean(current), alertsKnown: alerts.state === 'live'};
       const signature = JSON.stringify(next);
       this.state = next;
@@ -2305,7 +2431,9 @@ const drawSurfaces = (() => {
       if (!this.external) for (const part of parts) {
         const stream = this.streams[part];
         if (stream.controller || stream.startedAt === null) continue;
-        const nextPollAt = Math.max(now + 50, stream.startedAt + pollingDelay(part, next, stream.failures));
+        const nextPollAt = Math.max(now+50,stream.retryAt,stream.freshUntil,
+          stream.startedAt+pollingDelay(part,next,stream.failures));
+        if (stream.nextPollAt === nextPollAt && stream.timer !== null) continue;
         clearTimeout(stream.timer);
         stream.nextPollAt = nextPollAt;
         stream.timer = setTimeout(() => void this.poll(part), nextPollAt - now);
@@ -2338,13 +2466,14 @@ const drawSurfaces = (() => {
         tornado: false,
         boards: false,
     });
-    const liveAstronomy = Object.freeze({
+    const liveTests = Object.freeze({
         sunPosition: null,
         moonPosition: null,
         moonPhase: null,
+        estimate: false,
     });
     const weatherValues = ['intensity', 'mix', 'snow', 'fog', 'lightning'];
-    const kinds = new Set(['clear', 'rain', 'snow', 'freezingRain', 'sleet', 'hail', 'thunderstorm', 'fog']);
+    const kinds = new Set(['clear', 'mix', 'rain', 'snow', 'freezingRain', 'sleet', 'hail', 'thunderstorm', 'fog']);
     const minutesByLabel = [
         [15, '15 min'],
         [30, '30 min'],
@@ -2374,21 +2503,6 @@ const drawSurfaces = (() => {
         return state;
     }
 
-    function precipitationKind(mix) {
-        if (mix <= .30) return 'rain';
-        if (mix < .44) return 'sleet';
-        if (mix <= .56) return 'freezingRain';
-        if (mix < .70) return 'sleet';
-        return 'snow';
-    }
-
-    function manualKind(state) {
-        if (state.lightning >= .12 && state.mix < .34) return 'thunderstorm';
-        if (state.intensity > 0) return precipitationKind(state.mix);
-        if (state.fog > 0) return 'fog';
-        return 'clear';
-    }
-
     function precipitationLabel(value) {
         if (value === 0) return 'Rain';
         if (value === 50) return 'Ice';
@@ -2400,7 +2514,7 @@ const drawSurfaces = (() => {
     function rangeMarkup(key, label, extraClass) {
         return `<label class="cmpri-wx-range ${extraClass || ''}">
           <span class="cmpri-wx-range-name">${label}<output data-value="${key}"></output></span>
-          <input type="range" min="0" max="100" step="1" data-field="${key}">
+          <input type="range" min="0" max="100" step="1" data-field="${key}" aria-label="${label}">
         </label>`;
     }
 
@@ -2414,19 +2528,10 @@ const drawSurfaces = (() => {
     function styleControls() {
         const sheet = document.createElement('style');
         sheet.textContent = `
-          .cmpri-wx-pencil {
-            position:fixed; right:max(12px, env(safe-area-inset-right)); bottom:max(12px, env(safe-area-inset-bottom));
-            display:grid; place-items:center; z-index:20; width:44px; height:44px;
-            border:0; background:none; color:rgba(242,246,251,.53);
-            cursor:pointer; pointer-events:auto; padding:0; outline-offset:0;
-            filter:drop-shadow(0 1px 2px rgba(0,0,0,.9));
-          }
-          .cmpri-wx-pencil svg { width:20px; height:20px; }
-          .cmpri-wx-pencil:hover, .cmpri-wx-pencil:focus-visible { color:#fff; }
-          .cmpri-wx-pencil:focus-visible, .cmpri-wx-dialog :focus-visible { outline:2px solid #a9d6f6; outline-offset:3px; }
+          .cmpri-wx-dialog :focus-visible { outline:2px solid #a9d6f6; outline-offset:3px; }
           .cmpri-wx-dialog {
             box-sizing:border-box; width:min(440px, calc(100vw - 24px));
-            max-height:calc(100dvh - 24px); margin:auto; padding:0; border:1px solid #4c5663;
+            max-height:calc(100dvh - 112px - env(safe-area-inset-bottom)); margin:auto; padding:0; border:1px solid #4c5663;
             border-radius:13px; color:#f1f4f7; background:rgba(21,27,36,.97);
             box-shadow:0 24px 70px rgba(0,0,0,.55); overflow:auto; pointer-events:auto;
             color-scheme:dark; font:14px/1.35 system-ui, sans-serif;
@@ -2483,6 +2588,7 @@ const drawSurfaces = (() => {
           .cmpri-wx-test .cmpri-wx-range { font-size:12px; }
           .cmpri-wx-test .cmpri-wx-range input { margin-top:2px; height:15px; }
           .cmpri-wx-test .cmpri-wx-range output { font-size:11px; }
+          .cmpri-wx-test .cmpri-wx-toggle { font-size:12px; }
           .cmpri-wx-dialog :disabled { cursor:wait; opacity:.65; }
           @media (max-width:360px) {
             .cmpri-wx-body { padding:15px; }
@@ -2495,8 +2601,9 @@ const drawSurfaces = (() => {
 
     window.createWeatherControls = function createWeatherControls(options = {}) {
         let current = weatherState(options.getCurrent?.());
-        let draft = null;
-        let astronomy = { ...liveAstronomy };
+        let editing = false;
+        let changes = {};
+        let tests = { ...liveTests };
         let pending = false;
 
         if (options.canEdit !== true) {
@@ -2512,7 +2619,7 @@ const drawSurfaces = (() => {
         const stylesheet = styleControls();
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'cmpri-wx-pencil';
+        button.className = 'seasonal-outline-icon cmpri-wx-pencil';
         button.title = 'Weather controls';
         button.setAttribute('aria-label', 'Open weather controls');
         button.setAttribute('aria-haspopup', 'dialog');
@@ -2556,9 +2663,11 @@ const drawSurfaces = (() => {
             ${rangeMarkup('sunPosition', 'Sun position')}
             ${rangeMarkup('moonPosition', 'Moon position')}
             ${rangeMarkup('moonPhase', 'Moon phase')}
+            ${toggleMarkup('estimate', 'ESTIMATE')}
           </fieldset>
         </div>`;
-        host.append(button, modal);
+        options.iconMount.prepend(button);
+        host.append(modal);
 
         const fields = new Map([...modal.querySelectorAll('[data-field]')].map(input => [input.dataset.field, input]));
         const outputs = new Map([...modal.querySelectorAll('[data-value]')].map(output => [output.dataset.value, output]));
@@ -2571,35 +2680,41 @@ const drawSurfaces = (() => {
             const slider = fields.get(name);
             if (!output || !slider) return;
             const percent = Math.round(value * 100);
-            const text = value === null ? 'Live' : name === 'mix' ? precipitationLabel(percent) : percent + '%';
+            const actualType = name === 'mix' && !('mix' in changes) ? {
+                freezingRain: 'Freezing rain', sleet: 'Sleet', hail: 'Hail',
+                mix: 'Mixed precipitation',
+            }[current.kind] : null;
+            const text = value === null ? 'Live' : name === 'mix' ? actualType || precipitationLabel(percent) : percent + '%';
             output.textContent = text;
             slider.setAttribute('aria-valuetext', text);
         }
 
         function render() {
-            const active = draft || current;
+            const active = {...current, ...changes};
             for (const field of weatherValues) {
                 fields.get(field).value = Math.round(active[field] * 100);
                 describeControl(field, active[field]);
             }
             for (const field of ['tornado', 'boards']) fields.get(field).checked = active[field];
-            for (const [key, value] of Object.entries(astronomy)) {
+            for (const key of ['sunPosition', 'moonPosition', 'moonPhase']) {
+                const value = tests[key];
                 const slider = fields.get(key);
-                if (!slider) continue;
                 slider.value = value === null ? (key === 'moonPhase' ? 50 : 25) : value * 100;
                 describeControl(key, value);
             }
+            fields.get('estimate').checked = tests.estimate;
         }
 
         function resetTesting() {
-            const hadOverride = Object.values(astronomy).some(value => value !== null);
-            astronomy = { ...liveAstronomy };
-            if (hadOverride) options.onTestChange?.({ ...astronomy });
+            const active = Object.keys(liveTests).some(key => tests[key] !== liveTests[key]);
+            tests = {...liveTests};
+            if (active) options.onTestChange?.({...tests});
         }
 
         function discard() {
-            if (draft) options.onDraftChange?.(null);
-            draft = null;
+            if (Object.keys(changes).length) options.onDraftChange?.(null);
+            editing = false;
+            changes = {};
             resetTesting();
             fields.get('expiration').value = '60';
             scrollPosition = 0;
@@ -2614,10 +2729,8 @@ const drawSurfaces = (() => {
 
         function open() {
             if (modal.open || pending) return;
-            if (!draft) {
-                current = weatherState(options.getCurrent?.() || current);
-                draft = { ...current };
-            }
+            current = weatherState(options.getCurrent?.() || current);
+            editing = true;
             render();
             modal.showModal();
             modal.scrollTop = scrollPosition;
@@ -2637,13 +2750,14 @@ const drawSurfaces = (() => {
         }
 
         async function perform(action) {
-            if (pending || !draft) return;
+            if (pending || !editing) return;
             notice.textContent = '';
             busy(true);
             try {
                 if (action === 'publish') {
                     const expiration = Number(fields.get('expiration').value);
-                    const result = await options.onPublish?.({ ...draft }, expiration);
+                    const changed = Object.keys(changes).length > 0 || expiration !== 60;
+                    const result = changed ? await options.onPublish?.({...changes}, expiration) : true;
                     if (result === false) throw Error('Weather could not be published.');
                     discard();
                     modal.close();
@@ -2652,7 +2766,7 @@ const drawSurfaces = (() => {
                     if (result === false) throw Error('Weather could not be removed.');
                     discard();
                     current = weatherState(options.getCurrent?.());
-                    draft = { ...current };
+                    editing = true;
                     render();
                 }
             } catch (error) {
@@ -2679,17 +2793,17 @@ const drawSurfaces = (() => {
         modal.addEventListener('input', event => {
             const input = event.target;
             const name = input.dataset.field;
-            if (!draft || pending || !name || name === 'expiration') return;
-            if (name in astronomy) {
-                astronomy[name] = Number(input.value) / 100;
-                describeControl(name, astronomy[name]);
-                options.onTestChange?.({ ...astronomy });
+            if (!editing || pending || !name || name === 'expiration') return;
+            const value = input.type === 'checkbox' ? input.checked : Number(input.value) / 100;
+            if (name in tests) {
+                tests[name] = value;
+                describeControl(name, value);
+                options.onTestChange?.({...tests});
                 return;
             }
-            draft[name] = input.type === 'checkbox' ? input.checked : Number(input.value) / 100;
-            if (['mix', 'intensity', 'fog', 'lightning'].includes(name)) draft.kind = manualKind(draft);
-            if (weatherValues.includes(name)) describeControl(name, draft[name]);
-            options.onDraftChange?.({ ...draft });
+            changes[name] = value;
+            if (weatherValues.includes(name)) describeControl(name, value);
+            options.onDraftChange?.({...changes});
         });
 
         return {
@@ -2697,7 +2811,7 @@ const drawSurfaces = (() => {
                 current = weatherState(value);
                 if (!preserveDraft) {
                     discard();
-                    if (modal.open) draft = { ...current };
+                    if (modal.open) editing = true;
                 }
                 if (modal.open) render();
             },
@@ -2715,14 +2829,15 @@ const drawSurfaces = (() => {
 
 </script>
 <script>
-/* Weather state. Astronomical test values never enter this module or storage. */
+/* Weather state. Preview-only controls never enter this module or storage. */
 const SeasonalWeatherState = (() => {
   'use strict';
   const types = ['rain', 'snow', 'freezingRain', 'sleet', 'hail', 'thunderstorm'];
+  const guideposts = {rain:0, snow:1, freezingRain:.5, sleet:.65, hail:.5, thunderstorm:0};
   const allKinds = new Set(['clear', 'fog', 'mix', ...types]);
   const clear = Object.freeze({
-    kind: 'clear', intensity: 0, mix: 0, snow: 0, fog: 0, lightning: 0,
-    tornado: false, boards: false, clouds: 0, estimated: false,
+    kind:'clear', intensity:0, mix:0, snow:0, fog:0, lightning:0,
+    tornado:false, boards:false, clouds:0, estimated:false, manual:false,
   });
   const clamp = value => Number.isFinite(Number(value)) ? Math.min(1, Math.max(0, Number(value))) : 0;
   const ease = (from, to, seconds, halfLife) => to + (from-to) * Math.pow(.5, seconds/halfLife);
@@ -2731,27 +2846,22 @@ const SeasonalWeatherState = (() => {
   function normalize(input = {}, manual = false) {
     if (!input || typeof input !== 'object') input = clear;
     const kind = input.kind === 'ice' ? 'freezingRain' : allKinds.has(input.kind) ? input.kind : 'clear';
-    const precipitation = clamp(input.intensity);
+    const weights = Object.fromEntries(types.map(type => [type, clamp(input.weights?.[type])]));
+    const hasWeights = Object.values(weights).some(Boolean);
+    const intensity = kind === 'fog' && !hasWeights ? 0 : clamp(input.intensity);
     const fog = clamp(input.fog);
     const lightning = clamp(input.lightning);
     const tornado = input.tornado === true;
-    let clouds = input.clouds == null ? (kind === 'clear' ? 0 : .57) : clamp(input.clouds);
-    if (manual) clouds = Math.max(precipitation > 0 ? .49+.31*precipitation : 0, fog*.5, lightning*.74);
-    if (tornado) clouds = Math.max(.94, clouds);
-    const defaultMix = kind === 'snow' ? 1 : kind === 'freezingRain' ? .5 : kind === 'sleet' ? .65 : 0;
-    const weights = {};
-    if (!manual && input.weights && typeof input.weights === 'object') {
-      for (const type of types) weights[type] = clamp(input.weights[type]);
-    }
-    const settings = {
-      kind: manual ? (precipitation > 0 ? 'mix' : fog > .02 ? 'fog' : lightning > .02 ? 'thunderstorm' : 'clear') : kind,
-      intensity: precipitation, mix: input.mix == null ? defaultMix : clamp(input.mix),
-      snow: clamp(input.snow), fog, lightning, tornado, boards: manual && tornado && input.boards === true,
-      clouds, estimated: !manual && input.estimated === true, manual,
+    const clouds = input.clouds == null ? (kind === 'clear' ? 0 : .57) : clamp(input.clouds);
+    const result = {
+      kind, intensity, mix: kind === 'mix' ? clamp(input.mix) : guideposts[kind] ?? clamp(input.mix),
+      snow:clamp(input.snow), fog, lightning, tornado, boards:manual && tornado && input.boards === true,
+      clouds:tornado ? Math.max(.94, clouds) : clouds,
+      estimated:!manual && input.estimated === true && intensity > 0, manual,
     };
-    if (Object.values(weights).some(Boolean)) settings.weights = weights;
-    if (!manual && input.snowReported === true) settings.snowReported = true;
-    return settings;
+    if (hasWeights && intensity > 0) result.weights = weights;
+    if (!manual && input.snowReported === true) result.snowReported = true;
+    return result;
   }
 
   function phaseWeights(weather) {
@@ -2768,37 +2878,77 @@ const SeasonalWeatherState = (() => {
     return weights;
   }
 
-  function createTrack(snow = 0, ice = 0) {
-    return { snow: clamp(snow), ice: clamp(ice), snowGoal: null };
+  function editWeather(base, changes) {
+    const input = {...base, ...changes, estimated:false};
+    if ('mix' in changes || ('intensity' in changes && base.intensity <= 0)) {
+      input.kind = 'mix';
+      delete input.weights;
+    } else if ('intensity' in changes && base.weights) {
+      if (input.intensity === 0) delete input.weights;
+      else {
+        const ratio = input.intensity / base.intensity;
+        input.weights = Object.fromEntries(Object.entries(base.weights).map(([kind, amount]) => [kind, clamp(amount * ratio)]));
+      }
+    }
+    if (input.intensity <= 0) {
+      input.kind = input.fog > .02 ? 'fog' : input.lightning > .02 ? 'thunderstorm' : 'clear';
+      delete input.weights;
+    } else if (input.kind === 'clear' || input.kind === 'fog') {
+      input.kind = 'mix';
+    }
+    if (['intensity', 'fog', 'lightning', 'tornado'].some(key => key in changes)) {
+      input.clouds = Math.max(input.intensity > 0 ? .49+.31*input.intensity : 0, input.fog*.5, input.lightning*.74);
+    }
+    return normalize(input, true);
+  }
+
+  function createTrack(snow = 0, ice = 0, snowGoal = null) {
+    return {snow:clamp(snow), ice:clamp(ice), snowGoal:snowGoal == null ? null : clamp(snowGoal)};
+  }
+
+  function liquidMeltsSnow(weather) {
+    const p = phaseWeights(weather);
+    const rain = p.rain+p.thunderstorm;
+    return rain > .012 && rain >= p.snow;
+  }
+
+  function growCover(value, seconds, rate, runoff) {
+    return clamp(value - (1/runoff - value) * Math.expm1(-rate*runoff*seconds));
   }
 
   function updateTrack(track, weather, seconds) {
     if (seconds <= 0) return;
     const p = phaseWeights(weather);
     const rain = p.rain+p.thunderstorm;
-    const snow = p.snow;
-    const freeze = p.freezingRain;
-    // A deliberate accumulation adjustment lays snow down toward the chosen
-    // level. Liquid precipitation takes precedence and clears that target.
-    if (rain > .012 && snow <= .012) {
+    const {snow, freezingRain:freeze} = p;
+    if (liquidMeltsSnow(weather)) {
       track.snowGoal = null;
-      track.snow = Math.max(0,track.snow - seconds*(.000095+rain*.00122));
-    } else if (track.snowGoal !== null) {
-      track.snow = ease(track.snow, track.snowGoal, seconds, .62);
-      if (Math.abs(track.snow-track.snowGoal) < .001) {
-        track.snow = track.snowGoal;
-        track.snowGoal = null;
-      }
-    } else if (snow > .009) {
-      if (!weather.manual) track.snow = Math.min(1,track.snow + seconds*Math.pow(snow,1.28)*.00058*(1-.53*track.snow));
+      track.snow = Math.max(0, track.snow - seconds*(.000095+rain*.00122));
     } else {
-      track.snow = Math.max(0,track.snow - seconds*.000052);
+      let remaining = seconds;
+      if (track.snowGoal !== null) {
+        const difference = Math.abs(track.snow-track.snowGoal);
+        const completion = Math.max(0, .62 * Math.log2(difference/.001));
+        const used = Math.min(seconds, completion);
+        track.snow = ease(track.snow, track.snowGoal, used, .62);
+        remaining -= used;
+        if (completion <= seconds) {
+          track.snow = track.snowGoal;
+          track.snowGoal = null;
+        }
+      }
+      if (snow > .009 && !weather.manual) {
+        const rate = Math.max(0, Math.pow(snow,1.28)*.00058 - rain*.0003);
+        track.snow = growCover(track.snow, remaining, rate, .53);
+      } else if (snow <= .009) {
+        track.snow = Math.max(0, track.snow - remaining*.000052);
+      }
     }
 
     if (freeze > .012) {
-      track.ice = Math.min(1,track.ice + seconds*(.0013*freeze+.000034)*(1-.58*track.ice));
+      track.ice = growCover(track.ice, seconds, .0013*freeze+.000034, .58);
     } else if (track.ice > 0) {
-      track.ice = Math.max(0,track.ice - seconds*(.000060+rain*.00032));
+      track.ice = Math.max(0, track.ice - seconds*(.000060+rain*.00032));
     }
   }
 
@@ -2806,101 +2956,141 @@ const SeasonalWeatherState = (() => {
     if (!record || typeof record !== 'object' || !record.weather ||
         !Number.isFinite(record.setAt) || !Number.isFinite(record.expiresAt) ||
         record.setAt > now+60_000 || record.expiresAt <= now ||
-        record.expiresAt > now+7*24*60*60*1000 ||
-        record.expiresAt <= record.setAt) return null;
+        record.expiresAt > now+7*24*60*60*1000 || record.expiresAt <= record.setAt) return null;
+    const weather = normalize(record.weather, true);
+    const start = record.surfaceStart;
     return {
-      weather: normalize(record.weather, true),
-      setAt: record.setAt,
-      expiresAt: record.expiresAt,
-      surfaceStart: {
-        snow: clamp(record.surfaceStart?.snow ?? record.weather.snow), ice: clamp(record.surfaceStart?.ice),
-      },
+      weather, setAt:record.setAt, expiresAt:record.expiresAt,
+      surfaceStart:createTrack(start?.snow ?? weather.snow, start?.ice, liquidMeltsSnow(weather) ? null : start?.snowGoal),
     };
   }
 
   function trackForRecord(record, now = Date.now()) {
     if (!record) return null;
-    const track = createTrack(record.surfaceStart.snow, record.surfaceStart.ice);
+    const start = record.surfaceStart;
+    const track = createTrack(start.snow, start.ice, start.snowGoal);
     updateTrack(track, record.weather, Math.min(7*86400,Math.max(0, (now-record.setAt)/1000)));
     return track;
   }
 
-  return {clear, clamp, ease, smooth, normalize, phaseWeights, createTrack, updateTrack, sanitizeRecord, trackForRecord};
+  return {clear, clamp, ease, normalize, editWeather, createTrack, liquidMeltsSnow, updateTrack, sanitizeRecord, trackForRecord};
 })();
 
 </script>
 <script>
-/* CMPRI seasonal wallpaper preview. No warning, database or production writes. */
+/* CMPRI seasonal wallpaper preview. Weather and official alerts are read-only. */
 (() => {
   'use strict';
   const {
-    clear, normalize, clamp, ease, createTrack, updateTrack, sanitizeRecord, trackForRecord,
+    clear, normalize, editWeather, clamp, ease, createTrack, liquidMeltsSnow,
+    updateTrack, sanitizeRecord, trackForRecord,
   } = SeasonalWeatherState;
   const width = 1920;
   const height = 1080;
-  const canvas = name => document.getElementById(name).getContext('2d');
+  const element = id => document.getElementById(id);
+  const canvas = id => element(id).getContext('2d');
   const sky = canvas('seasonal-sky');
   const rear = canvas('seasonal-rear');
   const surfaces = canvas('seasonal-surfaces');
   const front = canvas('seasonal-front');
-  const stage = document.getElementById('seasonal-stage');
-  const scene = document.getElementById('seasonal-scene');
-  const estimated = document.getElementById('seasonal-estimated');
-  const status = document.getElementById('seasonal-status');
+  const stage = element('seasonal-stage');
+  const scene = element('seasonal-scene');
+  const estimated = element('seasonal-estimated');
+  const status = element('seasonal-status');
+  const icons = element('seasonal-weather-icons');
+  const playback = element('seasonal-weather-playback');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const astronomy = new AstronomicalSky();
   const effects = new WeatherEffects();
-  const testDefaults = {sunPosition:null, moonPosition:null, moonPhase:null};
+  const cmpriOrigin = ['https://cmpri-engineering.com', 'https://www.cmpri-engineering.com'].includes(location.origin);
+  const weatherHost = getHost();
+  const overrideKey = 'cmpri.seasonal-weather-preview.v1';
+  const surfaceKey = 'cmpri.seasonal-weather-preview.surface.v1';
+  const authKey = 'cmpri:auth:v1';
+  const testDefaults = {sunPosition:null, moonPosition:null, moonPhase:null, estimate:false};
   let tests = {...testDefaults};
   let live = clear;
+  let lastReportedDepthAt = null;
   let haveObservation = false;
   let statusState;
-  let lastStatusText = '';
   let controls = null;
   let draft = null;
   let expiresTimer = 0;
   let published = loadOverride();
   let publishedTrack = trackForRecord(published);
-  let reviewPermission;
-  let liveTrack = createTrack();
+  let reviewPermission = false;
+  let liveTrack = loadLiveCover();
+  let advancedAt = Date.now();
+  let coverTimer = 0;
   let unsubscribe = null;
   let stopSession = null;
+  let identityTimer = 0;
+  let fallbackIdentityAt = 0;
   let sessionGeneration = 0;
   let provider;
-  let visual = {clouds:0,fog:0,lightning:0,snow:0,ice:0};
+  const visual = {clouds:0, fog:0, lightning:0, snow:0, ice:0};
   let surfaceSignature = '';
-  let lastDraw = 0;
-  let frame = 0;
+  let lastDraw = null;
+  let frame = null;
   let active = true;
+  let playing = true;
   let elapsed = 0;
-  let fadeSync = true;
-  const localReview = location.protocol === 'file:' ||
-    (/^https?:$/.test(location.protocol) && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname));
-  const localChiefReview = () => localReview && location.hash === '#chief-engineer-review';
-  const weatherHost = getHost();
-  const overrideKey = 'cmpri.seasonal-weather-preview.v1';
+  let initialFrame = true;
 
   function getHost() {
-    if (location.protocol !== 'https:' ||
-      !['cmpri-engineering.com','www.cmpri-engineering.com'].includes(location.hostname)) return null;
+    if (!cmpriOrigin) return null;
     try {
-      if (parent !== window && parent.location.origin !== location.origin) return null;
-      return (parent !== window ? parent : window).CMPRISeasonalWeatherHost || null;
-    } catch { return null; }
+      if (parent !== window && parent.location.origin === location.origin && parent.CMPRISeasonalWeatherHost) {
+        return parent.CMPRISeasonalWeatherHost;
+      }
+    } catch {
+      // A cross-origin parent cannot supply identity or weather resources.
+    }
+    return window.CMPRISeasonalWeatherHost || null;
+  }
+
+  function readLocal(key) {
+    try { return JSON.parse(localStorage.getItem(key) || 'null'); }
+    catch { return null; }
+  }
+
+  function writeLocal(key, value) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch { return false; }
   }
 
   function loadOverride() {
-    try {
-      const key = 'cmpri.seasonal-weather-preview.v1';
-      return sanitizeRecord(JSON.parse(localStorage.getItem(key) || 'null'));
-    } catch { return null; }
+    return sanitizeRecord(readLocal(overrideKey));
   }
 
-  function saveOverride(record) {
-    try {
-      if (record) localStorage.setItem(overrideKey,JSON.stringify(record));
-      else localStorage.removeItem(overrideKey);
-    } catch { /* file access and private browsing can restrict persistence */ }
+  function loadLiveCover() {
+    const saved = readLocal(surfaceKey);
+    const now = Date.now();
+    if (!Number.isFinite(saved?.at) || saved.at > now || now - saved.at > 7*86400_000) return createTrack();
+    const cover = createTrack(saved.snow, saved.ice);
+    const age = (now-saved.at)/1000;
+    const trustedDuration = Math.min(age, Math.max(0, (Number(saved.validUntil)-saved.at)/1000 || 0));
+    updateTrack(cover, normalize(saved.weather), trustedDuration);
+    updateTrack(cover, clear, age-trustedDuration);
+    return cover;
+  }
+
+  function persistLiveCover() {
+    const stamp = statusState?.observation?.sourceTimestamp;
+    const validUntil = haveObservation ? Math.min(Date.now()+90*60_000, (stamp ?? Date.now())+90*60_000) : 0;
+    writeLocal(surfaceKey, {at:advancedAt, snow:liveTrack.snow, ice:liveTrack.ice, weather:live, validUntil});
+  }
+
+  function advanceTracks(now = Date.now()) {
+    const seconds = Math.max(0,(now-advancedAt)/1000);
+    advancedAt = now;
+    if (seconds === 0) return;
+    updateTrack(liveTrack,live,seconds);
+    if (publishedTrack && published) updateTrack(publishedTrack,published.weather,seconds);
+    if (draft) updateTrack(draft.track,draft.weather,seconds);
   }
 
   function layout() {
@@ -2914,21 +3104,28 @@ const SeasonalWeatherState = (() => {
     return draft?.track || publishedTrack || liveTrack;
   }
 
+  function activeWeather() {
+    return draft?.weather || published?.weather || live;
+  }
+
+  function baseWeather() {
+    return published?.weather || live;
+  }
+
   function currentControls() {
-    const weather = published?.weather || live;
-    const isManual = published !== null;
-    return {...weather, snow:activeTrack().snow, boards:isManual && weather.boards};
+    return {...baseWeather(), snow:(publishedTrack || liveTrack).snow};
   }
 
   function resetControls() {
     draft = null;
     tests = {...testDefaults};
     controls?.setCurrent(currentControls());
+    updateStatus();
   }
 
   function scheduleExpiry() {
     clearTimeout(expiresTimer);
-    if (published) expiresTimer = setTimeout(expire, Math.max(0, published.expiresAt-Date.now())+10);
+    if (published) expiresTimer = setTimeout(expire, Math.max(0,published.expiresAt-Date.now())+10);
   }
 
   function expire() {
@@ -2936,28 +3133,45 @@ const SeasonalWeatherState = (() => {
       scheduleExpiry();
       return;
     }
+    advanceTracks();
     published = null;
     publishedTrack = null;
-    saveOverride(null);
+    writeLocal(overrideKey,null);
     resetControls();
   }
-  scheduleExpiry();
 
-  function reportStatus(message) {
-    if (message !== lastStatusText) {
-      lastStatusText = message;
-      status.textContent = message;
+  function updateEstimate() {
+    const base = activeWeather();
+    estimated.hidden = !tests.estimate && !(base.estimated && base.intensity > .006);
+  }
+
+  function updateStatus() {
+    const sourceState = statusState?.observation?.state;
+    let message = 'Following live Champaign conditions.';
+    if (sourceState === 'stale' || sourceState === 'unavailable') {
+      message = 'The latest Champaign observation is unavailable or stale.';
+    } else if (!haveObservation) {
+      message = 'Waiting for live Champaign conditions.';
     }
+    if (draft) message = 'Showing a local weather draft.';
+    else if (published) message = 'Showing the published preview weather override.';
+    if (status.textContent !== message) status.textContent = message;
+    updateEstimate();
   }
 
   function onFeedWeather(data) {
     if (!data || typeof data !== 'object') return;
+    advanceTracks();
     const next = normalize(data);
-    if (next.snowReported && (!haveObservation || Math.abs(next.snow-live.snow)>.0001)) {
+    const depthAt = Number.isFinite(data.observationStamp) ? data.observationStamp : null;
+    if (next.snowReported && (!haveObservation || !live.snowReported || next.snow !== live.snow ||
+        (depthAt !== null && depthAt !== lastReportedDepthAt))) {
       liveTrack.snow = next.snow;
+      lastReportedDepthAt = depthAt;
     }
     haveObservation = data.observationAvailable !== false;
     live = next;
+    if (draft && !published) onDraftChange(draft.changes);
     controls?.setCurrent(currentControls(), {preserveDraft:true});
     updateStatus();
   }
@@ -2967,81 +3181,67 @@ const SeasonalWeatherState = (() => {
     updateStatus();
   }
 
-  function updateStatus() {
-    const sourceState = statusState?.observation?.state;
-    let state = 'Following live Champaign conditions.';
-    if (sourceState === 'stale' || sourceState === 'unavailable') {
-      state = 'The latest Champaign observation is unavailable or stale.';
-    } else if (!haveObservation) state = 'Waiting for live Champaign conditions.';
-    if (draft) state = 'Showing a local weather draft.';
-    else if (published) state = 'Showing the published preview weather override.';
-    reportStatus(state);
-  }
-
   function startProvider() {
-    if (weatherHost?.subscribeWeather) {
-      // The listening page already owns observation and alert refreshes.
-      // subscribeWeather emits the same normalized weather fields as the feed.
+    if (typeof weatherHost?.subscribeWeather === 'function') {
+      // The CMPRI host owns observation and alert refreshes in this branch.
       unsubscribe = weatherHost.subscribeWeather(onFeedWeather, onFeedStatus);
-    } else if (weatherHost?.subscribeWeatherResources) {
+    } else if (typeof weatherHost?.subscribeWeatherResources === 'function') {
       provider ??= new CmpriWeatherFeed({onChange:onFeedWeather, onStatus:onFeedStatus, external:true});
       provider.start();
-      unsubscribe = weatherHost.subscribeWeatherResources((part, payload) => provider.useSnapshot(part,payload));
+      unsubscribe = weatherHost.subscribeWeatherResources((part,payload) => provider.useSnapshot(part,payload));
     } else {
       provider ??= new CmpriWeatherFeed({onChange:onFeedWeather, onStatus:onFeedStatus});
       provider.start();
     }
   }
 
-  function onDraftChange(input) {
+  function onDraftChange(changes) {
     if (!reviewPermission) return;
-    if (!input) {
+    advanceTracks();
+    if (!changes) {
       draft = null;
       updateStatus();
       return;
     }
-    const next = normalize(input, true);
+    const weather = editWeather(baseWeather(), changes);
     if (!draft) {
       const initial = activeTrack();
-      draft = {weather:next, track:createTrack(initial.snow, initial.ice), lastSnowSetting:initial.snow};
+      draft = {track:createTrack(initial.snow, initial.ice, initial.snowGoal), changes:{}};
     }
-    if (Math.abs(next.snow-draft.lastSnowSetting) >= .004) {
-      draft.track.snowGoal = next.snow;
-      // An explicit slider movement draws the selected amount during a rain
-      // draft too, after which liquid precipitation resumes melting it.
-      if (next.intensity > .01 && next.mix < .3) draft.track.snow = next.snow;
+    const wasMelting = draft.weather && liquidMeltsSnow(draft.weather);
+    const melting = liquidMeltsSnow(weather);
+    if (melting) draft.track.snowGoal = null;
+    else if ('snow' in changes && (changes.snow !== draft.changes.snow || wasMelting)) {
+      draft.track.snowGoal = changes.snow;
     }
-    draft.weather = next;
-    draft.lastSnowSetting = next.snow;
+    draft.weather = weather;
+    draft.changes = changes;
     updateStatus();
   }
 
-  function onPublish(input, minutes) {
+  function onPublish(changes, minutes) {
     if (!reviewPermission || !Number.isFinite(minutes) || minutes < 1 || minutes > 1440) return false;
-    const weather = normalize(input,true);
-    const chosen = activeTrack();
+    advanceTracks();
+    const weather = draft?.weather || editWeather(baseWeather(), changes);
     const setAt = Date.now();
     const record = sanitizeRecord({
-      weather, setAt, expiresAt:setAt+minutes*60_000,
-      surfaceStart:{snow:chosen.snowGoal ?? chosen.snow, ice:chosen.ice},
+      weather, setAt, expiresAt:setAt+minutes*60_000, surfaceStart:activeTrack(),
     }, setAt);
-    if (!record) return false;
-    // This review publishes only inside the preview's browser storage.
+    if (!record || !writeLocal(overrideKey,record)) return false;
     published = record;
     publishedTrack = trackForRecord(record,setAt);
-    saveOverride(record);
     scheduleExpiry();
     updateStatus();
     return true;
   }
 
   function onRemove() {
-    if (!reviewPermission) return false;
+    if (!reviewPermission || !writeLocal(overrideKey,null)) return false;
+    advanceTracks();
     published = null;
     publishedTrack = null;
     draft = null;
     tests = {...testDefaults};
-    saveOverride(null);
     scheduleExpiry();
     updateStatus();
     return true;
@@ -3049,7 +3249,7 @@ const SeasonalWeatherState = (() => {
 
   function activateControls(allowed) {
     if (allowed === reviewPermission) return;
-    reviewPermission = allowed === true;
+    reviewPermission = allowed;
     if (!reviewPermission) {
       controls?.destroy();
       controls = null;
@@ -3059,95 +3259,147 @@ const SeasonalWeatherState = (() => {
       return;
     }
     controls = createWeatherControls({
-      mount:document.body, canEdit:true, getCurrent:currentControls,
+      mount:document.body, iconMount:icons, canEdit:true, getCurrent:currentControls,
       onDraftChange, onPublish, onRemove,
-      onTestChange: next => {
+      onTestChange:next => {
         if (!reviewPermission) return;
-        tests = Object.fromEntries(Object.keys(testDefaults).map(key => [
-          key, next?.[key] == null ? null : clamp(next[key]),
-        ]));
+        tests = {
+          sunPosition:next.sunPosition == null ? null : clamp(next.sunPosition),
+          moonPosition:next.moonPosition == null ? null : clamp(next.moonPosition),
+          moonPhase:next.moonPhase == null ? null : clamp(next.moonPhase),
+          estimate:next.estimate === true,
+        };
+        updateEstimate();
       },
     });
   }
 
-  function checkSession(session) {
-    // Only a same-origin host that has already verified /api/session can
-    // supply the role. A query string cannot authorize a hosted preview.
-    const roles = [session?.user?.role, ...(Array.isArray(session?.user?.secondary_roles) ? session.user.secondary_roles : [])];
+  function checkSession(session, hostVerified = false) {
+    const user = session?.user;
+    const roles = [user?.role, ...(Array.isArray(user?.secondary_roles) ? user.secondary_roles : [])];
     const assigned = roles.some(value => typeof value === 'string' && value
       .split(/\s*(?:\/|\+|,|&|\band\b)\s*/i)
       .some(role => role.toLowerCase().replace(/[\s_-]/g,'') === 'chiefengineer'));
-    activateControls(Boolean(session?.user?.id && (assigned || session.isRecognizedChiefEngineer === true)));
+    activateControls(Boolean(user?.id && (assigned || (hostVerified && session.isRecognizedChiefEngineer === true))));
+  }
+
+  function readExistingSession() {
+    try {
+      const storage = localStorage.getItem('cmpri:remember') === 'true' ? localStorage : sessionStorage;
+      const session = JSON.parse(storage.getItem(authKey) || 'null');
+      if (typeof session?.access_token === 'string' && Number.isFinite(session?.expires_at)) return session;
+    } catch { /* The standalone browser has no CMPRI account storage. */ }
+    return null;
+  }
+
+  function verifyExistingSession() {
+    const generation = ++sessionGeneration;
+    const session = readExistingSession();
+    const now = Date.now();
+    if (!session || session.expires_at*1000 <= now) {
+      activateControls(false);
+      return;
+    }
+    fallbackIdentityAt = now;
+    identityTimer = setTimeout(refreshFallbackIdentity,Math.min(5*60_000,session.expires_at*1000-now)+10);
+    fetch('/api/session', {
+      credentials:'same-origin', cache:'no-store', redirect:'error',
+      headers:{Authorization:'Bearer '+session.access_token, Accept:'application/json'},
+      signal:AbortSignal.timeout(10_000),
+    }).then(response => response.ok ? response.json() : null).then(result => {
+      if (active && generation === sessionGeneration) checkSession(result);
+    }, () => {
+      if (active && generation === sessionGeneration) activateControls(false);
+    });
+  }
+
+  function refreshFallbackIdentity() {
+    clearTimeout(identityTimer);
+    if (active && cmpriOrigin && !usesHostIdentity()) verifyExistingSession();
+  }
+
+  function usesHostIdentity() {
+    return typeof weatherHost?.subscribeSession === 'function' || typeof weatherHost?.getSession === 'function';
   }
 
   function bindIdentity() {
-    const generation = ++sessionGeneration;
-    if (localChiefReview()) {
-      // Local demonstration persona. This opens no CMPRI session and grants
-      // no property or warning permission. On any hosted domain it is ignored.
-      activateControls(true);
+    if (!cmpriOrigin) return;
+    if (!usesHostIdentity()) {
+      refreshFallbackIdentity();
       return;
     }
-    activateControls(false);
+    const generation = ++sessionGeneration;
     let subscribed = false;
     const current = () => active && generation === sessionGeneration;
-    if (weatherHost?.subscribeSession) {
+    if (typeof weatherHost.subscribeSession === 'function') {
       stopSession = weatherHost.subscribeSession(session => {
         if (!current()) return;
         subscribed = true;
-        checkSession(session);
+        checkSession(session,true);
       });
     }
-    if (weatherHost?.getSession && !subscribed) {
+    if (typeof weatherHost.getSession === 'function' && !subscribed) {
       Promise.resolve().then(() => weatherHost.getSession()).then(session => {
-        if (current() && !subscribed) checkSession(session);
+        if (current() && !subscribed) checkSession(session,true);
       }, () => { if (current() && !subscribed) activateControls(false); });
     }
   }
-  bindIdentity();
-  if (localReview) addEventListener('hashchange',bindIdentity);
 
   addEventListener('storage', event => {
+    if ([authKey,'cmpri:remember','cmpri:auth:logout-generation'].includes(event.key)) refreshFallbackIdentity();
     if (event.key !== overrideKey) return;
+    advanceTracks();
     published = loadOverride();
     publishedTrack = trackForRecord(published);
     scheduleExpiry();
     if (!published) resetControls();
-    else controls?.setCurrent(currentControls(),{preserveDraft:true});
-    updateStatus();
+    else {
+      if (draft) onDraftChange(draft.changes);
+      controls?.setCurrent(currentControls(),{preserveDraft:true});
+      updateStatus();
+    }
+  });
+  addEventListener('focus', () => {
+    if (Date.now()-fallbackIdentityAt > 30_000) refreshFallbackIdentity();
+  });
+  addEventListener('cmpri-workspace-sign-out', () => {
+    ++sessionGeneration;
+    clearTimeout(identityTimer);
+    activateControls(false);
   });
 
+  function scheduleFrame() {
+    if (active && playing && frame === null) frame = requestAnimationFrame(tick);
+  }
+
   function tick(timestamp) {
-    if (!active) return;
-    frame = requestAnimationFrame(tick);
-    if (lastDraw && timestamp-lastDraw < 31) return;
-    const wallSeconds = lastDraw ? Math.max(0, (timestamp-lastDraw)/1000) : 0;
+    frame = null;
+    if (!active || !playing) return;
+    scheduleFrame();
+    if (lastDraw !== null && timestamp-lastDraw < 31) return;
+    const dt = lastDraw === null ? 0 : Math.min(.1,(timestamp-lastDraw)/1000);
     lastDraw = timestamp;
-    const dt = Math.min(.1,wallSeconds);
-    if (published && published.expiresAt <= Date.now()) expire();
-    const wallStep = Math.min(900,wallSeconds);
-    updateTrack(liveTrack, live, wallStep);
-    if (publishedTrack && published) updateTrack(publishedTrack,published.weather,wallStep);
-    if (draft) updateTrack(draft.track,draft.weather,wallStep);
-    const base = draft?.weather || published?.weather || live;
+    advanceTracks();
+    const base = activeWeather();
     const cover = activeTrack();
-    const seconds = fadeSync ? 20 : dt;
-    fadeSync = false;
-    for (const [key, value, halfLife] of [
+    const seconds = initialFrame ? 20 : dt;
+    initialFrame = false;
+    for (const [key,value,halfLife] of [
       ['clouds',base.clouds,2.2], ['fog',base.fog,2.7], ['lightning',base.lightning,.66],
       ['snow',cover.snow,.85], ['ice',cover.ice,1.5],
     ]) visual[key] = ease(visual[key],value,seconds,halfLife);
-    estimated.hidden = Boolean(draft || published || !base.estimated || base.intensity <= .006);
 
-    const visibleTime = motion.matches ? elapsed*.48 : elapsed;
-    elapsed += dt;
-    const astro = astronomy.draw(sky,{now:new Date(),clouds:visual.clouds,...tests},visibleTime);
+    elapsed += dt*(motion.matches ? .48 : 1);
+    const astro = astronomy.draw(sky,{
+      now:new Date(), clouds:visual.clouds,
+      sunPosition:tests.sunPosition, moonPosition:tests.moonPosition, moonPhase:tests.moonPhase,
+    },elapsed);
     rear.clearRect(0,0,width,height);
     front.clearRect(0,0,width,height);
     effects.draw(rear,front,{
-      ...base, fog:visual.fog, lightning:visual.lightning*(motion.matches?.35:1),
+      ...base, fog:visual.fog, lightning:visual.lightning*(motion.matches ? .35 : 1),
       skyLight:astro?.daylight ?? 0, reducedMotion:motion.matches,
-    },dt,visibleTime);
+    },dt,elapsed);
 
     const signature = [visual.snow,visual.ice].map(number => Math.round(number*450)).join(',');
     if (signature !== surfaceSignature) {
@@ -3157,29 +3409,69 @@ const SeasonalWeatherState = (() => {
     }
   }
 
-  function start() {
-    startProvider();
-    updateStatus();
-    frame = requestAnimationFrame(tick);
+  function stopDrawing() {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    lastDraw = null;
   }
+
+  playback.addEventListener('click', () => {
+    advanceTracks();
+    playing = !playing;
+    playback.classList.toggle('is-paused',!playing);
+    const label = playing ? 'Pause weather' : 'Play weather';
+    playback.setAttribute('aria-label',label);
+    playback.title = label;
+    if (playing) scheduleFrame();
+    else stopDrawing();
+  });
+
+  function start() {
+    expiryAfterHidden();
+    bindIdentity();
+    startProvider();
+    coverTimer = setInterval(() => {
+      advanceTracks();
+      persistLiveCover();
+    },15_000);
+    updateStatus();
+    scheduleFrame();
+  }
+
+  function expiryAfterHidden() {
+    if (published?.expiresAt <= Date.now()) expire();
+    else scheduleExpiry();
+  }
+
   start();
   addEventListener('pagehide', () => {
+    if (!active) return;
+    advanceTracks();
+    persistLiveCover();
     active = false;
-    sessionGeneration++;
-    cancelAnimationFrame(frame);
+    ++sessionGeneration;
+    stopDrawing();
     provider?.stop();
     if (typeof unsubscribe === 'function') unsubscribe();
     if (typeof stopSession === 'function') stopSession();
     unsubscribe = null;
     stopSession = null;
     clearTimeout(expiresTimer);
+    clearTimeout(identityTimer);
+    clearInterval(coverTimer);
   });
   addEventListener('pageshow', event => {
     if (!event.persisted) return;
     active = true;
-    bindIdentity();
-    scheduleExpiry();
     start();
+  });
+  document.addEventListener('visibilitychange', () => {
+    advanceTracks();
+    if (document.hidden) persistLiveCover();
+    else {
+      expiryAfterHidden();
+      if (Date.now()-fallbackIdentityAt > 30_000) refreshFallbackIdentity();
+    }
   });
 })();
 
