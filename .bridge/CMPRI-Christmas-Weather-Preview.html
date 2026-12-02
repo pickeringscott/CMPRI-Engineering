@@ -361,13 +361,16 @@ https://creativecommons.org/licenses/by/4.0/
   let decoded;
 
   function updatePlayback() {
-    scene.classList.toggle('all-on',motionPreference.matches);
     scene.classList.toggle('stopped',document.hidden);
     syncPlayback();
   }
 
+  function canPaintLights() {
+    return active && !document.hidden && !scene.classList.contains('weather-paused');
+  }
+
   function canAnimate() {
-    return active && !document.hidden && !scene.classList.contains('weather-paused') && !motionPreference.matches;
+    return canPaintLights() && !motionPreference.matches;
   }
 
   function paintLights(elapsed, allOn = false) {
@@ -407,6 +410,7 @@ https://creativecommons.org/licenses/by/4.0/
   }
 
   function syncPlayback() {
+    if (canPaintLights()) scene.classList.toggle('all-on',motionPreference.matches);
     if (!source) return;
     if (!source.isConnected) {
       stop();
@@ -416,12 +420,12 @@ https://creativecommons.org/licenses/by/4.0/
       return;
     }
     if (!layer) {
-      if (active && !document.hidden && !preparing) void prepare();
+      if (canPaintLights() && !preparing) void prepare();
       return;
     }
     if (motionPreference.matches) {
       stop();
-      if (!reduced && active && !document.hidden) {
+      if (!reduced && canPaintLights()) {
         paintLights(accumulated,true);
         reduced = true;
       }
@@ -446,7 +450,8 @@ https://creativecommons.org/licenses/by/4.0/
         decoded = vector;
       }
       if (!source.isConnected) return;
-      if (document.hidden || !active) {
+      if (!canPaintLights()) {
+        // Keep the decoded atlas ready without replacing the frozen SVG.
         preparing = false;
         return;
       }
