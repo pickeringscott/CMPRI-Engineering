@@ -16,10 +16,11 @@ body { font:14px/1.45 system-ui,sans-serif; }
 #seasonal-stage > canvas, #seasonal-stage > img, #seasonal-stage > svg {
   display:block; position:absolute; inset:0; width:1920px; height:1080px; pointer-events:none;
 }
+#seasonal-photo, #seasonal-surfaces { filter:brightness(var(--seasonal-light,1)); }
 #seasonal-estimated {
   position:fixed; z-index:2; bottom:max(12px,env(safe-area-inset-bottom));
-  left:max(16px,env(safe-area-inset-left)); margin:0; color:#ced8df;
-  font:11px/1.35 system-ui,sans-serif; letter-spacing:.018em; opacity:.28; pointer-events:none;
+  left:max(16px,env(safe-area-inset-left)); margin:0; color:#000;
+  font:11px/1.35 system-ui,sans-serif; letter-spacing:.018em; opacity:.48; pointer-events:none;
 }
 .seasonal-visually-hidden {
   position:absolute; width:1px; height:1px; padding:0; margin:-1px;
@@ -43,11 +44,10 @@ body { font:14px/1.45 system-ui,sans-serif; }
 }
 .seasonal-outline-icon {
   display:grid; place-items:center; width:40px; height:40px; padding:0;
-  border:0; background:transparent; color:rgba(242,246,251,.53); cursor:pointer;
-  filter:drop-shadow(0 1px 2px rgba(0,0,0,.9));
+  border:0; background:transparent; color:rgba(0,0,0,.52); cursor:pointer;
 }
-.seasonal-outline-icon:hover, .seasonal-outline-icon:focus-visible { color:#fff; }
-.seasonal-outline-icon:focus-visible { outline:2px solid #a9d6f6; outline-offset:-3px; }
+.seasonal-outline-icon:hover, .seasonal-outline-icon:focus-visible { color:rgba(0,0,0,.83); }
+.seasonal-outline-icon:focus-visible { outline:none; }
 #seasonal-weather-playback svg { stroke:currentColor; stroke-width:1.45; stroke-linecap:round; stroke-linejoin:round; }
 #seasonal-weather-playback .weather-icon-play,
 #seasonal-weather-playback.is-paused .weather-icon-pause { display:none; }
@@ -632,8 +632,8 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       colors = previous.colors.map((color, index) => mix(color, next.colors[index], fraction));
     }
     const day = smooth(-8, 8, altitude);
-    const cloudTint = mix([13,18,26], [105,114,129], day);
-    const cloudStrength = Math.pow(cloudCover, 1.3) * .74;
+    const cloudTint = mix([13,18,26], [103,115,131], day);
+    const cloudStrength = Math.pow(cloudCover,1.2)*.93;
     return colors.map((color, index) => {
       const elevationTint = mix(cloudTint, [176 * day,180 * day,187 * day], index * .11);
       return mix(color, elevationTint, cloudStrength);
@@ -680,6 +680,9 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       this.lastEventsEnd = null;
       this.timeZone = zone;
       this.location = {latitude, longitude};
+      this.viewport = {left:0,top:0,right:width,bottom:height};
+      this.horizon = null;
+      this.skyPaths = new Map();
     }
 
     createStars() {
@@ -751,30 +754,160 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       return .5 + fromNoon / (2 * halfDay);
     }
 
-    project(position, override, pathFraction = null) {
+    setViewport(bounds) {
+      if (Object.keys(bounds).some(key => bounds[key] !== this.viewport[key])) {
+        this.viewport = bounds;
+        this.skyPaths.clear();
+      }
+    }
+
+    setHorizon(photo) {
+      const canvas = document.createElement('canvas');
+      canvas.width = this.width;
+      canvas.height = this.height;
+      const context = canvas.getContext('2d',{willReadFrequently:true});
+      context.drawImage(photo,0,0,this.width,this.height);
+      const {data} = context.getImageData(0,0,this.width,this.height);
+      const horizon = new Uint16Array(this.width).fill(this.height);
+      for (let x=0; x<this.width; x++) {
+        for (let y=0; y<this.height; y++) {
+          if (data[(y*this.width+x)*4+3] < 16) continue;
+          horizon[x] = y;
+          break;
+        }
+      }
+      this.horizon = horizon;
+      this.skyPaths.clear();
+    }
+
+    skyPath(nominalRadius) {
+      if (this.skyPaths.has(nominalRadius)) return this.skyPaths.get(nominalRadius);
+      const {left,top,right,bottom} = this.viewport;
+      const center = Math.round(this.width/2);
+      const span = right-left;
+      let best = null;
+      let peripheral = null;
+      for (const factor of [1,.82,.65,.48,.33]) {
+        const radius = nominalRadius*factor;
+        const guard = Math.ceil(radius+3*this.scale);
+        const first = Math.ceil(left+guard);
+        const last = Math.floor(right-guard);
+        const topLimit = top+guard;
+        const bottomLimit = bottom-guard;
+        if (first >= center || center >= last || topLimit >= bottomLimit) continue;
+        const clearance = Array.from({length:guard*2+1},(_,i) =>
+          Math.sqrt(guard*guard-(i-guard)*(i-guard)));
+        const limits = new Float32Array(this.width);
+        for (let x=first; x<=last; x++) {
+          let limit = bottomLimit;
+          if (this.horizon) for (let i=0; i<clearance.length; i++) {
+            const skyline = this.horizon[x+i-guard];
+            if (skyline !== undefined) limit = Math.min(limit,skyline-clearance[i]);
+          }
+          limits[x] = limit;
+        }
+        if (limits[center] < topLimit) {
+          if (!peripheral) {
+            // If the crop removes the central sky entirely, keep the discs
+            // visible in a connected patch elsewhere in the frame.
+            let open = first;
+            for (let x=first; x<=last+1; x++) {
+              if (x <= last && limits[x] >= topLimit) continue;
+              if (x-open > 1 && (!peripheral || x-open > peripheral.end-peripheral.start)) {
+                peripheral = {radius,center:(open+x-1)/2,start:open,end:x-1,topLimit,bottomLimit,limits};
+              }
+              open = x+1;
+            }
+          }
+          continue;
+        }
+        let start = center;
+        let end = center;
+        while (start > first && limits[start-1] >= topLimit) start--;
+        while (end < last && limits[end+1] >= topLimit) end++;
+        if (start === end) continue;
+        const inset = Math.min(span*.048,(end-start)*.08);
+        const path = {radius,center,start:Math.min(center,start+inset),end:Math.max(center,end-inset),
+          topLimit,bottomLimit,limits};
+        if (!best || end-start > best.end-best.start) best = path;
+        if (end-start >= span*.12) break;
+      }
+      const path = best || peripheral;
+      this.skyPaths.set(nominalRadius,path);
+      return path;
+    }
+
+    project(position, override, pathFraction = null, nominalRadius = 28*this.scale) {
       const manual = Number.isFinite(override);
       const timed = Number.isFinite(pathFraction);
       const fraction = manual ? clamp(override) : timed ? pathFraction : position.fraction;
-      const x = this.width * (.048 + .904 * fraction);
-      const upper = this.height * .074;
-      const baseline = this.height * (.223 + .015 * Math.pow(clamp(Math.abs(fraction - .5) * 2), 2));
-      const height = position.highest - position.apparentRise;
-      const arc = Math.sin(fraction * Math.PI);
-      const altitude = manual ? position.apparentRise + arc * height : position.altitude;
-      const actualHeight = (altitude - position.apparentRise) / height;
-      const visualHeight = timed && fraction >= 0 && fraction <= 1 ? arc : actualHeight;
-      const y = baseline - visualHeight * (baseline - upper);
-      const visible = timed && !manual ? fraction >= 0 && fraction <= 1 :
-        altitude >= position.apparentRise - 1e-5 && fraction >= -.012 && fraction <= 1.012;
-      return {...position, altitude, fraction, x, y, visible};
+      const altitudeRange = position.highest-position.apparentRise;
+      const arc = Math.sin(fraction*Math.PI);
+      const altitude = manual ? position.apparentRise+arc*altitudeRange : position.altitude;
+      const actualHeight = (altitude-position.apparentRise)/altitudeRange;
+      const visualHeight = clamp(timed && fraction >= 0 && fraction <= 1 ? arc : actualHeight);
+      const aboveHorizon = timed && !manual ? fraction >= 0 && fraction <= 1 :
+        altitude >= position.apparentRise-1e-5 && fraction >= -.012 && fraction <= 1.012;
+      const path = this.skyPath(nominalRadius);
+      if (!path) return {...position,altitude,fraction,x:this.width/2,y:this.viewport.top,visible:false};
+
+      const progress = clamp(fraction);
+      const x = progress <= .5 ? path.start+(path.center-path.start)*progress*2 :
+        path.center+(path.end-path.center)*(progress-.5)*2;
+      const minY = path.topLimit;
+      const maxY = path.limits[Math.round(x)];
+      const peak = clamp(this.height*.074,minY,maxY);
+      const horizonGuide = this.height*(.223+.015*Math.pow(Math.abs(progress-.5)*2,2));
+      const span = this.viewport.bottom-this.viewport.top;
+      const base = Math.max(horizonGuide,minY+Math.min(span*.19,this.height*.17));
+      const y = peak+(clamp(base,peak,maxY)-peak)*(1-visualHeight);
+      return {...position,altitude,fraction,x,y,minY,maxY,radius:path.radius,visible:aboveHorizon};
+    }
+
+    separateDiscs(sun,moon) {
+      const clearance = sun.radius+moon.radius+this.scale*3;
+      const horizontal = Math.abs(sun.x-moon.x);
+      if (Math.hypot(horizontal,sun.y-moon.y) >= clearance) return true;
+
+      const vertical = Math.sqrt(clearance*clearance-horizontal*horizontal);
+      const below = sun.y+vertical;
+      const above = sun.y-vertical;
+      if (moon.y >= sun.y && below <= moon.maxY) moon.y = below;
+      else if (above >= moon.minY) moon.y = above;
+      else if (below <= moon.maxY) moon.y = below;
+      else {
+        // A very shallow crop can leave only a small shared sky pocket.
+        // Keep the Moon whole and visible at a smaller size if necessary.
+        const away = moon.x < sun.x ? -1 : 1;
+        for (const factor of [1,.82,.64,.48]) {
+          const path = this.skyPath(this.scale*24*factor);
+          if (!path) continue;
+          const separation = sun.radius+path.radius+this.scale*3;
+          const origin = clamp(moon.x,path.start,path.end);
+          for (let step=0; step<=Math.ceil(separation*2); step++) {
+            for (const direction of [away,-away]) {
+              const x = origin+step*direction;
+              if (x < path.start || x > path.end) continue;
+              const bottom = path.limits[Math.round(x)];
+              const ideal = clamp(moon.y,path.topLimit,bottom);
+              const y = [ideal,bottom,path.topLimit].find(y => Math.hypot(x-sun.x,y-sun.y) >= separation);
+              if (y === undefined) continue;
+              Object.assign(moon,{x,y,radius:path.radius,minY:path.topLimit,maxY:bottom});
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      return true;
     }
 
     draw(ctx, {now, clouds = 0, sunPosition, moonPosition, moonPhase} = {}, elapsedSeconds = 0) {
       const date = getDate(now);
       const cloudCover = Number.isFinite(clouds) ? clamp(clouds) : 0;
       const observed = this.observation(date);
-      const sun = this.project(observed.sun, sunPosition, this.solarPath(date));
-      const moon = this.project(observed.moon, moonPosition);
+      const sun = this.project(observed.sun,sunPosition,this.solarPath(date),this.scale*28);
+      const moon = this.project(observed.moon,moonPosition,null,this.scale*24);
       const phase = Number.isFinite(moonPhase) ? clamp(moonPhase) : observed.moonPhase;
       const light = smooth(-9.5, 13, sun.altitude);
       const phaseAngle = phase * Math.PI * 2;
@@ -790,24 +923,23 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       this.drawHorizonLight(ctx, sun, cloudCover);
       this.drawStars(ctx, sun.altitude, cloudCover, elapsedSeconds);
 
-      const sunRadius = this.scale * 28;
-      const moonRadius = this.scale * 24;
-      const discsOverlap = sun.visible &&
-        Math.hypot(sun.x - moon.x, sun.y - moon.y) < sunRadius + moonRadius + this.scale * 12;
-      if (moon.visible && illuminated > .008 && !discsOverlap) {
+      const directLight = 1-smooth(.06,.97,cloudCover);
+      const sunVisible = sun.visible && directLight > .001;
+      let moonVisible = moon.visible && illuminated > .008 && directLight > .001;
+      if (sunVisible && moonVisible) moonVisible = this.separateDiscs(sun,moon);
+      if (moonVisible) {
         const angle = Number.isFinite(sunPosition) || Number.isFinite(moonPosition) ?
-          Math.atan2(sun.y - moon.y, sun.x - moon.x) :
-          moonLightAngle(observed.sun, observed.moon);
+          Math.atan2(sun.y-moon.y,sun.x-moon.x) : moonLightAngle(observed.sun,observed.moon);
         const side = Number.isFinite(moonPhase) && phase > .5 ? -1 : 1;
-        this.drawMoon(ctx,moon,moonRadius,phaseAngle,angle,illuminated,light,cloudCover,side);
+        this.drawMoon(ctx,moon,moon.radius,phaseAngle,angle,illuminated,light,directLight,side);
       }
-      if (sun.visible) this.drawSun(ctx, sun, sunRadius, cloudCover);
+      if (sunVisible) this.drawSun(ctx,sun,sun.radius,directLight);
       ctx.restore();
 
       return {
         sun, moon, moonPhase: phase, illuminated, daylight: light,
         solarAltitude: sun.altitude, lunarAltitude: moon.altitude,
-        sunVisible: sun.visible, moonVisible: moon.visible && illuminated > .008 && !discsOverlap,
+        sunVisible, moonVisible, directLight,
         starsVisible: 1 - smooth(-15, -6, sun.altitude), cloudCover,
       };
     }
@@ -822,7 +954,7 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(1, .49);
-      ctx.globalAlpha = twilight * (1 - cloudCover * .74);
+      ctx.globalAlpha = twilight*(1-smooth(.10,.97,cloudCover));
       ctx.globalCompositeOperation = 'screen';
       softOrb(ctx, 0, 0, height * .81, [
         [0, 'rgba(228,104,41,.50)'],
@@ -849,8 +981,7 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       ctx.globalAlpha = 1;
     }
 
-    drawSun(ctx, sun, radius, cloudCover) {
-      const attenuation = 1 - Math.pow(cloudCover, 1.52) * .93;
+    drawSun(ctx, sun, radius, attenuation) {
       const warm = 1 - smooth(4, 28, sun.altitude);
       const x = sun.x;
       const y = sun.y;
@@ -875,8 +1006,7 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       ctx.restore();
     }
 
-    drawMoon(ctx,moon,radius,phaseAngle,angle,illuminated,daylight,cloudCover,side) {
-      const attenuation = 1 - Math.pow(cloudCover, 1.28) * .93;
+    drawMoon(ctx,moon,radius,phaseAngle,angle,illuminated,daylight,attenuation,side) {
       const contrast = attenuation * (1 - daylight * .64);
       const warm = 1 - smooth(3, 17, moon.altitude);
       const x = moon.x;
@@ -1372,7 +1502,9 @@ const drawSurfaces = (() => {
     };
   }
 
-  function cloudSprite(seed, fog) {
+  function cloudSprite(seed, type) {
+    const fog = type === true;
+    const sky = type === 'sky';
     const width = 320;
     const height = 96;
     const canvas = makeCanvas(width, height);
@@ -1387,11 +1519,11 @@ const drawSurfaces = (() => {
         const medium = noise(u * 21 + 5, v * 8.3 + 16);
         const fine = noise(u * 48 + 12, v * 19 + 23);
         const density = broad * .55 + medium * .29 + fine * .16;
-        const erosion = smooth(fog ? .15 : .26, fog ? .78 : .63, density);
+        const erosion = smooth(fog ? .15 : sky ? .31 : .26, fog ? .78 : sky ? .67 : .63, density);
         const envelopeX = smooth(0, .18, u) * (1 - smooth(.81, 1, u));
         const envelopeY = smooth(0, fog ? .35 : .24, v) *
           (1 - smooth(fog ? .48 : .59, 1, v));
-        const brightness = fog ? 157 + density * 46 : 24 + density * 48;
+        const brightness = fog ? 157+density*46 : sky ? 100+density*104 : 24+density*48;
         const i = (y * width + x) * 4;
         image.data[i] = brightness;
         image.data[i + 1] = brightness + (fog ? 7 : 5);
@@ -1442,6 +1574,7 @@ const drawSurfaces = (() => {
       this.pools = {rain: [], snow: [], freezingRain: [], sleet: [], hail: []};
       this.current = {rain: 0, snow: 0, freezingRain: 0, sleet: 0, hail: 0};
       this.fogSprites = null;
+      this.cloudSprites = null;
       this.stormSprites = null;
       this.funnel = null;
       this.funnelNoise = noiseGrid(64, 7937163);
@@ -1453,6 +1586,7 @@ const drawSurfaces = (() => {
       this.lastDip = false;
       this.boards = [];
       this.nextLightning = null;
+      this.lightningAmount = 0;
       this.flash = null;
       this.initialized = false;
     }
@@ -1642,31 +1776,58 @@ const drawSurfaces = (() => {
     }
 
     drawFog(ctx, strength, t) {
-      this.fogSprites ??= [cloudSprite(1719, true), cloudSprite(43829, true), cloudSprite(76031, true)];
-      const groundFog = ctx.createLinearGradient(0, 575, 0, HEIGHT);
-      groundFog.addColorStop(0, 'rgba(152,167,188,0)');
-      groundFog.addColorStop(.35, `rgba(163,178,195,${strength * .11})`);
-      groundFog.addColorStop(.68, `rgba(185,194,205,${strength * .27})`);
-      groundFog.addColorStop(1, `rgba(165,180,198,${strength * .34})`);
-      ctx.fillStyle = groundFog;
-      ctx.fillRect(0, 575, WIDTH, HEIGHT - 575);
+      this.fogSprites ??= [cloudSprite(1719,true),cloudSprite(43829,true),cloudSprite(76031,true)];
+      const reach = Math.pow(strength,.92);
+      const top = mix(790,178,reach);
+      const density = Math.pow(strength,.94);
+      const veil = ctx.createLinearGradient(0,top,0,HEIGHT);
+      veil.addColorStop(0,'rgba(153,166,183,0)');
+      veil.addColorStop(.25,`rgba(160,173,190,${density*.27})`);
+      veil.addColorStop(.52,`rgba(174,184,199,${density*.61})`);
+      veil.addColorStop(.78,`rgba(187,195,209,${density*.81})`);
+      veil.addColorStop(1,`rgba(167,181,197,${density*.69})`);
+      ctx.fillStyle = veil;
+      ctx.fillRect(0,top,WIDTH,HEIGHT-top);
 
       const banks = [
-        {x: -120, y: 611, w: 1770, h: 285, a: .45, v: 14, seed: 0},
-        {x: 790, y: 700, w: 1200, h: 350, a: .60, v: 21, seed: 1},
-        {x: 250, y: 776, w: 1510, h: 365, a: .57, v: 33, seed: 2},
-        {x: 1040, y: 921, w: 1750, h: 294, a: .48, v: 41, seed: 1},
+        {x:-120,y:643,w:1770,h:271,a:.46,v:14,seed:0,lift:368},
+        {x:790,y:737,w:1200,h:329,a:.62,v:21,seed:1,lift:264},
+        {x:250,y:811,w:1510,h:345,a:.60,v:33,seed:2,lift:143},
+        {x:1040,y:941,w:1750,h:284,a:.48,v:41,seed:1,lift:50},
       ];
       for (const bank of banks) {
-        const spread = WIDTH + bank.w * .7;
-        const x = ((bank.x + t * bank.v) % spread + spread) % spread - bank.w * .59;
-        const y = bank.y + Math.sin(t * .38 + bank.seed) * 16;
-        ctx.globalAlpha = strength * bank.a;
-        ctx.drawImage(this.fogSprites[bank.seed], x, y, bank.w, bank.h);
-        ctx.drawImage(this.fogSprites[bank.seed], x - spread, y + 12, bank.w, bank.h);
-        ctx.drawImage(this.fogSprites[bank.seed], x + spread, y + 12, bank.w, bank.h);
+        const track = WIDTH+bank.w;
+        const x = ((bank.x+t*bank.v)%track+track)%track-bank.w;
+        const y = bank.y-bank.lift*reach+Math.sin(t*.38+bank.seed)*16;
+        const height = bank.h*mix(.72,1.38,reach);
+        ctx.globalAlpha = density*bank.a;
+        ctx.drawImage(this.fogSprites[bank.seed],x,y,bank.w,height);
+        ctx.drawImage(this.fogSprites[bank.seed],x+track,y,bank.w,height);
       }
       ctx.globalAlpha = 1;
+    }
+
+    drawCloudCover(ctx, cover, t, daylight) {
+      if (cover <= .003) return;
+      this.cloudSprites ??= [cloudSprite(6481,'sky'),cloudSprite(17017,'sky'),cloudSprite(26991,'sky')];
+      const layers = [
+        {offset:104,y:13,w:815,h:215,speed:10,image:0,threshold:0},
+        {offset:1020,y:108,w:1007,h:280,speed:15,image:1,threshold:0},
+        {offset:737,y:-127,w:1030,h:350,speed:8,image:2,threshold:.21},
+        {offset:1735,y:10,w:1280,h:360,speed:12,image:0,threshold:.34},
+        {offset:330,y:166,w:1240,h:321,speed:18,image:2,threshold:.45},
+      ];
+      ctx.save();
+      ctx.filter = `brightness(${mix(.36,1.09,daylight)})`;
+      for (const layer of layers) {
+        const track = WIDTH+layer.w;
+        const x = (layer.offset+t*layer.speed)%track-layer.w;
+        const opacity = smooth(layer.threshold,Math.min(1,layer.threshold+.75),cover);
+        ctx.globalAlpha = opacity*mix(.78,.59,smooth(.83,1,cover));
+        ctx.drawImage(this.cloudSprites[layer.image],x,layer.y,layer.w,layer.h);
+        ctx.drawImage(this.cloudSprites[layer.image],x+track,layer.y,layer.w,layer.h);
+      }
+      ctx.restore();
     }
 
     drawStorm(ctx, t, strength) {
@@ -1696,12 +1857,16 @@ const drawSurfaces = (() => {
       ctx.globalAlpha = 1;
     }
 
+    lightningInterval(amount) {
+      return mix(19.5,2.65,Math.pow(amount,1.13));
+    }
+
     startLightning(t, amount) {
       const x = random(105, WIDTH - 90);
       const y = random(25, 100);
       const proximity = Math.sqrt(amount) * random(.78,1);
-      const tip = mix(255,745,proximity)+random(-42,42);
-      const hasBolt = Math.random() < mix(.12,.32,amount);
+      const tip = mix(250,840,proximity)+random(-38,38);
+      const hasBolt = Math.random() < mix(.10,.35,amount);
       const segments = [[x, y]];
       const forks = [];
       if (hasBolt) {
@@ -1729,18 +1894,26 @@ const drawSurfaces = (() => {
           }
         }
       }
-      this.flash = {x,y,segments,forks,hasBolt,proximity,start:t,volume:random(.72,1)*amount,
-        offset:random(.16,.25),repeat:Math.random() < .76};
-      this.nextLightning = t + random(3.5, 8.5) * (1 + (1 - amount) * 2.7);
+      this.flash = {x,y,segments,forks,hasBolt,proximity,start:t,volume:random(.83,1)*Math.pow(amount,.88),
+        offset:random(.16,.25),repeat:Math.random() < mix(.33,.75,amount)};
+      this.nextLightning = t+random(.75,1.3)*this.lightningInterval(amount);
+      this.lightningAmount = amount;
     }
 
     drawLightning(ctx, amount, t) {
       if (amount < .004) {
         this.nextLightning = null;
+        this.lightningAmount = 0;
         this.flash = null;
         return;
       }
-      this.nextLightning ??= t + random(.75, 1.8) * (1.6 - amount * .6);
+      if (this.nextLightning === null) {
+        this.nextLightning = t+random(.23,.45)*this.lightningInterval(amount);
+      } else if (this.nextLightning > t && this.lightningAmount > 0) {
+        const ratio = this.lightningInterval(amount)/this.lightningInterval(this.lightningAmount);
+        this.nextLightning = t+(this.nextLightning-t)*ratio;
+      }
+      this.lightningAmount = amount;
       if (t >= this.nextLightning) this.startLightning(t, amount);
       if (!this.flash) return;
       const {x,y,segments,forks,hasBolt,proximity,start,volume,offset,repeat} = this.flash;
@@ -1749,10 +1922,10 @@ const drawSurfaces = (() => {
         this.flash = null;
         return;
       }
-      const rise = mix(.078,.043,proximity);
+      const rise = mix(.084,.051,proximity);
       const pulse = (seconds, attack, decay) =>
         smooth(0,attack,seconds) * Math.exp(-Math.max(0,seconds-attack)/decay);
-      const first = pulse(age,rise,.074);
+      const first = pulse(age,rise,mix(.062,.129,proximity));
       const second = repeat ? pulse(age-offset,rise*.78,.059)*.83 : 0;
       const third = repeat ? pulse(age-offset-.115,rise*.69,.047)*.36 : 0;
       const emission = Math.max(first, second, third);
@@ -1760,16 +1933,16 @@ const drawSurfaces = (() => {
       const a = volume * emission;
 
       const sheet = ctx.createLinearGradient(0, 0, 0, 560);
-      sheet.addColorStop(0, `rgba(140,165,212,${a * .48})`);
-      sheet.addColorStop(.55, `rgba(109,134,179,${a * .31})`);
-      sheet.addColorStop(1, 'rgba(107,129,168,0)');
+      sheet.addColorStop(0,`rgba(219,228,255,${a*mix(.43,.78,proximity)})`);
+      sheet.addColorStop(.55,`rgba(173,191,229,${a*mix(.21,.56,proximity)})`);
+      sheet.addColorStop(1,'rgba(137,158,202,0)');
       ctx.fillStyle = sheet;
       ctx.fillRect(0, 0, WIDTH, 560);
-      const radius = mix(390,890,proximity);
+      const radius = mix(386,1090,proximity);
       const bloom = ctx.createRadialGradient(x,y+80,4,x,y+80,radius);
-      bloom.addColorStop(0, `rgba(194,213,255,${a * .78})`);
-      bloom.addColorStop(.28, `rgba(151,177,231,${a * .47})`);
-      bloom.addColorStop(.69, `rgba(123,152,210,${a * .16})`);
+      bloom.addColorStop(0,`rgba(248,250,255,${a*mix(.65,.99,proximity)})`);
+      bloom.addColorStop(.28,`rgba(222,233,255,${a*mix(.29,.66,proximity)})`);
+      bloom.addColorStop(.69,`rgba(174,195,239,${a*mix(.08,.27,proximity)})`);
       bloom.addColorStop(1, 'rgba(123,152,210,0)');
       ctx.fillStyle = bloom;
       const left = Math.max(0,x-radius);
@@ -1797,7 +1970,7 @@ const drawSurfaces = (() => {
       ctx.lineWidth = mix(1.7,5.8,proximity);
       ctx.stroke(strike);
       ctx.strokeStyle = `rgba(217,232,254,${a * .94})`;
-      ctx.lineWidth = mix(.72,2.7,proximity);
+      ctx.lineWidth = mix(.68,3.6,proximity);
       ctx.stroke(strike);
       ctx.strokeStyle = `rgba(191,214,253,${a * .73})`;
       ctx.lineWidth = mix(.45,1.5,proximity);
@@ -1890,8 +2063,8 @@ const drawSurfaces = (() => {
       const after = this.tornadoLocation(t+.025);
       const descending = after.y+after.length > before.y+before.length;
       if (shape.dipping && !this.lastDip && descending) {
-        this.boardBudget = Math.floor(random(2,4.95));
-        this.nextBoard = t+random(.08,.38);
+        this.boardBudget = Math.floor(random(8,13));
+        this.nextBoard = t+random(.03,.09);
       } else if (!shape.dipping || !descending) {
         this.boardBudget = 0;
         this.nextBoard = null;
@@ -1899,16 +2072,19 @@ const drawSurfaces = (() => {
       this.lastDip = shape.dipping;
       if (shape.dipping && descending && this.boardBudget > 0 && this.nextBoard !== null && t >= this.nextBoard) {
         this.boardSprites ??= [plankSprite(57), plankSprite(271), plankSprite(599)];
-        const source = clamp(shape.tipX+random(-103,91),14,1789);
-        this.boards.push({
-          x:source, y:roofAt(source)+random(1,5), start:t,
-          lifetime:random(2.1,4.3), width:random(13,33),
-          drift:random(46,221), rise:random(103,263),
-          angle:random(-Math.PI,Math.PI), rotation:random(2.1,5.8)*(Math.random()<.5?-1:1),
-          wobble:random(0,TAU), sprite:Math.floor(random(0,3)),
-        });
-        this.boardBudget--;
-        this.nextBoard = t+random(.27,.58);
+        const burst = Math.min(this.boardBudget,Math.floor(random(2,4.5)));
+        for (let member=0; member<burst; member++) {
+          const source = clamp(shape.tipX+random(-127,113),14,1789);
+          this.boards.push({
+            x:source, y:roofAt(source)+random(1,5), start:t,
+            lifetime:random(2.1,4.3), width:random(13,33),
+            drift:random(46,221), rise:random(103,263),
+            angle:random(-Math.PI,Math.PI), rotation:random(2.1,5.8)*(Math.random()<.5?-1:1),
+            wobble:random(0,TAU), sprite:Math.floor(random(0,3)),
+          });
+        }
+        this.boardBudget -= burst;
+        this.nextBoard = t+random(.13,.26);
       }
       this.boards = this.boards.filter(board => t - board.start < board.lifetime);
       for (const board of this.boards) {
@@ -1953,7 +2129,7 @@ const drawSurfaces = (() => {
   const parts = ['observation', 'alerts'];
   const clear = Object.freeze({kind: 'clear', intensity: 0, mix: 0, fog: 0, lightning: 0,
     clouds: 0, estimated: false, rateMmHour: null, rateBasis: null, visibilityMeters: null});
-  const cloudCoverage = {CLR: 0, SKC: 0, FEW: .18, SCT: .44, BKN: .77, OVC: 1, VV: 1};
+  const cloudCoverage = {CLR: 0, SKC: 0, FEW: .18, SCT: .44, BKN: .77, OVC: 1};
   const tokens = {DZ: 'rain', RA: 'rain', SN: 'snow', SG: 'snow', IC: 'snow', PL: 'sleet',
     GR: 'hail', GS: 'sleet', FG: 'fog', BR: 'mist', UP: null, FC: null, FU: null, VA: null,
     DU: null, SA: null, HZ: null, PY: null, PO: null, SQ: null, SS: null, DS: null};
@@ -2059,7 +2235,12 @@ const drawSurfaces = (() => {
     return .12+.88*(1-Math.exp(-value/scale));
   }
 
-  function cloudAmount(observation, wet, fog, lightning) {
+  function cloudAmount(observation, wet, lightning) {
+    const reported = observation.cloudCover ?? observation.cloudCoverage;
+    if (validMeasurement(reported)) {
+      const unit = lower(reported.unitCode || reported.unit).split(':').at(-1);
+      if (['percent','%'].includes(unit) && reported.value <= 100) return reported.value/100;
+    }
     const layers = Array.isArray(observation.cloudLayers) ? observation.cloudLayers : [];
     const known = layers.map(layer => cloudCoverage[text(layer?.amount).toUpperCase()]).filter(Number.isFinite);
     if (known.length) return Math.max(...known);
@@ -2069,7 +2250,6 @@ const drawSurfaces = (() => {
     if (/partly sunny|scattered clouds/.test(description)) return .44;
     if (lightning > .4) return .85;
     if (wet) return .68;
-    if (fog) return .44+.24*fog;
     return 0;
   }
 
@@ -2107,7 +2287,8 @@ const drawSurfaces = (() => {
     const visibility = visibilityMeters(observation.visibility);
     const fogKind = found.has('fog') ? 'fog' : found.has('mist') ? 'mist' : null;
     const fogFallback = fogKind === 'fog' ? (found.get('fog') >= strength.heavy ? .86 : .61) : .34;
-    const fog = !fogKind ? 0 : visibility === null ? fogFallback : clamp(1 - visibility / (fogKind === 'fog' ? 5000 : 9000), .12, 1);
+    const fog = !fogKind ? 0 : visibility === null ? fogFallback :
+      clamp(Math.log(6000/Math.max(25,visibility))/Math.log(6000/25),.07,1);
     const wetTypes = [...found.keys()].filter(kind => Object.hasOwn(guideposts,kind));
     const generic = wetTypes.length ? firstRate(observation,['precipitationRate','precipitationIntensity']) : null;
     const weights = {};
@@ -2130,7 +2311,7 @@ const drawSurfaces = (() => {
     const kind = lightning && (!wet || wet === 'rain') ? 'thunderstorm' : wet || (fog ? 'fog' : 'clear');
     return {
       kind, intensity, mix, ...(wetTypes.length ? {weights} : {}), ...observedSnowDepth(observation),
-      fog, lightning, clouds:cloudAmount(observation,wet,fog,lightning), estimated,
+      fog, lightning, clouds:cloudAmount(observation,wet,lightning), estimated,
       rateMmHour:diagnosticRate?.value ?? null, rateBasis:diagnosticRate?.basis ?? null,
       visibilityMeters:visibility, fogEstimated:Boolean(fogKind && visibility === null),
     };
@@ -2463,6 +2644,7 @@ const drawSurfaces = (() => {
         snow: 0,
         fog: 0,
         lightning: 0,
+        clouds: 0,
         tornado: false,
         boards: false,
     });
@@ -2472,18 +2654,33 @@ const drawSurfaces = (() => {
         moonPhase: null,
         estimate: false,
     });
-    const weatherValues = ['intensity', 'mix', 'snow', 'fog', 'lightning'];
+    const weatherValues = ['intensity', 'mix', 'snow', 'clouds', 'fog', 'lightning'];
     const kinds = new Set(['clear', 'mix', 'rain', 'snow', 'freezingRain', 'sleet', 'hail', 'thunderstorm', 'fog']);
-    const minutesByLabel = [
-        [15, '15 min'],
-        [30, '30 min'],
-        [60, '1 hour'],
-        [120, '2 hours'],
-        [240, '4 hours'],
-        [480, '8 hours'],
-        [720, '12 hours'],
-        [1440, '24 hours'],
-    ];
+    const centralTime = new Intl.DateTimeFormat('en-US', {
+        timeZone:'America/Chicago', hourCycle:'h23', year:'numeric', month:'2-digit',
+        day:'2-digit', hour:'2-digit', minute:'2-digit',
+    });
+    const minute = 60_000;
+    const day = 24*60*minute;
+
+    function formatExpiration(timestamp) {
+        const fields = Object.fromEntries(centralTime.formatToParts(timestamp).map(({type,value}) => [type,value]));
+        return `${fields.year}-${fields.month}-${fields.day}T${fields.hour}:${fields.minute}`;
+    }
+
+    function parseExpiration(value, now) {
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
+        const wallTime = Date.parse(value+'Z');
+        if (!Number.isFinite(wallTime)) return null;
+        // Round trip both offsets near a DST transition. Nonexistent spring
+        // times have no match; during fall the next matching instant wins.
+        const offsets = new Set([wallTime-day,wallTime+day].map(timestamp =>
+            Date.parse(formatExpiration(timestamp)+'Z')-timestamp));
+        const matches = [...offsets].map(offset => wallTime-offset)
+          .filter(timestamp => formatExpiration(timestamp) === value)
+          .sort((first,second) => first-second);
+        return matches.find(timestamp => timestamp-now >= minute) ?? matches[0] ?? null;
+    }
     const pencilIcon = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="m15.5 5.4 3.1 3.1M4.9 19.1l3.9-.7L19.5 7.7a1.8 1.8 0 0 0 0-2.5l-.7-.7a1.8 1.8 0 0 0-2.5 0L5.6 15.2l-.7 3.9Z" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const minimizeIcon = '<svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><path d="M4 11h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
     const closeIcon = '<svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
@@ -2574,9 +2771,9 @@ const drawSurfaces = (() => {
           .cmpri-wx-publish:hover { background:#d24750; }
           .cmpri-wx-actions .cmpri-wx-remove { background:#080a0e; border-color:#576170; }
           .cmpri-wx-actions .cmpri-wx-remove:hover { background:#20252e; }
-          .cmpri-wx-expiration { justify-self:start; display:grid; gap:2px; color:#c9d3de; font-size:11px; }
-          .cmpri-wx-expiration select {
-            max-width:100%; min-height:31px; border:1px solid #596474; border-radius:6px;
+          .cmpri-wx-expiration { min-width:0; justify-self:stretch; display:grid; gap:2px; color:#c9d3de; font-size:11px; }
+          .cmpri-wx-expiration input {
+            box-sizing:border-box; width:100%; min-width:0; min-height:31px; border:1px solid #596474; border-radius:6px;
             background:#2b3442; color:#eff2f6; font:12px system-ui,sans-serif; padding:2px 6px;
           }
           .cmpri-wx-notice { color:#ffb0b4; margin:9px 0 0; font-size:12px; min-height:0; }
@@ -2641,6 +2838,8 @@ const drawSurfaces = (() => {
             <div class="cmpri-wx-spectrum" aria-hidden="true"><span>Rain</span><span>Ice</span><span>Snow</span></div>
             ${rangeMarkup('intensity', 'Precipitation intensity')}
             ${rangeMarkup('snow', 'Snow accumulation')}
+            ${rangeMarkup('clouds', 'Cloud cover')}
+            <div class="cmpri-wx-spectrum" aria-hidden="true"><span>Clear</span><span>Overcast</span></div>
             ${rangeMarkup('fog', 'Fog intensity')}
             ${rangeMarkup('lightning', 'Lightning intensity')}
             <div class="cmpri-wx-toggles">
@@ -2650,10 +2849,8 @@ const drawSurfaces = (() => {
           </fieldset>
           <div class="cmpri-wx-actions">
             <button type="button" class="cmpri-wx-publish" data-action="publish">Publish</button>
-            <label class="cmpri-wx-expiration">Expires
-              <select data-field="expiration" aria-label="Expiration">
-                ${minutesByLabel.map(([minutes, label]) => `<option value="${minutes}"${minutes === 60 ? ' selected' : ''}>${label}</option>`).join('')}
-              </select>
+            <label class="cmpri-wx-expiration">Expires (Central Time)
+              <input type="datetime-local" step="60" required data-field="expiration" aria-label="Expiration (Central Time)">
             </label>
             <button type="button" class="cmpri-wx-remove" data-action="remove">Remove</button>
           </div>
@@ -2674,6 +2871,16 @@ const drawSurfaces = (() => {
         const notice = modal.querySelector('.cmpri-wx-notice');
         const title = modal.querySelector('h2');
         let scrollPosition = 0;
+        const expiration = fields.get('expiration');
+        let initialExpiration = '';
+        let initialExpirationAt = null;
+
+        function resetExpiration() {
+            const now = Date.now();
+            initialExpirationAt = options.getExpiration?.() ?? Math.floor(now/minute)*minute+60*minute;
+            initialExpiration = formatExpiration(initialExpirationAt);
+            expiration.value = initialExpiration;
+        }
 
         function describeControl(name, value) {
             const output = outputs.get(name);
@@ -2716,7 +2923,9 @@ const drawSurfaces = (() => {
             editing = false;
             changes = {};
             resetTesting();
-            fields.get('expiration').value = '60';
+            expiration.value = '';
+            initialExpiration = '';
+            initialExpirationAt = null;
             scrollPosition = 0;
             notice.textContent = '';
         }
@@ -2730,6 +2939,7 @@ const drawSurfaces = (() => {
         function open() {
             if (modal.open || pending) return;
             current = weatherState(options.getCurrent?.() || current);
+            if (!editing) resetExpiration();
             editing = true;
             render();
             modal.showModal();
@@ -2755,10 +2965,18 @@ const drawSurfaces = (() => {
             busy(true);
             try {
                 if (action === 'publish') {
-                    const expiration = Number(fields.get('expiration').value);
-                    const changed = Object.keys(changes).length > 0 || expiration !== 60;
-                    const result = changed ? await options.onPublish?.({...changes}, expiration) : true;
-                    if (result === false) throw Error('Weather could not be published.');
+                    const expirationChanged = expiration.value !== initialExpiration;
+                    const changed = Object.keys(changes).length > 0 || expirationChanged;
+                    if (changed) {
+                        const now = Date.now();
+                        const expiresAt = expirationChanged ? parseExpiration(expiration.value,now) : initialExpirationAt;
+                        if (expiresAt === null) throw Error('Enter a valid Central Time expiration.');
+                        if (expiresAt-now < minute || expiresAt-now > day) {
+                            throw Error('Choose a Central Time expiration 1 minute to 24 hours from now.');
+                        }
+                        const result = await options.onPublish?.({...changes},expiresAt);
+                        if (result === false) throw Error('Weather could not be published.');
+                    }
                     discard();
                     modal.close();
                 } else {
@@ -2767,6 +2985,7 @@ const drawSurfaces = (() => {
                     discard();
                     current = weatherState(options.getCurrent?.());
                     editing = true;
+                    resetExpiration();
                     render();
                 }
             } catch (error) {
@@ -2811,7 +3030,10 @@ const drawSurfaces = (() => {
                 current = weatherState(value);
                 if (!preserveDraft) {
                     discard();
-                    if (modal.open) editing = true;
+                    if (modal.open) {
+                        editing = true;
+                        resetExpiration();
+                    }
                 }
                 if (modal.open) render();
             },
@@ -2852,11 +3074,11 @@ const SeasonalWeatherState = (() => {
     const fog = clamp(input.fog);
     const lightning = clamp(input.lightning);
     const tornado = input.tornado === true;
-    const clouds = input.clouds == null ? (kind === 'clear' ? 0 : .57) : clamp(input.clouds);
+    const clouds = input.clouds == null ? (kind === 'clear' || kind === 'fog' ? 0 : .57) : clamp(input.clouds);
     const result = {
       kind, intensity, mix: kind === 'mix' ? clamp(input.mix) : guideposts[kind] ?? clamp(input.mix),
       snow:clamp(input.snow), fog, lightning, tornado, boards:manual && tornado && input.boards === true,
-      clouds:tornado ? Math.max(.94, clouds) : clouds,
+      clouds,
       estimated:!manual && input.estimated === true && intensity > 0, manual,
     };
     if (hasWeights && intensity > 0) result.weights = weights;
@@ -2895,9 +3117,6 @@ const SeasonalWeatherState = (() => {
       delete input.weights;
     } else if (input.kind === 'clear' || input.kind === 'fog') {
       input.kind = 'mix';
-    }
-    if (['intensity', 'fog', 'lightning', 'tornado'].some(key => key in changes)) {
-      input.clouds = Math.max(input.intensity > 0 ? .49+.31*input.intensity : 0, input.fog*.5, input.lightning*.74);
     }
     return normalize(input, true);
   }
@@ -2995,6 +3214,7 @@ const SeasonalWeatherState = (() => {
   const front = canvas('seasonal-front');
   const stage = element('seasonal-stage');
   const scene = element('seasonal-scene');
+  const photo = element('seasonal-photo');
   const estimated = element('seasonal-estimated');
   const status = element('seasonal-status');
   const icons = element('seasonal-weather-icons');
@@ -3036,6 +3256,7 @@ const SeasonalWeatherState = (() => {
   let playing = true;
   let elapsed = 0;
   let initialFrame = true;
+  let lastPhotoLight = 1;
 
   function getHost() {
     if (!cmpriOrigin) return null;
@@ -3094,11 +3315,18 @@ const SeasonalWeatherState = (() => {
   }
 
   function layout() {
-    const magnification = Math.max(scene.clientWidth/width, scene.clientHeight/height);
-    stage.style.setProperty('--stage-scale',String(magnification || 1));
+    const magnification = Math.max(scene.clientWidth/width,scene.clientHeight/height) || 1;
+    stage.style.setProperty('--stage-scale',String(magnification));
+    const viewWidth = scene.clientWidth/magnification;
+    const viewHeight = scene.clientHeight/magnification;
+    astronomy.setViewport({
+      left:(width-viewWidth)/2, top:(height-viewHeight)/2,
+      right:(width+viewWidth)/2, bottom:(height+viewHeight)/2,
+    });
   }
   new ResizeObserver(layout).observe(scene);
   layout();
+  photo.decode().then(() => astronomy.setHorizon(photo),() => {});
 
   function activeTrack() {
     return draft?.track || publishedTrack || liveTrack;
@@ -3219,13 +3447,13 @@ const SeasonalWeatherState = (() => {
     updateStatus();
   }
 
-  function onPublish(changes, minutes) {
-    if (!reviewPermission || !Number.isFinite(minutes) || minutes < 1 || minutes > 1440) return false;
-    advanceTracks();
-    const weather = draft?.weather || editWeather(baseWeather(), changes);
+  function onPublish(changes, expiresAt) {
     const setAt = Date.now();
+    if (!reviewPermission || !Number.isFinite(expiresAt) || expiresAt-setAt < 60_000 || expiresAt-setAt > 24*60*60_000) return false;
+    advanceTracks(setAt);
+    const weather = draft?.weather || editWeather(baseWeather(),changes);
     const record = sanitizeRecord({
-      weather, setAt, expiresAt:setAt+minutes*60_000, surfaceStart:activeTrack(),
+      weather, setAt, expiresAt, surfaceStart:activeTrack(),
     }, setAt);
     if (!record || !writeLocal(overrideKey,record)) return false;
     published = record;
@@ -3260,6 +3488,7 @@ const SeasonalWeatherState = (() => {
     }
     controls = createWeatherControls({
       mount:document.body, iconMount:icons, canEdit:true, getCurrent:currentControls,
+      getExpiration:() => published?.expiresAt,
       onDraftChange, onPublish, onRemove,
       onTestChange:next => {
         if (!reviewPermission) return;
@@ -3389,7 +3618,7 @@ const SeasonalWeatherState = (() => {
     const seconds = initialFrame ? 20 : dt;
     initialFrame = false;
     for (const [key,value,halfLife] of [
-      ['clouds',base.clouds,2.2], ['fog',base.fog,2.7], ['lightning',base.lightning,.66],
+      ['clouds',Math.max(base.clouds,base.tornado ? .97 : 0),2.2], ['fog',base.fog,2.7], ['lightning',base.lightning,.66],
       ['snow',cover.snow,.85], ['ice',cover.ice,1.5],
     ]) visual[key] = ease(visual[key],value,seconds,halfLife);
 
@@ -3398,11 +3627,18 @@ const SeasonalWeatherState = (() => {
       now:new Date(), clouds:visual.clouds,
       sunPosition:tests.sunPosition, moonPosition:tests.moonPosition, moonPhase:tests.moonPhase,
     },elapsed);
+    const daylight = astro?.daylight ?? 0;
+    effects.drawCloudCover(sky,visual.clouds,elapsed,daylight);
+    const photoLight = Math.round((1-visual.clouds*(.10+daylight*.18))*250)/250;
+    if (photoLight !== lastPhotoLight) {
+      stage.style.setProperty('--seasonal-light',String(photoLight));
+      lastPhotoLight = photoLight;
+    }
     rear.clearRect(0,0,width,height);
     front.clearRect(0,0,width,height);
     effects.draw(rear,front,{
       ...base, fog:visual.fog, lightning:visual.lightning*(motion.matches ? .35 : 1),
-      skyLight:astro?.daylight ?? 0, reducedMotion:motion.matches,
+      skyLight:daylight, reducedMotion:motion.matches,
     },dt,elapsed);
 
     const signature = [visual.snow,visual.ice].map(number => Math.round(number*450)).join(',');
