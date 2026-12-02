@@ -4,6 +4,7 @@ import Script from "next/script";
 import { useEffect, useId, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from "react";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 import type { DashboardWeather } from "@/lib/weather/dashboard-weather";
+import { EMPTY_WEATHER_WIDGET_SNAPSHOT, getDashboardWeather, subscribeDashboardWeather, type LiveWeatherConditions } from "@/lib/weather/live-weather-store";
 import WeatherDialScene from "./WeatherDialScene";
 import WeatherWidgetRadar from "./WeatherWidgetRadar";
 import styles from "./weather-utilities.module.css";
@@ -13,7 +14,6 @@ type WeatherVisuals = {
   stops: ReadonlyArray<{ fahrenheit: number; color: string }>;
 };
 
-const REFRESH_INTERVAL = 10 * 60 * 1000;
 const DESKTOP_WEATHER = "(min-width: 701px)";
 const CENTER_X = 51.6, CENTER_Y = 49, RADIUS = 42.5;
 const ARC_START = 210, ARC_SPAN = 300, HIGH_ANGLE = 321, LOW_ANGLE = 498;
@@ -62,7 +62,7 @@ function temperatureInk(color: string) {
   return luminance > 0.179 ? "#000" : "#fff";
 }
 
-function WeatherDial({ data, onOpen }: { data: DashboardWeather | null; onOpen: MouseEventHandler<HTMLButtonElement> }) {
+function WeatherDial({ data, conditions, onOpen }: { data: DashboardWeather | null; conditions: LiveWeatherConditions | null; onOpen: MouseEventHandler<HTMLButtonElement> }) {
   const { t } = useUiLanguage();
   const [visuals, setVisuals] = useState<WeatherVisuals | null>(null);
   const [beadAngle, setBeadAngle] = useState(currentTimeAngle);
@@ -109,7 +109,7 @@ function WeatherDial({ data, onOpen }: { data: DashboardWeather | null; onOpen: 
       }} />
       <button type="button" className={styles.dial} data-cmpri-weather-dial="" data-cmpri-desktop-launch="/previews/cmpri-weather-preview.html"
         aria-label={details.replaceAll("\n", ". ")} aria-haspopup="dialog" title={details} onClick={onOpen}>
-        <WeatherDialScene data={data} />
+        <WeatherDialScene data={data} conditions={conditions} />
         <span className={styles.ring} style={{ background: arc.background }} aria-hidden="true" />
         <svg className={styles.artboard} viewBox="0 0 100 100" aria-hidden="true" focusable="false">
           <defs>
@@ -161,41 +161,8 @@ function WeatherDial({ data, onOpen }: { data: DashboardWeather | null; onOpen: 
 }
 
 function WeatherTile({ onOpen }: { onOpen: MouseEventHandler<HTMLButtonElement> }) {
-  const [data, setData] = useState<DashboardWeather | null>(null);
-
-  useEffect(() => {
-    let request: AbortController | null = null;
-    let lastRead = 0;
-    const refresh = () => {
-      if (document.hidden) {
-        request?.abort();
-        lastRead = 0;
-        return;
-      }
-      if (Date.now() - lastRead < REFRESH_INTERVAL) return;
-      request?.abort();
-      const read = new AbortController();
-      request = read;
-      lastRead = Date.now();
-      fetch("/api/weather-preview?part=dashboard", { cache: "no-store", signal: read.signal })
-        .then(async response => {
-          if (!response.ok) throw new Error(`Weather request returned ${response.status}`);
-          return (await response.json() as { dashboard?: DashboardWeather }).dashboard ?? null;
-        })
-        .then(weather => { if (!read.signal.aborted) setData(weather); })
-        .catch(() => { if (!read.signal.aborted) setData(null); });
-    };
-    refresh();
-    const timer = window.setInterval(refresh, REFRESH_INTERVAL);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      request?.abort();
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, []);
-
-  return <WeatherWidgetRadar><WeatherDial data={data} onOpen={onOpen} /></WeatherWidgetRadar>;
+  const { dashboard, conditions } = useSyncExternalStore(subscribeDashboardWeather, getDashboardWeather, () => EMPTY_WEATHER_WIDGET_SNAPSHOT);
+  return <WeatherWidgetRadar><WeatherDial data={dashboard} conditions={conditions} onOpen={onOpen} /></WeatherWidgetRadar>;
 }
 
 function subscribeToWeatherViewport(change: () => void) {

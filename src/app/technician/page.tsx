@@ -6,6 +6,7 @@ import { translateNotificationMessage } from "@/lib/i18n/notification-text";
 import { subscribeResources } from "@/lib/events/browser";
 import { HOTEL_ID } from "@/lib/constants";
 import PoolStatus from "@/components/desktop/PoolStatus";
+import DesktopWeatherAnimation from "@/components/desktop/DesktopWeatherAnimation";
 import WeatherUtilities from "@/components/desktop/WeatherUtilities";
 import { useWeatherManualAlertHosts } from "@/components/WeatherManualAlertProvider";
 
@@ -292,7 +293,8 @@ export default function TechnicianDashboard() {
 
   return (
     <main className="min-h-[100svh] bg-slate-950 text-white has-[[data-cmpri-weather-wallpaper]]:isolate">
-      <div ref={setWeatherWallpaperHost} className="pointer-events-none fixed inset-0 -z-10" />
+      {menuSession && <DesktopWeatherAnimation session={menuSession} />}
+      <div ref={setWeatherWallpaperHost} className="cmpri-technician-weather-radar pointer-events-none fixed inset-0 -z-10" />
       {account && typeof window !== "undefined" && window.parent === window
         && new URLSearchParams(window.location.search).get("embedded") !== "1" && (
           <BeginnerGuide key={account.id + ":" + account.role} user={{
@@ -300,7 +302,7 @@ export default function TechnicianDashboard() {
             name: account.name?.trim() || "",
           }} />
         )}
-      <div className="mx-auto w-full px-1 pt-[8pt] pb-2 sm:px-2 lg:w-[66vw]">
+      <div className="relative mx-auto w-full px-1 pt-[8pt] pb-2 sm:px-2 lg:w-[66vw]">
         <header className="cmpri-dashboard-titlebar sticky top-0 flex flex-col gap-2 border-b border-slate-800 bg-slate-950/95 pt-2">
           <div className="cmpri-header-shelf">
             <div className="cmpri-header-identity">

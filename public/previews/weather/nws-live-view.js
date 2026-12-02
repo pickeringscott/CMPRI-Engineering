@@ -1,10 +1,13 @@
 /* Branch review: display the fixed property's actual NWS responses.
- * Independent foreground observation, alert and forecast reads when opened. No database, geolocation,
- * notification permission, push delivery, or background scheduler is used.
+ * A desktop-hosted Weather window shares observation and alerts with the
+ * dashboard. A standalone Weather window still reads the same public endpoint.
  */
 (function () {
   'use strict';
   const ENDPOINT = '/api/weather-preview';
+  const query = new URLSearchParams(location.search);
+  const modalToken = query.get('modalToken');
+  const sharedLive = query.get('embedded') === '1' && query.get('weatherViewState') === 'parent' && Boolean(modalToken) && window.parent !== window;
   const HOUR = 3600000;
   const RESOURCE_NAMES = {
     points: 'Property point', forecast: 'Extended forecast', hourly: 'Hourly forecast',
@@ -16,9 +19,11 @@
   let initialized = false, opened = false, generation = 0, alertExpiryTimer = null;
   const activeRequests = new Map(), pendingResources = new Set();
   const PARTS = { observation: ['observation'], history: ['history'], alerts: ['alerts'], forecast: ['points', 'forecast', 'hourly', 'grid'] };
+  const sharedPart = (part) => sharedLive && (part === 'observation' || part === 'alerts');
   const SOURCES = { history: 'https://api.weather.gov/stations/KCMI/observations', observation: 'https://api.weather.gov/stations/KCMI/observations/latest', alerts: 'https://api.weather.gov/alerts/active?point=40.138080,-88.251416', points: 'https://api.weather.gov/points/40.1381,-88.2514' };
   const CACHE_TTL = 5 * 60000;
   const fetchedParts = new Map(), observedReports = new Map(), forecastHours = new Map();
+  const sharedSnapshots = new Map();
   let accumulationAdvisory = null, accumulationCountdownTimer = null;
   let observedExtremes = null;
   let astronomyDecoration = null;
@@ -60,12 +65,13 @@
   }
   function resource(name) {
     const value = resources[name];
+    const pending = pendingResources.has(name) || opened && sharedPart(name) && !fetchedParts.has(name);
     if (!value || !value.data) return { status: 'unavailable', source: value?.source || null,
       receivedAt: value?.receivedAt || null, sourceTimestamp: value?.sourceTimestamp || null,
-      data: null, pending: pendingResources.has(name), error: value?.error || (pendingResources.has(name) ? 'Awaiting official NWS data' : 'No usable NWS data') };
+      data: null, pending, error: value?.error || (pending ? 'Awaiting official NWS data' : 'No usable NWS data') };
     const sourceTime = date(value.sourceTimestamp), maxAge = ['observation', 'history', 'alerts'].includes(name) ? 90 * 60000 : 6 * HOUR;
     const aged = sourceTime !== null && Date.now() - sourceTime > maxAge;
-    return { ...value, pending: pendingResources.has(name), status: ['live', 'stale'].includes(value.status) ? aged ? 'stale' : value.status : 'unavailable' };
+    return { ...value, pending, status: ['live', 'stale'].includes(value.status) ? aged ? 'stale' : value.status : 'unavailable' };
   }
   function quantity(input, kind) {
     if (!input || !finite(input.value)) return null;
@@ -588,6 +594,15 @@
     activeRequests.forEach((record) => { record.controller.abort(); clearTimeout(record.timeout); });
     activeRequests.clear(); pendingResources.clear();
   }
+  function applyPart(part, result) {
+    if (!result?.resources || typeof result.resources !== 'object') throw new Error('Official NWS resources unavailable');
+    for (const name of PARTS[part]) {
+      const next = result.resources[name] || { status: 'unavailable', source: SOURCES[name] || null, data: null, error: 'Expected NWS resource was not returned.' };
+      resources[name] = next.data ? next : resources[name]?.data ? { ...resources[name], status: 'stale', error: next.error || 'Latest read unavailable; displaying cached data.' } : next;
+    }
+    fetchedParts.set(part, Date.now());
+    checkedAt = result.checkedAt || checkedAt;
+  }
   async function readPart(part, ticket) {
     const names = PARTS[part], record = { controller: new AbortController(), timeout: null };
     record.timeout = setTimeout(() => record.controller.abort(), part === 'forecast' ? 40000 : 15000);
@@ -597,13 +612,7 @@
       if (!response.ok) throw new Error('NWS preview read returned HTTP ' + response.status);
       const result = await response.json();
       if (ticket !== generation || !opened) return;
-      if (!result.resources || typeof result.resources !== 'object') throw new Error('Official NWS resources unavailable');
-      for (const name of names) {
-        const next = result.resources[name] || { status: 'unavailable', source: SOURCES[name] || null, data: null, error: 'Expected NWS resource was not returned.' };
-        resources[name] = next.data ? next : resources[name]?.data ? { ...resources[name], status: 'stale', error: next.error || 'Latest read unavailable; displaying cached data.' } : next;
-      }
-      fetchedParts.set(part, Date.now());
-      checkedAt = result.checkedAt || checkedAt;
+      applyPart(part, result);
     } catch (error) {
       if (ticket !== generation || !opened) return;
       const message = error.name === 'AbortError' ? 'NWS read timed out; reopen Weather to retry.' : error.message;
@@ -621,7 +630,9 @@
   }
   async function refresh(force = true) {
     if (!opened) return getState();
-    const parts = Object.keys(PARTS).filter((part) => force || !fetchedParts.has(part) || Date.now() - fetchedParts.get(part) >= CACHE_TTL || PARTS[part].every((name) => !resources[name]?.data));
+    if (force && sharedLive) window.parent.postMessage({ type: 'cmpri-weather-live-refresh', modalToken }, location.origin);
+    const parts = Object.keys(PARTS).filter((part) => !sharedPart(part) &&
+      (force || !fetchedParts.has(part) || Date.now() - fetchedParts.get(part) >= CACHE_TTL || PARTS[part].every((name) => !resources[name]?.data)));
     if (!parts.length) return getState();
     const ticket = ++generation; abortReads();
     parts.forEach((part) => PARTS[part].forEach((name) => pendingResources.add(name)));
@@ -631,7 +642,7 @@
   }
   async function refreshObservations() {
     if (!opened || document.hidden) return getState();
-    const parts = ['observation', 'history'].filter((part) => !activeRequests.has(part) &&
+    const parts = ['observation', 'history'].filter((part) => !sharedPart(part) && !activeRequests.has(part) &&
       (!fetchedParts.has(part) || Date.now() - fetchedParts.get(part) >= CACHE_TTL));
     if (!parts.length) return getState();
     parts.forEach((part) => PARTS[part].forEach((name) => pendingResources.add(name)));
@@ -672,6 +683,19 @@
     astronomyDecoration?.close();
     return getState();
   }
+  if (sharedLive) window.addEventListener('message', (event) => {
+    if (!opened || event.source !== window.parent || event.origin !== location.origin ||
+      event.data?.modalToken !== modalToken || event.data?.type !== 'cmpri-weather-live-resource') return;
+    const { part, payload } = event.data;
+    const batch = payload?.resources?.[part];
+    if (!sharedPart(part) || !batch) return;
+    const signature = `${payload.checkedAt}|${batch.status}|${batch.sourceTimestamp}|${batch.error}`;
+    if (sharedSnapshots.get(part) === signature) return;
+    sharedSnapshots.set(part, signature);
+    applyPart(part, payload);
+    render(part);
+    if (part === 'alerts') publishAlerts();
+  });
   window.addEventListener('cmpri-weather-astronomy', () => { if (opened) decorateAstronomy(); });
   window.addEventListener('cmpri-weather-snow-advisory', (event) => {
     const detail = event.detail;

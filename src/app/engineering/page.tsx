@@ -3,7 +3,6 @@ import { isNotepadPath } from "@/lib/ui/notepad-navigation";
 import BeginnerGuide from "@/components/beginners-guide/BeginnerGuide";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 
-import { SITE_SEASONAL_THEME } from "@/lib/ui/site-seasonal-theme";
 import { subscribeResources } from "@/lib/events/browser";
 import { canReviewEmployment } from "@/lib/employment-access";
 import { canUseWinterPreparedness } from "@/lib/winter-preparedness-access";
@@ -51,6 +50,7 @@ import {
 import { animateWindowTelescope, captureWindowLauncher, clearWindowTelescope, currentWindowLauncher, type WindowLauncher } from "@/lib/ui/window-telescope";
 import { isRecognizedChiefEngineer, profileCanReopenPool, profileCanUseHoursTracker, profileIsChiefEngineerOrSystemAdmin, roleAllows, roleKey } from "@/lib/server/roles";
 import PoolStatus from "@/components/desktop/PoolStatus";
+import DesktopWeatherAnimation from "@/components/desktop/DesktopWeatherAnimation";
 import WeatherUtilities from "@/components/desktop/WeatherUtilities";
 import ApprovedDashboardMenus from "@/components/desktop/ApprovedDashboardMenus";
 import DesktopWindow from "@/components/desktop/DesktopWindow";
@@ -751,9 +751,7 @@ export default function EngineeringDashboardPage() {
 
   if (!cmpriSession) {
     return (
-      <main data-cmpri-modal-ignore="true" data-cmpri-seasonal-theme={SITE_SEASONAL_THEME} className="cmpri-desktop-root flex h-svh w-full min-w-0 flex-col overflow-hidden text-white lg:h-dvh" aria-busy="true">
-        {/* Keep the same element tree when the authorized dashboard appears.
-            The hidden header lets the artwork observe its eventual height. */}
+      <main data-cmpri-modal-ignore="true" className="cmpri-desktop-root flex h-svh w-full min-w-0 flex-col overflow-hidden text-white lg:h-dvh" aria-busy="true">
         <header className="cmpri-desktop-topbar" hidden aria-hidden="true" />
         <div ref={desktopRef} className="cmpri-desktop relative isolate min-h-0 flex-1 overflow-hidden">
           <p role="status" aria-live="polite" className="cmpri-sign-in-card relative z-10 mx-auto mt-4 w-fit rounded-[22px] border p-4 text-center text-[16pt] font-semibold">{t("Loading Dashboard...")}<br />{t("Have a wonderful day!")}</p>
@@ -918,7 +916,8 @@ export default function EngineeringDashboardPage() {
   }
 
   return (
-    <main data-cmpri-modal-ignore="true" data-cmpri-engineering-window-owner data-cmpri-seasonal-theme={SITE_SEASONAL_THEME} className="cmpri-desktop-root flex h-svh w-full min-w-0 flex-col overflow-hidden bg-slate-950 text-white lg:h-dvh" data-dashboard-responsive={(chiefHeaderPresentation || threeTabLayout) ? "true" : undefined} data-chief-engineer-mobile={chiefHeaderPresentation ? "true" : undefined}>
+    <main data-cmpri-modal-ignore="true" data-cmpri-engineering-window-owner className="cmpri-desktop-root flex h-svh w-full min-w-0 flex-col overflow-hidden bg-slate-950 text-white lg:h-dvh" data-dashboard-responsive={(chiefHeaderPresentation || threeTabLayout) ? "true" : undefined} data-chief-engineer-mobile={chiefHeaderPresentation ? "true" : undefined}>
+      <DesktopWeatherAnimation session={session} />
       {typeof window !== "undefined" && window.parent === window
         && new URLSearchParams(window.location.search).get("embedded") !== "1" && (
           <BeginnerGuide key={session.user.id + ":" + session.user.role + ":" + displayRole} user={{
@@ -967,7 +966,7 @@ export default function EngineeringDashboardPage() {
           <div data-weather-advisory-heading-host />
         </nav>
 
-        {frontDeskLayout && <div role="status" aria-live="polite" className="fixed bottom-4 right-4 z-50 max-w-[min(24rem,calc(100vw-2rem))]"><PoolStatus noticeOnly onOpen={event => openPoolStatus(event.currentTarget)}/></div>}
+        {frontDeskLayout && <div role="status" aria-live="polite" className="cmpri-desktop-pool-notice fixed bottom-4 right-4 z-50 max-w-[min(24rem,calc(100vw-2rem))]"><PoolStatus noticeOnly onOpen={event => openPoolStatus(event.currentTarget)}/></div>}
       </header>
 
       <div className="flex shrink-0 flex-col items-start gap-0.5 px-0.5 empty:hidden">
@@ -979,7 +978,7 @@ export default function EngineeringDashboardPage() {
       <div className="cmpri-desktop relative isolate min-h-0 flex-1 overflow-hidden">
         <div ref={setWeatherWallpaperHost} className="pointer-events-none absolute inset-0" />
         {openKeys.size === 0 && (
-          <p aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-items-center text-xs uppercase tracking-[0.4em] text-slate-700 select-none">{t("CMPRI ")}{frontDeskLayout ? t("Front Desk") : t("Engineering")}</p>
+          <p aria-hidden="true" className="cmpri-desktop-empty-label pointer-events-none absolute inset-0 grid place-items-center text-xs uppercase tracking-[0.4em] text-slate-700 select-none">{t("CMPRI ")}{frontDeskLayout ? t("Front Desk") : t("Engineering")}</p>
         )}
         {message && (
           <div role="alert" className="absolute bottom-2 left-2 z-[150] flex max-w-md items-start gap-2 rounded-md border border-red-400/40 bg-red-950/80 px-3 py-2 text-xs text-red-100 shadow-lg">

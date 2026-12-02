@@ -18,15 +18,11 @@ async def run(browser, width, height, touch=False):
     dial=page.locator('[data-cmpri-weather-dial]')
     guide=page.get_by_role('button',name='Beginner’s Guide',exact=True)
     dialog=page.locator('dialog[data-cmpri-guide-dialog]')
-    motion=page.locator('.cmpri-animation-control')
     await expect(dialog).to_have_count(0)
     if width < 701:
         await expect(guide).to_be_hidden()
-        await expect(motion).to_be_visible()
-        motion_box=await motion.bounding_box()
-        assert motion_box is not None and abs(motion_box['x'])<=1,motion_box
         assert await dial.count()==0 and len(reads)==0
-        print('390px touch: Guide and dial hidden; Play/Pause at left edge; no weather feed request',flush=True)
+        print('390px touch: Guide and dial hidden; no weather feed request',flush=True)
     else:
         await expect(guide).to_be_visible()
         if width==1440:

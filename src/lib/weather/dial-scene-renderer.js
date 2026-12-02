@@ -364,7 +364,7 @@ function createDialSquirrels() {
 /**
  * @typedef {{ time: number, isDay: boolean, sunAltitude: number, season: string,
  *   leafCover: number, cloudCover: number | null, moonPhase: number | null,
- *   moonAltitude: number, rain: boolean, snow: boolean, thunder: boolean, fog: boolean,
+ *   moonAltitude: number, rain: boolean, snow: boolean, thunder: boolean, fog: number, precipitation: number,
  *   foraging: 'roam' | 'brief' | 'shelter', snowCover: boolean, treeSnow: boolean }} DialScene
  */
 
@@ -510,18 +510,7 @@ export function mountDialScene(canvas, readScene) {
     const minutes = Number(clockParts.find(part => part.type === 'minute')?.value || '0');
     const hour = hours + minutes / 60;
     const altitude = scene.sunAltitude ?? (scene.isDay ? 24 : -22);
-    if (scene.isDay || altitude > -3) {
-      const progress = Math.min(1, Math.max(0, (hour - 5) / 15));
-      const x = 24 + 55 * progress;
-      const y = 61 - Math.max(0, Math.min(40, altitude * .72));
-      const sun = blend([255, 160, 85], [255, 243, 175], daylight);
-      if (cloudiness < .87) {
-        const opacity = 1 - cloudiness * .74;
-        glow(target, x, y, 13, sun, .55 * opacity);
-        ellipse(target, x, y, 4.1, 4.1, color(sun, opacity));
-        ellipse(target, x - .45, y - .65, 2.9, 2.9, color([255, 254, 230], opacity * .59));
-      }
-    } else if ((scene.moonAltitude ?? -10) > -1) {
+    if (!scene.isDay && altitude <= -3 && (scene.moonAltitude ?? -10) > -1) {
       const night = ((hour + 5) % 24) / 12;
       const height = 47 - Math.min(28, Math.max(0, scene.moonAltitude) * .54);
       drawMoon(target, 54 + Math.min(1, night) * 20, height, scene.moonPhase);
@@ -530,8 +519,8 @@ export function mountDialScene(canvas, readScene) {
     if (scene.fog) {
       const haze = target.createLinearGradient(0, 35, 0, 71);
       haze.addColorStop(0, color([201, 216, 220], 0));
-      haze.addColorStop(.69, color([201, 216, 220], .5));
-      haze.addColorStop(1, color([201, 216, 220], .14));
+      haze.addColorStop(.69, color([201, 216, 220], .5 * scene.fog));
+      haze.addColorStop(1, color([201, 216, 220], .14 * scene.fog));
       target.fillStyle = haze;
       target.fillRect(0, 35, 100, 37);
     }
@@ -702,7 +691,8 @@ export function mountDialScene(canvas, readScene) {
       target.lineWidth = .33;
       target.lineCap = 'round';
       const dusk = !scene.isDay;
-      for (let i = 0; i < flakes.length; i++) {
+      const count = Math.ceil(flakes.length * Math.sqrt(scene.precipitation));
+      for (let i = 0; i < count; i++) {
         const [offsetX, offsetY, depth] = flakes[i];
         const rain = scene.rain && (!scene.snow || i % 2 === 0);
         const fall = rain ? 40 + depth * 34 : 6 + depth * 8;

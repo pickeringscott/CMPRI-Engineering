@@ -1,23 +1,41 @@
+import { getCache } from "@vercel/functions";
 import type { WeatherOfficialAdvisory } from "./manual-alert";
+import { manualWeatherAlertScope } from "./manual-alert-environment";
+import { weatherRetryAt } from "./weather-retry";
 
 export const NWS_WEATHER_API = "https://api.weather.gov";
 const PROPERTY_WEATHER_POINT = "40.138080,-88.251416";
 const ALERT_SOURCE = `${NWS_WEATHER_API}/alerts/active?point=${PROPERTY_WEATHER_POINT}`;
 const NWS_ARCHIVE_MS = 7 * 86_400_000;
+const ACTIVE_POINT_READ = Symbol.for("cmpri.official-weather-point.v1");
+const CACHE_KEY = "residence-inn-champaign";
+type AlertReading = {
+  status: "live" | "unavailable";
+  source: string;
+  receivedAt: string;
+  sourceTimestamp: null;
+  data: Record<string, unknown> | null;
+  error: string | null;
+  retryAt?: number;
+};
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown> : null;
 }
 
-async function readAlertCollection(source: string, signal: AbortSignal, timeout: number) {
+async function readAlertCollection(source: string, signal: AbortSignal, timeout: number): Promise<AlertReading> {
+  let retryAt: number | null = null;
   try {
     const response = await fetch(source, {
       headers: { Accept: "application/geo+json", "User-Agent": "CMPRIWeatherPreview/1.0 (https://cmpri-engineering.com)" },
       cache: "no-store", credentials: "omit", redirect: "manual",
       signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
     });
-    if (!response.ok) throw new Error("NWS returned HTTP " + response.status + (response.status >= 300 && response.status < 400 ? "; redirects are not followed." : "."));
+    if (!response.ok) {
+      retryAt = weatherRetryAt(response.headers.get("Retry-After"));
+      throw new Error("NWS returned HTTP " + response.status + (response.status >= 300 && response.status < 400 ? "; redirects are not followed." : "."));
+    }
     if (response.url) {
       const returned = new URL(response.url), requested = new URL(source);
       if (returned.origin !== requested.origin || returned.pathname !== requested.pathname || returned.username || returned.password
@@ -27,15 +45,82 @@ async function readAlertCollection(source: string, signal: AbortSignal, timeout:
     }
     const data = record(await response.json());
     if (!data || !Array.isArray(data.features)) throw new Error("NWS returned no verifiable feature collection.");
-    return { status: "live" as const, source, receivedAt: new Date().toISOString(), sourceTimestamp: null, data, error: null };
+    return { status: "live" as const, source, receivedAt: new Date(Date.now()).toISOString(), sourceTimestamp: null, data, error: null };
   } catch (error) {
-    return { status: "unavailable" as const, source, receivedAt: new Date().toISOString(),
-      sourceTimestamp: null, data: null, error: error instanceof Error ? error.message : "The official NWS request was unavailable." };
+    return { status: "unavailable" as const, source, receivedAt: new Date(Date.now()).toISOString(),
+      sourceTimestamp: null, data: null, ...(retryAt === null ? {} : { retryAt }),
+      error: error instanceof Error ? error.message : "The official NWS request was unavailable." };
   }
 }
 
-export function readPropertyWeatherAlerts(signal: AbortSignal, timeout = 12_000) {
-  return readAlertCollection(ALERT_SOURCE, signal, timeout);
+type ActivePointRead = { value?: AlertReading; pending?: { result: Promise<AlertReading>; deadline: number } };
+
+function activePointRead() {
+  const runtime = globalThis as typeof globalThis & { [ACTIVE_POINT_READ]?: ActivePointRead };
+  return runtime[ACTIVE_POINT_READ] ??= {};
+}
+
+export function latestPropertyWeatherAlertCheck() {
+  return Date.parse(activePointRead().value?.receivedAt ?? "");
+}
+
+function sharedPointCache() {
+  const scope = manualWeatherAlertScope();
+  if (!scope) return null;
+  try { return getCache({ namespace: `cmpri-official-point-v1-${scope}` }); }
+  catch { return null; }
+}
+
+function remotePointReading(value: unknown): AlertReading | null {
+  const reading = record(value);
+  if (!reading || reading.source !== ALERT_SOURCE || !Number.isFinite(Date.parse(String(reading.receivedAt)))) return null;
+  if (reading.status === "live" && Array.isArray(record(reading.data)?.features)) return value as AlertReading;
+  if (reading.status === "unavailable" && reading.data === null) return value as AlertReading;
+  return null;
+}
+
+function reusable(reading: AlertReading | undefined, now: number, maxAge: number) {
+  if (!reading) return false;
+  const age = now - Date.parse(reading.receivedAt);
+  const freshness = reading.status === "live" ? maxAge : Math.min(10_000, maxAge);
+  return (age >= 0 && age < freshness) || (reading.retryAt ?? 0) > now;
+}
+
+function unavailableActivePoint(error: string): AlertReading {
+  return { status: "unavailable", source: ALERT_SOURCE, data: null, sourceTimestamp: null,
+    receivedAt: new Date(Date.now()).toISOString(), error };
+}
+
+export async function readPropertyWeatherAlerts(signal: AbortSignal, timeout = 12_000, maxAge = 45_000) {
+  if (signal.aborted) return unavailableActivePoint("The official weather check was canceled.");
+  const entry = activePointRead();
+  const cache = sharedPointCache();
+  if (!entry.pending && cache && !reusable(entry.value, Date.now(), maxAge)) {
+    const remote = remotePointReading(await cache.get(CACHE_KEY).catch(() => null));
+    if (remote && (!entry.value || Date.parse(remote.receivedAt) > Date.parse(entry.value.receivedAt))) entry.value = remote;
+  }
+  if (signal.aborted) return unavailableActivePoint("The official weather check was canceled.");
+  const now = Date.now();
+  if (entry.value && reusable(entry.value, now, maxAge)) return entry.value;
+  entry.pending ??= { result: readAlertCollection(ALERT_SOURCE, AbortSignal.any([]), timeout).then(async value => {
+    entry.value = value;
+    const retrySeconds = Math.ceil(((value.retryAt ?? 0) - Date.now()) / 1000);
+    await cache?.set(CACHE_KEY, value, { ttl: Math.max(125, retrySeconds) }).catch(() => {});
+    return value;
+  }).finally(() => { entry.pending = undefined; }), deadline: now + timeout };
+  const pending = entry.pending;
+  if (pending.deadline <= now + timeout) return pending.result;
+
+  // A write may join a longer dashboard read, but it keeps its shorter deadline.
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+  return new Promise<AlertReading>(resolve => {
+    const stop = () => resolve(unavailableActivePoint("The official weather check timed out."));
+    deadline.addEventListener("abort", stop, { once: true });
+    void pending.result.then(value => {
+      deadline.removeEventListener("abort", stop);
+      resolve(value);
+    });
+  });
 }
 
 function alertId(value: unknown): string {

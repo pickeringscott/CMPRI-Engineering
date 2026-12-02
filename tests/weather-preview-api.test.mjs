@@ -19,6 +19,7 @@ function payloads(overrides={}) {
 }
 function fixture(options={}) {
   const calls=[],sources=options.sources||payloads();
+  const runtimeCache=new Map();
   const read=options.fetch||(async(url,init)=>{
     const parsed=new URL(url), key=parsed.pathname+parsed.search;
     calls.push({url,init});
@@ -26,7 +27,10 @@ function fixture(options={}) {
     if(sources[key] instanceof Error)throw sources[key];
     return Response.json(sources[key]);
   });
-  const route=loadTs('src/app/api/weather-preview/route.ts',{'astronomy-engine':{MoonPhase:()=>42}}, {
+  const route=loadTs('src/app/api/weather-preview/route.ts',{
+    'astronomy-engine':{MoonPhase:()=>42},
+    '@vercel/functions':{getCache:()=>({get:async key=>runtimeCache.get(key),set:async (key,value)=>runtimeCache.set(key,value)})},
+  }, {
     process:{env:{VERCEL_ENV:options.environment===null?undefined:options.environment||'preview',NODE_ENV:options.nodeEnv||'production'}},
     Request,Response,URL,URLSearchParams,Error,AbortSignal:options.AbortSignal||AbortSignal,fetch:read,
     Date:options.clock??(options.now?class extends Date {
@@ -259,6 +263,28 @@ test('observation part reads fixed KCMI immediately without discovery or any for
   assert.equal(observation.data.properties.windGust.value,null,'Missing observed gusts must remain null');
 });
 
+test('dashboard, Weather and legacy clients share in-flight observations and forecast products',async()=>{
+  const sources=payloads(), calls=[];
+  let release;
+  const held=new Promise(resolve=>{release=resolve;});
+  const {get}=fixture({fetch:async url=>{
+    const address=new URL(url), resource=address.pathname+address.search;
+    calls.push(resource);
+    if(resource.endsWith('/observations/latest')) await held;
+    return Response.json(sources[resource]);
+  }});
+  const dashboard=get('dashboard'), weather=get('observation'), forecast=get('forecast'), full=get();
+  release();
+  const [compact, observation]=await Promise.all([dashboard,weather,forecast,full].map(async response=>(await response).json()));
+  assert.ok(compact.dashboard);
+  assert.deepEqual(compact.resources.observation,observation.resources.observation);
+  assert.equal(calls.length,7);
+  assert.equal(new Set(calls).size,calls.length);
+  await get('dashboard');
+  await get('alerts');
+  assert.equal(calls.length,7,'foreground requests reuse the verified shared resources until due');
+});
+
 test('independent observation response completes while the forecast part is still pending',async()=>{
   const sources=payloads(),seen=[];
   let releaseForecast,forecastStarted;
@@ -296,6 +322,7 @@ test('full compatibility endpoint starts KCMI before pending discovery and fetch
     return Response.json(sources[key]);
   }});
   const response=get();await started;
+  await new Promise(resolve=>setImmediate(resolve));
   try {
     assert.ok(seen.includes('/stations/KCMI/observations/latest'),'KCMI starts before point discovery finishes');
     assert.ok(seen.includes('/alerts/active?point='+POINT),'Property alerts start before point discovery finishes');

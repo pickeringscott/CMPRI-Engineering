@@ -7,6 +7,7 @@ import {loadTs} from './helpers/load-ts.mjs';
 import React, {act} from 'react';
 import * as jsx from 'react/jsx-runtime';
 import {JSDOM} from 'jsdom';
+import * as animationObservation from '../src/lib/weather/animation-observation.js';
 
 const source=readFileSync(new URL('../src/app/engineering/page.tsx',import.meta.url),'utf8');
 const file=ts.createSourceFile('page.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
@@ -115,14 +116,26 @@ test('the weather dial and feed only run at desktop widths without removing the 
     width=nextWidth;
     await act(async()=>{viewport.dispatchEvent(new dom.window.Event('change'));await new Promise(resolve=>setImmediate(resolve));});
   };
+  const liveWeather=loadTs('src/lib/weather/live-weather-store.ts',{'./animation-observation':animationObservation}, {
+    window:dom.window, document:dom.window.document, AbortSignal, setTimeout, clearTimeout,
+    fetch:async url=>{
+      reads.push(url);
+      const checkedAt=new Date().toISOString();
+      if(url.endsWith('part=alerts')) return Response.json({checkedAt,resources:{alerts:{status:'live',
+        source:'https://api.weather.gov/alerts/active?point=40.138080,-88.251416',data:{features:[]}}}});
+      return Response.json({checkedAt,resources:{observation:{status:'live',source:'https://api.weather.gov/stations/KCMI/observations/latest',
+        data:{properties:{timestamp:checkedAt,textDescription:'Cloudy'}}}},
+        dashboard:{current:46,high:59,low:38,precipitation:10,wind:13,bearing:300,condition:'Cloudy',icon:null,isDaytime:false,moonAngle:42}});
+    },
+  });
   const Component=loadTs('src/components/desktop/WeatherUtilities.tsx',{
     react:React,'react/jsx-runtime':jsx,'next/script':{default:()=>null},
     '@/components/UiLanguageProvider':{useUiLanguage:()=>({t:value=>value})},
+    '@/lib/weather/live-weather-store':liveWeather,
     './WeatherDialScene':{default:()=>null},
     './WeatherWidgetRadar':{default:({children})=>children},
     './weather-utilities.module.css':{default:new Proxy({},{get:(_target,key)=>String(key)})},
-  },{window:dom.window,document:dom.window.document,AbortController,
-    fetch:async url=>{reads.push(url);return Response.json({dashboard:{current:46,high:59,low:38,precipitation:10,wind:13,bearing:300,condition:'Cloudy',icon:null,isDaytime:false,moonAngle:42}});}}).default;
+  },{window:dom.window,document:dom.window.document}).default;
   const {createRoot}=await import('react-dom/client');
   const root=createRoot(dom.window.document.getElementById('root'));
   const dial=()=>dom.window.document.querySelector('[data-cmpri-weather-dial]');
@@ -134,21 +147,22 @@ test('the weather dial and feed only run at desktop widths without removing the 
     await resize(701);
     assert.ok(dial(),'The desktop weather dial appears at the dashboard breakpoint');
     assert.match(dial().getAttribute('aria-label'),/46° · Cloudy/);
-    assert.deepEqual(reads,['/api/weather-preview?part=dashboard']);
+    const initial=['/api/weather-preview?part=dashboard','/api/weather-preview?part=alerts'];
+    assert.deepEqual(reads,initial);
     await act(async()=>dial().click());assert.equal(opened,1);
     for (const desktopWidth of [1024,1920]) {
       await resize(desktopWidth);
       assert.ok(dial());
     }
-    assert.deepEqual(reads,['/api/weather-preview?part=dashboard']);
+    assert.deepEqual(reads,initial);
     for (const mobileWidth of [700,390]) {
       await resize(mobileWidth);
       assert.equal(dial(),null);
     }
-    assert.equal(reads.length,1,'Removing the widget never starts a mobile feed');
+    assert.deepEqual(reads,initial,'Removing the widget never starts a mobile feed');
     await resize(1440);
     assert.ok(dial());
-    assert.equal(reads.length,2);
+    assert.deepEqual(reads,initial,'Remounting the widget reuses the warm shared weather and alert resources');
     await act(async()=>root.render(React.createElement(Component,null,'Utilities')));assert.equal(dial(),null,'Native role/launcher denial still omits the tile');
   } finally {
     await act(async()=>root.unmount());dom.window.close();
@@ -171,6 +185,7 @@ test('a Weather reopen replaces the iframe only when the deployment changes',asy
     '@/components/UiLanguageProvider':{useUiLanguage:()=>({t:value=>value})},
     '@/components/WeatherManualAlertProvider':{useWeatherManualAlert:()=>({enabled:false})},
     '@/lib/weather/manual-alert':{parseWeatherManualAlert:()=>null},
+    '@/lib/weather/live-weather-store':{refreshLiveWeather:nothing,replayLiveWeather:nothing,subscribeLiveWeather:()=>nothing},
     '@/lib/weather-warning-sound':{stopWeatherWarningSound:nothing},
     './weather-preview-window.module.css':{default:{}},
   },{window:dom.window,document:dom.window.document,URL,AbortController,

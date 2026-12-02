@@ -640,10 +640,16 @@ class OfficialFeedFixtures:
             part = parse_qs(parsed.query).get("part", [None])[0]
             if part == "dashboard":
                 self.dashboard_calls += 1
-                await route.fulfill(json={"dashboard": {"current": 46, "high": 59, "low": 38,
+                self.observation_pending.set()
+                if self.hold_observation:
+                    await self.observation_gate.wait()
+                data = self.nws()
+                data["resources"] = {"observation": data["resources"]["observation"]}
+                data["dashboard"] = {"current": 46, "high": 59, "low": 38,
                     "precipitation": 10, "wind": 13, "bearing": 290, "condition": "Partly cloudy",
                     "icon": None, "isDaytime": True, "observationTime": iso(self.now),
-                    "forecastTime": iso(self.now), "moonAngle": 42}})
+                    "forecastTime": iso(self.now), "moonAngle": 42}
+                await route.fulfill(json=data)
                 return
             require(part in [None, "observation", "history", "alerts", "forecast"], "Unknown partial NWS fixture request")
             if part == "observation":

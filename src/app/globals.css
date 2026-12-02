@@ -4,7 +4,6 @@
 @import "./modal-theme.css";
 @import "./approved-header.css";
 @import "./anchored-dashboard-menu.css";
-@import "./thanksgiving-theme.css";
 @import "./sign-in-theme.css";
 @import "./staff-notes-design.css";
 
@@ -377,6 +376,8 @@ button:disabled,
 }
 
 /* ---------- Engineering desktop: dashboard header + floating windows ---------- */
+.cmpri-sign-in, .cmpri-desktop-root { position:relative; z-index:1; }
+
 .cmpri-desktop-topbar button {
   font-size: 9pt !important;
   line-height: 1;

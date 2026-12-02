@@ -3,13 +3,12 @@
 import { useEffect, useRef } from "react";
 import type { DashboardWeather } from "@/lib/weather/dashboard-weather";
 import { mountDialScene } from "@/lib/weather/dial-scene-renderer";
+import type { LiveWeatherConditions } from "@/lib/weather/live-weather-store";
 
 const LATITUDE = 40.138080;
 const LONGITUDE = -88.251416;
 const DAY = 86_400_000;
 const MINUTE = 60_000;
-const SNOW_REFRESH = 10 * MINUTE;
-const SNOW_MODEL = `https://api.open-meteo.com/v1/forecast?latitude=${LATITUDE}&longitude=${LONGITUDE}&current=snow_depth,temperature_2m&hourly=snowfall&past_hours=36&forecast_hours=1&timeformat=unixtime`;
 const CENTRAL = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago", year: "numeric", month: "numeric", day: "numeric",
   hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23",
@@ -17,7 +16,6 @@ const CENTRAL = new Intl.DateTimeFormat("en-US", {
 
 type Astronomy = typeof import("astronomy-engine");
 type Scene = ReturnType<Parameters<typeof mountDialScene>[1]>;
-type SnowModel = { time: number; depth: number | null; lastSnow: number; temperature: number | null };
 
 function centralParts(time: number) {
   return Object.fromEntries(CENTRAL.formatToParts(time).map(({ type, value }) => [type, Number(value)]));
@@ -53,58 +51,30 @@ function localDay(time: number, astronomy: Astronomy | null) {
   };
 }
 
-function classify(data: DashboardWeather | null) {
-  const label = [data?.condition, data?.icon].filter(Boolean).join(" ").toLowerCase().replaceAll("_", " ");
-  const thunder = /thunder|tstm|\btsra\b/.test(label);
-  const snow = /snow|flurr|blizzard|sleet|ice pellets|wintry mix/.test(label);
-  const rain = /rain|drizzle|\bfzra\b/.test(label) || (!snow && /showers/.test(label)) || (thunder && !snow);
-  const fog = /fog|mist|haze/.test(label);
+function classify(data: DashboardWeather | null, conditions: LiveWeatherConditions | null) {
+  const amounts = conditions?.weights;
+  const thunder = (conditions?.lightning ?? 0) > .02;
+  const precipitation = conditions?.intensity ?? 0;
+  const snow = (amounts?.snow ?? 0) > 0;
+  const rain = (amounts?.rain ?? 0) > 0 || (amounts?.freezingRain ?? 0) > 0;
+  const frozen = (amounts?.sleet ?? 0) > 0 || (amounts?.hail ?? 0) > 0;
+  const fog = conditions?.fog ?? 0;
   const speed = data?.wind ?? 0;
-  const severe = thunder || speed >= 35 || ((rain || snow) && /\bheavy\b/.test(label))
-    || /freezing rain|fzra|hail|sleet|blizzard|dense fog|squall|tropical storm|hurricane|dust storm|tornado/.test(label);
-  const limited = rain || snow || fog || speed >= 20 || /windy|breezy|strong wind/.test(label);
+  const severe = thunder || speed >= 35 || precipitation > .7 || fog > .75 || frozen || (amounts?.freezingRain ?? 0) > 0;
+  const limited = rain || snow || fog > .1 || speed >= 20;
   const foraging = severe ? "shelter" : limited ? "brief" : "roam";
-  const cloudCover = thunder || snow || rain ? 1 : fog || /overcast|\bovc\b/.test(label) ? .92
-    : /mostly cloudy|\bbkn\b/.test(label) ? .78 : /partly cloudy|partly sunny|\bsct\b/.test(label) ? .45
-      : /mostly sunny|mostly clear|few clouds|\bfew\b/.test(label) ? .18 : /cloudy/.test(label) ? .88
-        : /clear|sunny|fair|\bskc\b/.test(label) ? .06 : null;
-  return { thunder, snow, rain, fog, foraging, cloudCover } as const;
+  return { thunder, snow: snow || frozen, rain, fog, foraging, cloudCover: conditions?.clouds ?? null, precipitation } as const;
 }
 
-function number(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-async function readSnowModel(signal: AbortSignal): Promise<SnowModel | null> {
-  const response = await fetch(SNOW_MODEL, { signal, cache: "no-store" });
-  if (!response.ok) return null;
-  const { current, hourly } = (await response.json()) as {
-    current?: { time?: unknown; snow_depth?: unknown; temperature_2m?: unknown };
-    hourly?: { time?: unknown[]; snowfall?: unknown[] };
-  };
-  const observed = number(current?.time);
-  if (observed === null) return null;
-  const time = observed * 1000;
-  const temperature = number(current?.temperature_2m);
-  const times = Array.isArray(hourly?.time) ? hourly.time : [];
-  const snowfall = Array.isArray(hourly?.snowfall) ? hourly.snowfall : [];
-  const lastSnow = times.reduce<number>((latest, rawTime, i) => {
-    const at = number(rawTime);
-    return at !== null && at <= observed && (number(snowfall[i]) ?? 0) >= .1
-      ? Math.max(latest, at * 1000) : latest;
-  }, -Infinity);
-  return { time, depth: number(current?.snow_depth), lastSnow, temperature: temperature === null ? null : temperature * 1.8 + 32 };
-}
-
-export default function WeatherDialScene({ data }: { data: DashboardWeather | null }) {
+export default function WeatherDialScene({ data, conditions }: { data: DashboardWeather | null; conditions: LiveWeatherConditions | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const currentData = useRef<DashboardWeather | null>(null);
+  const currentData = useRef({ data, conditions });
   const refreshScene = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    currentData.current = data;
+    currentData.current = { data, conditions };
     refreshScene.current?.();
-  }, [data]);
+  }, [data, conditions]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -114,22 +84,20 @@ export default function WeatherDialScene({ data }: { data: DashboardWeather | nu
     let minute = -1;
     let sunAltitude: number | null = null;
     let moonAltitude = -10;
-    let model: SnowModel | null = null;
     let lastObservedSnow = -Infinity;
-    let lastModelRead = -Infinity;
-    let request: AbortController | null = null;
     let disposed = false;
     let animation: ReturnType<typeof mountDialScene> | null = null;
     let weather: ReturnType<typeof classify> | null = null;
-    let weatherData: DashboardWeather | null = null;
+    let weatherData: typeof currentData.current | null = null;
 
     function readScene(): Scene {
       const now = Date.now();
-      const data = currentData.current;
-      if (!weather || weatherData !== data) {
-        weatherData = data;
-        weather = classify(data);
-        if (weather.snow) {
+      const current = currentData.current;
+      const { data, conditions } = current;
+      if (!weather || weatherData !== current) {
+        weatherData = current;
+        weather = classify(data, conditions);
+        if ((conditions?.weights?.snow ?? 0) > 0) {
           const stamp = Date.parse(data?.observationTime ?? "");
           if (Number.isFinite(stamp) && stamp <= now) lastObservedSnow = Math.max(lastObservedSnow, stamp);
         }
@@ -150,11 +118,10 @@ export default function WeatherDialScene({ data }: { data: DashboardWeather | nu
       }
       const isDay = day.sunrise !== null && day.sunset !== null
         ? now >= day.sunrise && now < day.sunset : data?.isDaytime ?? true;
-      const recentModel = model && now - model.time <= 60 * MINUTE && model.time <= now + 15 * MINUTE ? model : null;
-      const freezing = (data?.current ?? recentModel?.temperature ?? 32) <= 34;
-      const age = now - Math.max(lastObservedSnow, recentModel?.lastSnow ?? -Infinity);
-      const freshSnow = weather.snow || (age >= 0 && age < (freezing ? 6 * 60 : 30) * MINUTE);
-      const snowCover = (recentModel?.depth ?? 0) >= .005 || (freezing && freshSnow);
+      const freezing = (data?.current ?? 32) <= 34;
+      const age = now - lastObservedSnow;
+      const freshSnow = age >= 0 && age < (freezing ? 6 * 60 : 30) * MINUTE;
+      const snowCover = conditions?.snowReported ? (conditions.snow ?? 0) >= .028 : freezing && freshSnow;
       return { ...weather, time: now, isDay, season: day.season, leafCover: day.leafCover,
         sunAltitude: sunAltitude ?? (isDay ? 22 : -16), moonAltitude,
         moonPhase: data?.moonAngle == null ? null : data.moonAngle / 360,
@@ -171,26 +138,7 @@ export default function WeatherDialScene({ data }: { data: DashboardWeather | nu
     void import("astronomy-engine").then(start, () => start(null));
 
     function refresh() {
-      if (document.hidden) {
-        if (request) {
-          request.abort();
-          request = null;
-          lastModelRead = -Infinity;
-        }
-        return;
-      }
-      animation?.wake();
-      if (Date.now() - lastModelRead < SNOW_REFRESH) return;
-      lastModelRead = Date.now();
-      const controller = new AbortController();
-      request = controller;
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
-      void readSnowModel(signal).then(result => {
-        if (!signal.aborted && result) {
-          model = result;
-          animation?.wake();
-        }
-      }).catch(() => {}).finally(() => { if (request === controller) request = null; });
+      if (!document.hidden) animation?.wake();
     }
 
     refresh();
@@ -199,7 +147,6 @@ export default function WeatherDialScene({ data }: { data: DashboardWeather | nu
     return () => {
       disposed = true;
       refreshScene.current = null;
-      request?.abort();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
       animation?.dispose();

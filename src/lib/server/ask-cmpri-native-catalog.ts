@@ -816,7 +816,7 @@ export const ASK_NATIVE_OPERATIONS: readonly AskNativeOperation[] = Object.freez
     run: async request => (await import("@/app/api/willard-airport-layout/route")).GET(request),
   }),
   operation({
-    key: "football.line", domain: "football", description: "Read the same current football line source used by the desktop scoreboard.",
+    key: "football.line", domain: "football", description: "Read the current published Illinois–Iowa football line from the fixed provider.",
     method: "GET", path: "/api/football-betting-line", inputContract: "No body or provider/team/date override. Native fixed-source result supplies bookmaker line and provenance; preserve unavailable or stale states.",
     run: async request => (await import("@/app/api/football-betting-line/route")).GET(request),
   }),

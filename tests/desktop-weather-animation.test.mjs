@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { WeatherEffects } from '../src/lib/weather-animation/effects.js';
+import { createTrack, phaseWeights, updateTrack } from '../src/lib/weather-animation/state.js';
+
+test('the precipitation slider shares one continuous blend between accumulation and the renderer', () => {
+  const intensity = .8;
+  const mixed = step => ({kind:'mix', mix:step/100, intensity, manual:true});
+  const effects = new WeatherEffects();
+  let previous = 0;
+  for (let step = 0; step <= 100; step++) {
+    const weather = mixed(step);
+    const weights = phaseWeights(weather);
+    const particles = effects.precipitation(weather);
+    assert.equal(particles.snow, weights.snow);
+    assert.equal(particles.freezingRain, weights.freezingRain);
+    assert.ok(Math.abs(particles.rain + particles.freezingRain + particles.snow - intensity) < 1e-9);
+    assert.ok(Math.abs(weights.snow - previous) <= .017);
+    previous = weights.snow;
+  }
+
+  assert.equal(effects.precipitation(mixed(50)).snow, 0);
+  const firstBlend = effects.precipitation(mixed(51));
+  assert.ok(firstBlend.snow > 0 && firstBlend.freezingRain > firstBlend.snow);
+  const cover = createTrack(.4,0,.4);
+  updateTrack(cover,mixed(51),30);
+  assert.ok(cover.ice > 0);
+  assert.equal(cover.snow,.4);
+});
+
+test('the first snow increment next to ice grows even on fast render intervals', () => {
+  const effects = new WeatherEffects();
+  const ctx = {save() {}, restore() {}};
+  effects.drawPrecipitation = () => {};
+  const weather = {kind:'mix', intensity:.05, mix:.5};
+  effects.draw(ctx,ctx,weather,1/120,0);
+  assert.equal(effects.current.snow,0);
+  weather.mix = .51;
+  for (let frame = 1; frame <= 120; frame++) effects.draw(ctx,ctx,weather,1/120,frame/120);
+  assert.ok(effects.current.snow > .0009);
+  assert.ok(effects.current.freezingRain > effects.current.snow);
+});

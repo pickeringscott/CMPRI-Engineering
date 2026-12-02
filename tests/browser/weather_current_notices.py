@@ -349,11 +349,12 @@ async def observation_and_visuals(browser, base, output, width, height, role="ch
         await page.goto(base + "/engineering", wait_until="domcontentloaded")
         launcher = await dashboard_weather_launcher(page)
         require(feed.observation_calls == 0 and feed.history_calls == 0 and feed.forecast_calls == 0,
-                "NWS requested before Weather opened")
+                "Weather-specific resources requested before Weather opened")
         await launcher.click()
         frame = await weather_frame(page)
         await wait_for(frame, "document.querySelector('#liveTemperature .wv-temperature-value')?.textContent === '10°'")
-        require(feed.observation_calls == 1, "KCMI latest observation duplicated on first open")
+        require(feed.dashboard_calls == 1 and feed.observation_calls == 0,
+                "Weather did not reuse the desktop's single KCMI observation")
         require(feed.hold_forecast and feed.hold_history and not feed.forecast_gate.is_set() and not feed.history_gate.is_set(),
                 "Independent history/forecast gates unexpectedly released")
         require(await frame.locator('#hourlyForecast .forecast-card').count() == 0,
