@@ -1,0 +1,59 @@
+.cmpri-hotel-still,
+[data-cmpri-desktop-weather] #seasonal-scene {
+  position: fixed;
+  z-index: 0;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  pointer-events: none;
+  background: #080f20;
+}
+
+.cmpri-hotel-still > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+#seasonal-stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100vw, calc(100dvh * 16 / 9));
+  aspect-ratio: 16 / 9;
+  transform: translate(-50%, -50%);
+}
+
+#seasonal-stage[data-weather-layout] {
+  width: 1920px;
+  height: 1080px;
+  transform: translate(-50%, -50%) scale(var(--stage-scale, 1));
+}
+
+#seasonal-stage > :is(canvas, img, svg) {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* The transparent portion of the 1080px photograph ends before row 628. */
+#seasonal-photo { border-radius: 0; }
+#seasonal-stage > :is(#seasonal-sky, #seasonal-rear) { height: calc(100% * 628 / 1080); }
+#seasonal-scene:not([data-weather-ready]) :is(#seasonal-sky, #seasonal-rear, #seasonal-surfaces, #seasonal-front),
+#seasonal-scene:not([data-lights-ready]) #seasonal-stage > :is(svg, #seasonal-light-render) { visibility: hidden; }
+#seasonal-photo, #seasonal-surfaces { filter: brightness(var(--seasonal-light, 1)); }
+
+#seasonal-scene .lamp { animation: cmpri-weather-lamp-fade 3.8s linear var(--phase) infinite; }
+#seasonal-scene:is(.stopped, .weather-paused) .lamp { animation-play-state: paused; }
+#seasonal-scene.all-on .lamp { animation: none; }
+@keyframes cmpri-weather-lamp-fade {
+  0%, 100% { opacity: .04; }
+  3% { opacity: .12; animation-timing-function: ease-in-out; }
+  12%, 88% { opacity: 1; }
+  88% { animation-timing-function: ease-in-out; }
+  97% { opacity: .12; }
+}

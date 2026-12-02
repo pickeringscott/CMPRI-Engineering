@@ -17,3 +17,6 @@ supabase/.temp/
 
 # Generated from pinned OCR packages during development and build.
 public/local-ocr/
+
+# Generated from the same weather renderer and live store as the desktop.
+public/backgrounds/desktop-weather/employment-weather.js

@@ -29,6 +29,7 @@ function fixture(options={}) {
   });
   const route=loadTs('src/app/api/weather-preview/route.ts',{
     'astronomy-engine':{MoonPhase:()=>42},
+    '../../../lib/server/weather-publication':{readPublishedWeather:options.readPublishedWeather||asyncNull},
     '@vercel/functions':{getCache:()=>({get:async key=>runtimeCache.get(key),set:async (key,value)=>runtimeCache.set(key,value)})},
   }, {
     process:{env:{VERCEL_ENV:options.environment===null?undefined:options.environment||'preview',NODE_ENV:options.nodeEnv||'production'}},
@@ -41,6 +42,8 @@ function fixture(options={}) {
   return {route,calls,get:(part,init={})=>route.GET(new Request('https://branch.example/api/weather-preview?url=https://evil.example&point=0,0'
     +(part===undefined?'':'&part='+encodeURIComponent(part)),init))};
 }
+
+async function asyncNull() { return null; }
 
 test('production serves only fixed official NWS reads and rejects invalid work before fetching',async()=>{
   const {get,calls}=fixture({environment:'production'});
@@ -338,6 +341,20 @@ test('alerts part remains an independent point query and retains polygonless ale
   assert.equal(response.status,200);assert.deepEqual(Object.keys(body.resources),['alerts']);
   assert.equal(calls.length,1);assert.equal(calls[0].url,API+'/alerts/active?point='+POINT);
   assert.equal(body.resources.alerts.status,'live');assert.equal(body.resources.alerts.data.features[0].geometry,null);
+});
+
+test('the existing alerts read carries the public publication and remains usable during publication-cache failure',async()=>{
+  const snapshot={updatedAt:Date.now(),revision:'fixture-clear',record:null};
+  const available=fixture({readPublishedWeather:async()=>snapshot});
+  const active=await (await available.get('alerts')).json();
+  assert.deepEqual(active.publishedWeather,snapshot);
+  assert.equal(active.resources.alerts.status,'live');
+  assert.equal(available.calls.length,1);
+
+  const unavailable=fixture({readPublishedWeather:async()=>{throw Error('Cache unavailable');}});
+  const continued=await (await unavailable.get('alerts')).json();
+  assert.equal('publishedWeather' in continued,false);
+  assert.equal(continued.resources.alerts.status,'live');
 });
 
 test('raw available wind chill, observed gust units, and missing values are preserved in observation part',async()=>{

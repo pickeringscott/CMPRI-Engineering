@@ -1,4 +1,5 @@
 import { dashboardWeather } from '../../../lib/weather/dashboard-weather';
+import { readPublishedWeather } from '../../../lib/server/weather-publication';
 import { NWS_WEATHER_API as API, readPropertyWeatherAlerts } from '../../../lib/weather/property-alerts';
 import { weatherRetryAt } from '../../../lib/weather/weather-retry';
 
@@ -261,8 +262,12 @@ export async function GET(request: Request) {
       resources: { history: history.resource } }, { headers });
   }
   if (part === 'alerts') {
-    const alerts = await readPropertyWeatherAlerts(request.signal);
-    return Response.json({ location: LOCATION, checkedAt: new Date().toISOString(), resources: { alerts } }, { headers });
+    const [alerts, publishedWeather] = await Promise.all([
+      readPropertyWeatherAlerts(request.signal),
+      readPublishedWeather().catch(() => undefined),
+    ]);
+    return Response.json({ location: LOCATION, checkedAt: new Date().toISOString(), resources: { alerts },
+      ...(publishedWeather === undefined ? {} : { publishedWeather }) }, { headers });
   }
   if (part === 'forecast') {
     const forecast = await propertyResources(false);

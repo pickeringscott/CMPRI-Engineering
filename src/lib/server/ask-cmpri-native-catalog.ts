@@ -924,6 +924,7 @@ export const ASK_NATIVE_NON_OPERATIONS = Object.freeze([
   { path: "/api/integrations/drive-po/notify", reason: "Provider webhook." },
   { path: "/api/notifications/dispatch", reason: "Machine notification-delivery worker." },
   { path: "/api/weather-preview/manual-alert", reason: "Preview advisory delivery for signed-in browser sessions. Publishing and deletion are explicit actions in the Weather window." },
+  { path: "/api/weather-preview/animation-override", reason: "Publishing or removing a public desktop weather override is an explicit Chief Engineer action in Desktop Weather Animation." },
   { path: "/api/pool-status/reconcile", reason: "Machine reconciliation worker." },
   { path: "/api/room-operations/reconcile", reason: "Machine reconciliation worker." },
   { path: "/api/room-operations/cleanup", reason: "Machine retention worker." },

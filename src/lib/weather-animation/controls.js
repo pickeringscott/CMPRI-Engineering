@@ -1,3 +1,5 @@
+import { animateWindowTelescope, captureWindowLauncher, clearWindowTelescope } from '../ui/window-telescope';
+
 const defaults = Object.freeze({
     kind: 'clear',
     intensity: 0,
@@ -68,17 +70,19 @@ function precipitationLabel(value) {
     return Math.round((value - 50) * 2) + '% snow';
 }
 
-function rangeMarkup(key, label, extraClass) {
-    return `<label class="cmpri-wx-range ${extraClass || ''}">
+function rangeMarkup(key, label, guideposts = []) {
+    const spectrum = guideposts.length ? `<span class="cmpri-wx-spectrum" aria-hidden="true">${guideposts.map(post => `<span>${post}</span>`).join('')}</span>` : '';
+    return `<label class="cmpri-wx-range">
       <span class="cmpri-wx-range-name">${label}<output data-value="${key}"></output></span>
       <input type="range" min="0" max="100" step="1" data-field="${key}" aria-label="${label}">
+      ${spectrum}
     </label>`;
 }
 
 function toggleMarkup(key, label) {
     return `<label class="cmpri-wx-toggle">
       <span>${label}</span>
-      <input type="checkbox" role="switch" data-field="${key}">
+      <input type="checkbox" data-field="${key}">
     </label>`;
 }
 
@@ -88,18 +92,24 @@ export function createWeatherControls(options) {
     let changes = {};
     let tests = { ...liveTests };
     let pending = false;
+    let closing = false;
 
-    const host = options.mount;
+    const host = options.mount.closest('main')?.querySelector('.cmpri-dashboard-window-layer') ?? options.mount;
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'seasonal-outline-icon cmpri-wx-pencil';
     button.title = 'Desktop Weather Animation Controls';
     button.setAttribute('aria-label', 'Open desktop weather animation controls');
     button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', 'seasonal-weather-editor');
+    button.setAttribute('aria-expanded','false');
     button.innerHTML = pencilIcon;
 
     const modal = document.createElement('dialog');
+    modal.id = 'seasonal-weather-editor';
     modal.className = 'cmpri-wx-dialog';
+    modal.setAttribute('aria-modal','false');
+    if (options.enableTesting) modal.dataset.testing = 'true';
     modal.setAttribute('aria-labelledby', 'cmpri-wx-title');
     modal.innerHTML = `
       <header class="cmpri-wx-titlebar">
@@ -111,12 +121,10 @@ export function createWeatherControls(options) {
       </header>
       <div class="cmpri-wx-scroll"><div class="cmpri-wx-body">
       <fieldset class="cmpri-wx-fields" aria-label="Weather settings">
-        ${rangeMarkup('mix', 'Precipitation type')}
-        <div class="cmpri-wx-spectrum" aria-hidden="true"><span>Rain</span><span>Ice</span><span>Snow</span></div>
+        ${rangeMarkup('mix', 'Precipitation type', ['Rain','Ice','Snow'])}
         ${rangeMarkup('intensity', 'Precipitation intensity')}
         ${rangeMarkup('snow', 'Snow accumulation')}
-        ${rangeMarkup('clouds', 'Cloud cover')}
-        <div class="cmpri-wx-spectrum" aria-hidden="true"><span>Clear</span><span>Overcast</span></div>
+        ${rangeMarkup('clouds', 'Cloud cover', ['Clear','Overcast'])}
         ${rangeMarkup('fog', 'Fog intensity')}
         ${rangeMarkup('lightning', 'Lightning intensity')}
         <div class="cmpri-wx-toggles">
@@ -157,6 +165,7 @@ export function createWeatherControls(options) {
     let initialExpirationAt = null;
     let placement = null;
     let pointer = null;
+    let launcher;
 
     function desktopBounds() {
         const x = Math.min(8,innerWidth*.06);
@@ -186,6 +195,7 @@ export function createWeatherControls(options) {
         if (event.button !== 0 || pending || event.target.closest('button')) return;
         const edge = event.target.closest('[data-resize]')?.dataset.resize;
         if (!edge && !event.target.closest('.cmpri-wx-titlebar')) return;
+        clearWindowTelescope(modal);
         event.preventDefault();
         const {left,top,width,height} = modal.getBoundingClientRect();
         pointer = {id:event.pointerId,x:event.clientX,y:event.clientY,edge,left,top,width,height};
@@ -269,28 +279,57 @@ export function createWeatherControls(options) {
         notice.textContent = '';
     }
 
+    function setActive(event) {
+        if (!modal.open || closing) return;
+        const active = modal.contains(event.target) || button.contains(event.target);
+        modal.dataset.active = String(active);
+    }
+
+    function retract(preserveDraft) {
+        if (!modal.open || closing) return;
+        if (preserveDraft) scrollPosition = scroll.scrollTop;
+        else discard();
+        closing = true;
+        const returnFocus = modal.contains(document.activeElement);
+        modal.inert = true;
+        button.setAttribute('aria-expanded','false');
+        const finish = () => {
+            if (!modal.isConnected) return;
+            modal.close();
+            clearWindowTelescope(modal);
+            modal.inert = false;
+            closing = false;
+            if (returnFocus && document.activeElement === document.body) button.focus({preventScroll:true});
+        };
+        const motion = animateWindowTelescope(modal,launcher,'close');
+        if (motion) void motion.finished.then(finish,finish);
+        else finish();
+    }
+
     function close() {
-        if (pending) return;
-        discard();
-        if (modal.open) modal.close();
+        if (!pending) retract(false);
     }
 
     function open() {
-        if (modal.open || pending) return;
+        if (modal.open || pending || closing) return;
+        launcher = captureWindowLauncher(button);
         current = weatherState(options.getCurrent?.() || current);
         if (!editing) resetExpiration();
         editing = true;
         render();
-        modal.showModal();
-        if (placement) positionWindow(placement);
+        modal.dataset.active = 'true';
+        modal.show();
+        // The shared telescope computes displacement from an untransformed layout.
+        const box = placement || modal.getBoundingClientRect();
+        positionWindow(box);
+        button.setAttribute('aria-expanded','true');
         scroll.scrollTop = scrollPosition;
         title.focus({ preventScroll: true });
+        animateWindowTelescope(modal,launcher,'open');
     }
 
     function minimize() {
-        if (pending || !modal.open) return;
-        scrollPosition = scroll.scrollTop;
-        modal.close();
+        if (!pending) retract(true);
     }
 
     function busy(state) {
@@ -317,8 +356,7 @@ export function createWeatherControls(options) {
                     const result = await options.onPublish?.({...changes},expiresAt);
                     if (result === false) throw Error('Weather could not be published.');
                 }
-                discard();
-                modal.close();
+                retract(false);
             } else {
                 const result = await options.onRemove?.();
                 if (result === false) throw Error('Weather could not be removed.');
@@ -335,15 +373,22 @@ export function createWeatherControls(options) {
         }
     }
 
-    button.addEventListener('click',open);
+    button.addEventListener('click',() => {
+        if (modal.open) close();
+        else open();
+    });
+    document.addEventListener('pointerdown',setActive,true);
+    document.addEventListener('focusin',setActive);
     modal.addEventListener('pointerdown',startWindowGesture);
     modal.addEventListener('pointermove',updateWindowGesture);
     modal.addEventListener('pointerup',endWindowGesture);
     modal.addEventListener('pointercancel',endWindowGesture);
     modal.addEventListener('lostpointercapture',endWindowGesture);
     window.addEventListener('resize',clampOnResize);
-    modal.addEventListener('cancel', event => {
+    modal.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') return;
         event.preventDefault();
+        event.stopPropagation();
         close();
     });
     modal.addEventListener('click', event => {
@@ -376,7 +421,7 @@ export function createWeatherControls(options) {
             current = weatherState(value);
             if (!preserveDraft) {
                 discard();
-                if (modal.open) {
+                if (modal.open && !closing) {
                     editing = true;
                     resetExpiration();
                 }
@@ -388,6 +433,9 @@ export function createWeatherControls(options) {
         destroy() {
             discard();
             button.remove();
+            document.removeEventListener('pointerdown',setActive,true);
+            document.removeEventListener('focusin',setActive);
+            clearWindowTelescope(modal);
             window.removeEventListener('resize',clampOnResize);
             modal.remove();
         },

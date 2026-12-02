@@ -5,22 +5,30 @@ import {
 import { AstronomicalSky } from './sky.js';
 import { WeatherEffects } from './effects.js';
 import { drawSurfaces } from './surfaces.js';
-import { createWeatherControls } from './controls.js';
 import { mountRoofLights } from './lights.js';
 import { receiveWeatherResources } from './live-resources.js';
 
 /**
  * @param {HTMLElement} root
  * @param {{
- *   userId: string,
- *   hotelId: string,
- *   canEdit: boolean,
- *   enableTesting: boolean,
+ *   userId?: string,
+ *   hotelId?: string,
+ *   canEdit?: boolean,
+ *   enableTesting?: boolean,
+ *   createControls?: typeof import('./controls.js').createWeatherControls,
+ *   getWidgetCanvas?: () => HTMLCanvasElement | null,
  *   subscribeWeather: typeof import('../weather/live-weather-store').subscribeLiveWeather,
+ *   subscribePublishedWeather?: typeof import('../weather/live-weather-store').subscribePublishedWeather,
+ *   onOfficialAlert?: (event: string) => void,
+ *   publishWeather?: typeof import('../weather/weather-publication-client').publishWeatherOverride,
+ *   removeWeather?: typeof import('../weather/weather-publication-client').removeWeatherOverride,
  * }} options
  * @returns {() => void}
  */
-export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesting, subscribeWeather}) {
+export function mountDesktopWeather(root, {
+  hotelId, canEdit = false, enableTesting = false, getWidgetCanvas, subscribeWeather, createControls,
+  subscribePublishedWeather, publishWeather, removeWeather, onOfficialAlert,
+}) {
   const width = 1920;
   const height = 1080;
   const skyHeight = 628;
@@ -32,10 +40,6 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
   const front = canvas('seasonal-front');
   const weatherLayers = [[sky,skyHeight],[rear,skyHeight],[front,height]];
   if (!sky || !rear || !surfaces || !front) throw new Error('Desktop weather requires a Canvas 2D context.');
-  for (const context of [sky,rear,surfaces,front]) {
-    const {canvas:layer} = context;
-    context.clearRect(0,0,layer.width,layer.height);
-  }
   const stage = element('seasonal-stage');
   const scene = element('seasonal-scene');
   const listeners = new AbortController();
@@ -44,18 +48,20 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
   const status = element('seasonal-status');
   const icons = element('seasonal-weather-icons');
   const playback = element('seasonal-weather-playback');
+  scene.removeAttribute('data-weather-ready');
+  scene.removeAttribute('data-lights-ready');
   scene.classList.remove('stopped','weather-paused');
   scene.classList.add('all-on');
-  playback.classList.remove('is-paused');
-  playback.setAttribute('aria-label','Pause weather');
-  playback.title = 'Pause weather';
+  if (playback) {
+    playback.classList.remove('is-paused');
+    playback.setAttribute('aria-label','Pause weather');
+    playback.title = 'Pause weather';
+  }
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const astronomy = new AstronomicalSky();
   const effects = new WeatherEffects();
-  // Drafts live in this mount. Published overrides remain browser-local and
-  // scoped to the hotel and verified Chief Engineer account.
-  const overrideKey = `cmpri:desktop-weather:override:v1:${hotelId}:${userId}`;
-  const surfaceKey = `cmpri:desktop-weather:surface:v1:${hotelId}`;
+  // Drafts stay in this mount. Only the confirmed server publication is shared.
+  const surfaceKey = 'cmpri:desktop-weather:surface:v2:champaign';
   const testDefaults = {sunPosition:null, moonPosition:null, moonPhase:null};
   let tests = {...testDefaults};
   let live = clear;
@@ -65,15 +71,15 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
   let controls = null;
   let draft = null;
   let expiresTimer = 0;
-  let published = canEdit ? loadOverride() : null;
-  let publishedTrack = trackForRecord(published);
+  let published = null;
+  let publishedTrack = null;
   let liveTrack = loadLiveCover();
   let advancedAt = Date.now();
   let coverTimer = 0;
   let idleTimer = null;
   let previousDrawQuiet = false;
   const visual = {clouds:0, fog:0, lightning:0, snow:0, ice:0};
-  let surfaceSignature = '';
+  let surfaceSignature = '0,0';
   let lastDraw = null;
   let nextDraw = null;
   let lastSurfacePaint = -Infinity;
@@ -92,7 +98,10 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
   let playing = true;
   let elapsed = 0;
   let initialFrame = true;
-  let pendingPhotoHorizon = false;
+  let photoDecoded = false;
+  let photoPresented = false;
+  let stopLights;
+  let lastWidgetFrame;
   let lastPhotoLight = 1;
 
   function readLocal(key) {
@@ -108,12 +117,8 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
     } catch { return false; }
   }
 
-  function loadOverride() {
-    return sanitizeRecord(readLocal(overrideKey));
-  }
-
   function loadLiveCover() {
-    const saved = readLocal(surfaceKey);
+    const saved = readLocal(surfaceKey) ?? (hotelId ? readLocal(`cmpri:desktop-weather:surface:v1:${hotelId}`) : null);
     const now = Date.now();
     if (!Number.isFinite(saved?.at) || saved.at > now || now - saved.at > 7*86400_000) return createTrack();
     const cover = createTrack(saved.snow,saved.ice,saved.snowGoal);
@@ -142,6 +147,7 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
   function layout() {
     const magnification = Math.max(scene.clientWidth/width,scene.clientHeight/height) || 1;
     stage.style.setProperty('--stage-scale',String(magnification));
+    stage.setAttribute('data-weather-layout','');
     const viewWidth = scene.clientWidth/magnification;
     const viewHeight = scene.clientHeight/magnification;
     astronomy.setViewport({
@@ -153,18 +159,21 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
   const resize = new ResizeObserver(layout);
   resize.observe(scene);
   layout();
-  photo.decode().then(() => {
-    if (disposed) return;
-    pendingPhotoHorizon = true;
-    wakeWeather();
-  },() => {});
+
+  function photographReady() {
+    if (disposed || !photo.naturalWidth) return;
+    photoDecoded = true;
+    updateDrawing();
+  }
 
   function activeTrack() {
     return draft?.track || publishedTrack || liveTrack;
   }
 
   function activeWeather() {
-    return draft?.weather || published?.weather || live;
+    const selected = draft?.weather || published?.weather || live;
+    if (!live.tornado || selected === live) return selected;
+    return {...selected, tornado:true, clouds:Math.max(selected.clouds,.94)};
   }
 
   function baseWeather() {
@@ -198,15 +207,11 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
       scheduleExpiry();
       return;
     }
-    advanceTracks();
-    releaseVisibleSnow();
-    published = null;
-    publishedTrack = null;
-    writeLocal(overrideKey,null);
-    resetControls();
+    applyPublication(null);
   }
 
   function updateEstimate() {
+    if (!estimated) return;
     const base = activeWeather();
     estimated.hidden = !(base.estimated && base.intensity > .006);
   }
@@ -221,13 +226,14 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
     }
     if (draft) message = 'Showing a desktop weather draft.';
     else if (published) message = 'Showing the published desktop weather override.';
-    if (status.textContent !== message) status.textContent = message;
+    if (status && status.textContent !== message) status.textContent = message;
     updateEstimate();
     wakeWeather();
   }
 
   function onFeedWeather(data) {
     if (!data || typeof data !== 'object') return;
+    onOfficialAlert?.(typeof data.warning === 'string' ? data.warning : '');
     advanceTracks();
     const next = normalize(data);
     const depthAt = Number.isFinite(data.observationStamp) ? data.observationStamp : null;
@@ -277,37 +283,35 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
     updateStatus();
   }
 
-  function onPublish(changes, expiresAt) {
+  async function onPublish(changes, expiresAt) {
     const setAt = Date.now();
-    if (!canEdit || !Number.isFinite(expiresAt) || expiresAt-setAt < 60_000 || expiresAt-setAt > 24*60*60_000) return false;
+    if (!canEdit || !publishWeather || !Number.isFinite(expiresAt) || expiresAt-setAt < 60_000 || expiresAt-setAt > 24*60*60_000) return false;
     advanceTracks(setAt);
-    const weather = draft?.weather || editWeather(baseWeather(),changes);
+    let weather = draft?.weather || editWeather(baseWeather(),changes);
+    if (!published && live.tornado && !('tornado' in changes)) {
+      weather = {...weather,tornado:false,boards:false};
+    }
     const record = sanitizeRecord({
       weather, setAt, expiresAt, surfaceStart:activeTrack(),
     }, setAt);
-    if (!record || !writeLocal(overrideKey,record)) return false;
-    published = record;
-    publishedTrack = trackForRecord(record,setAt);
-    scheduleExpiry();
-    updateStatus();
+    if (!record) return false;
+    const confirmed = await publishWeather(record);
+    if (!disposed && !subscribePublishedWeather) applyPublication(confirmed);
     return true;
   }
 
-  function onRemove() {
-    if (!canEdit || !writeLocal(overrideKey,null)) return false;
-    advanceTracks();
-    releaseVisibleSnow();
-    published = null;
-    publishedTrack = null;
-    draft = null;
-    tests = {...testDefaults};
-    scheduleExpiry();
-    updateStatus();
+  async function onRemove() {
+    if (!canEdit || !removeWeather) return false;
+    await removeWeather();
+    if (!disposed) {
+      if (!subscribePublishedWeather) applyPublication(null);
+      resetControls();
+    }
     return true;
   }
 
-  if (canEdit) {
-    controls = createWeatherControls({
+  if (canEdit && icons && createControls) {
+    controls = createControls({
       mount:root, iconMount:icons, enableTesting, getCurrent:currentControls,
       onDraftChange, onPublish, onRemove,
       onTestChange:next => {
@@ -323,10 +327,11 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
     });
   }
 
-  window.addEventListener('storage', event => {
-    if (!canEdit || event.key !== overrideKey) return;
+  function applyPublication(record) {
+    const current = sanitizeRecord(record);
+    if (!current && !published) return;
+    if (current && JSON.stringify(current) === JSON.stringify(published)) return;
     advanceTracks();
-    const current = loadOverride();
     if (!current && published) releaseVisibleSnow();
     published = current;
     publishedTrack = trackForRecord(published);
@@ -337,7 +342,7 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
       controls?.setCurrent(currentControls(),{preserveDraft:true});
       updateStatus();
     }
-  }, {signal:listeners.signal});
+  }
 
   function resizeWeatherLayers() {
     const scale = qualitySteps[qualityIndex];
@@ -372,7 +377,36 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
 
   let paintedQuality = -1;
   function canDraw() {
-    return active && !disposed && playing && !document.hidden;
+    return active && !disposed && playing && photoDecoded && !document.hidden;
+  }
+
+  function presentWidget(timestamp) {
+    if (!canDraw() || !scene.hasAttribute('data-weather-ready') || timestamp === lastWidgetFrame) return;
+    const target = getWidgetCanvas?.();
+    if (!target) return;
+    const context = target.getContext('2d');
+    if (!context) return;
+    lastWidgetFrame = timestamp;
+    const scale = Math.max(target.width/width,target.height/height);
+    const left = (target.width-width*scale)/2;
+    const top = (target.height-height*scale)/2;
+    context.save();
+    context.fillStyle = '#080f20';
+    context.fillRect(0,0,target.width,target.height);
+    context.drawImage(sky.canvas,left,top,width*scale,skyHeight*scale);
+    context.drawImage(rear.canvas,left,top,width*scale,skyHeight*scale);
+    if (lastPhotoLight !== 1) context.filter = `brightness(${lastPhotoLight})`;
+    context.drawImage(photo,left,top,width*scale,height*scale);
+    context.drawImage(surfaces.canvas,left,top,width*scale,height*scale);
+    context.filter = 'none';
+    const lamps = element('seasonal-light-render');
+    if (lamps && scene.hasAttribute('data-lights-ready')) {
+      context.drawImage(lamps,left+parseFloat(lamps.style.left)*scale,top+parseFloat(lamps.style.top)*scale,
+        lamps.width*scale,lamps.height*scale);
+    }
+    context.drawImage(front.canvas,left,top,width*scale,height*scale);
+    context.restore();
+    target.setAttribute('data-weather-mirror-ready','');
   }
 
   function scheduleFrame() {
@@ -405,9 +439,20 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
   function tick(timestamp) {
     frame = null;
     if (!canDraw()) return;
-    if (pendingPhotoHorizon) {
+    // Give the decoded still a paint opportunity before revealing any animation.
+    if (!photoPresented) {
+      photoPresented = true;
+      scheduleFrame();
+      return;
+    }
+    const firstFrame = initialFrame;
+    if (firstFrame) {
+      for (const context of [sky,rear,surfaces,front]) {
+        const {canvas:layer} = context;
+        context.setTransform(1,0,0,1,0,0);
+        context.clearRect(0,0,layer.width,layer.height);
+      }
       astronomy.setHorizon(photo);
-      pendingPhotoHorizon = false;
     }
     if (nextDraw !== null && timestamp < nextDraw-1) {
       scheduleFrame();
@@ -427,11 +472,13 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
     const base = activeWeather();
     const cover = activeTrack();
     const seconds = initialFrame ? 20 : dt;
+    const surfaceSeconds = initialFrame ? 20 : Math.min(1,interval/1000);
     initialFrame = false;
     for (const [key,value,halfLife] of [
       ['clouds',Math.max(base.clouds,base.tornado ? .97 : 0),2.2], ['fog',base.fog,2.7], ['lightning',base.lightning,.66],
-      ['snow',cover.snow,.85], ['ice',cover.ice,1.5],
     ]) visual[key] = ease(visual[key],value,seconds,halfLife);
+    visual.snow = ease(visual.snow,cover.snow,surfaceSeconds,.85);
+    visual.ice = ease(visual.ice,cover.ice,surfaceSeconds,1.5);
 
     elapsed += dt*(motion.matches ? .48 : 1);
     const astro = astronomy.draw(sky,{
@@ -466,6 +513,11 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
       if (signature !== '0,0') drawSurfaces(surfaces,visual.snow,visual.ice);
       surfaceSignature = signature;
     }
+    if (firstFrame) {
+      scene.setAttribute('data-weather-ready','');
+      stopLights = mountRoofLights(scene,stage,listeners.signal,presentWidget);
+    }
+    presentWidget(timestamp);
     const cloudsMoving = visual.clouds > .003 || base.clouds > .003;
     const settling = Math.abs(visual.snow-cover.snow) > .002 || Math.abs(visual.ice-cover.ice) > .002;
     const quiet = !rearMoving && !frontMoving && !cloudsMoving && !settling;
@@ -497,7 +549,7 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
     fastFrames = 0;
   }
 
-  playback.addEventListener('click', () => {
+  playback?.addEventListener('click', () => {
     advanceTracks();
     playing = !playing;
     playback.classList.toggle('is-paused',!playing);
@@ -515,10 +567,15 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
   }
 
   const stopFeed = receiveWeatherResources(subscribeWeather, onFeedWeather, onFeedStatus);
-  const stopLights = mountRoofLights(scene, stage, listeners.signal);
+  const stopPublication = subscribePublishedWeather?.(applyPublication);
   expiryAfterHidden();
   updateStatus();
   updateDrawing();
+  void photo.decode().then(photographReady,() => {
+    if (disposed) return;
+    if (photo.complete) photographReady();
+    else photo.addEventListener('load',photographReady,{once:true,signal:listeners.signal});
+  });
 
   window.addEventListener('pagehide', () => {
     advanceTracks();
@@ -552,7 +609,8 @@ export function mountDesktopWeather(root, {userId, hotelId, canEdit, enableTesti
     listeners.abort();
     resize.disconnect();
     stopFeed();
-    stopLights();
+    stopPublication?.();
+    stopLights?.();
     controls?.destroy();
   };
 }

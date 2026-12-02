@@ -1,0 +1,90 @@
+.cmpri-desktop-root .cmpri-desktop-topbar[data-cmpri-chief-header] {
+  --chief-title-toggle-size: 28px;
+  padding-inline-end: calc(var(--chief-title-toggle-size) + 4px);
+}
+
+.cmpri-chief-title-toggle {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 2px;
+  display: grid;
+  place-items: center;
+  inline-size: var(--chief-title-toggle-size);
+  block-size: var(--chief-title-toggle-size);
+  color: var(--cmpri-palette-gold, #fbbf24);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.cmpri-chief-title-toggle:hover,
+.cmpri-chief-title-toggle:focus-visible {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.cmpri-chief-title-toggle:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
+}
+
+.cmpri-chief-title-toggle[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+
+.cmpri-desktop-root .cmpri-desktop-topbar[data-cmpri-chief-header="collapsed"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: start;
+  gap: 0 4px;
+  padding-block: 0;
+}
+
+[data-cmpri-chief-header="collapsed"] > .cmpri-header-shelf {
+  display: contents;
+}
+
+[data-cmpri-chief-header="collapsed"] > .cmpri-header-shelf > .cmpri-header-identity {
+  display: none;
+}
+
+[data-cmpri-chief-header="collapsed"] > .cmpri-dashboard-menu-rail {
+  grid-area: 1 / 1;
+}
+
+[data-cmpri-chief-header="collapsed"] > .cmpri-header-shelf > :has(> .cmpri-header-utilities) {
+  grid-area: 1 / 2;
+}
+
+.cmpri-desktop-root [data-cmpri-chief-header="collapsed"] .cmpri-header-utilities {
+  display: flex;
+  flex-direction: row;
+  inline-size: auto;
+}
+
+.cmpri-desktop-root [data-cmpri-chief-header="collapsed"] .cmpri-header-utilities > :is(.cmpri-header-status-pill, .cmpri-header-create) {
+  inline-size: auto;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+  [data-cmpri-chief-header="collapsed"] > .cmpri-dashboard-menu-rail {
+    grid-column: 1 / -1;
+  }
+
+  [data-cmpri-chief-header="collapsed"] > .cmpri-header-shelf > :has(> .cmpri-header-utilities) {
+    grid-row: 2;
+  }
+
+  [data-cmpri-chief-header="collapsed"] > .cmpri-header-shelf > .cmpri-ask-mobile-launcher {
+    position: static;
+    grid-area: 2 / 1;
+    justify-self: start;
+    max-inline-size: 100%;
+  }
+
+  [data-cmpri-chief-header="collapsed"] .cmpri-ask-mobile-launcher > span {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

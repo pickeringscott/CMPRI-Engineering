@@ -53,6 +53,7 @@ function fixture(options = {}) {
   const propertyAlerts = loadTs('src/lib/weather/property-alerts.ts', { '@vercel/functions': { getCache } }, globals);
   const forecastRoute = loadTs('src/app/api/weather-preview/route.ts', {
     '../../../lib/weather/property-alerts': propertyAlerts,
+    '../../../lib/server/weather-publication': { readPublishedWeather: async () => null },
   }, globals);
   const snowIceForecast = loadTs('src/lib/weather/property-snow-ice.ts', {'./property-alerts': propertyAlerts}, globals);
   const route = loadTs('src/app/api/weather-preview/manual-alert/route.ts', {

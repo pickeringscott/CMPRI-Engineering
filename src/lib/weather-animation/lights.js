@@ -1,4 +1,4 @@
-export function mountRoofLights(scene, stage, signal) {
+export function mountRoofLights(scene, stage, signal, onFrame) {
   let source;
   const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
   const period = 3800;
@@ -98,6 +98,7 @@ export function mountRoofLights(scene, stage, signal) {
   let atlas;
   let image;
   let preparing = false;
+  let useSvg = false;
   let active = true;
   let pendingMarkup = null;
   let decoded;
@@ -137,6 +138,7 @@ export function mountRoofLights(scene, stage, signal) {
     started ??= timestamp;
     if (nextPaint === null || timestamp >= nextPaint-.8) {
       paintLights(accumulated+timestamp-started);
+      onFrame?.(timestamp);
       nextPaint = (nextPaint ?? timestamp)+paintInterval;
       if (nextPaint <= timestamp) nextPaint = timestamp+paintInterval;
     }
@@ -160,6 +162,10 @@ export function mountRoofLights(scene, stage, signal) {
       }
     }
     if (!source) return;
+    if (useSvg) {
+      if (canPaintLights()) scene.setAttribute('data-lights-ready','');
+      return;
+    }
     if (!layer) {
       if (canPaintLights() && !preparing) void prepare();
       return;
@@ -169,6 +175,7 @@ export function mountRoofLights(scene, stage, signal) {
       if (!reduced && canPaintLights()) {
         paintLights(accumulated,true);
         reduced = true;
+        onFrame?.(performance.now());
       }
     } else if (canAnimate()) {
       reduced = false;
@@ -215,11 +222,16 @@ export function mountRoofLights(scene, stage, signal) {
       paintLights(accumulated,reduced);
       source.after(layer);
       source.style.display = 'none';
+      scene.setAttribute('data-lights-ready','');
+      onFrame?.(performance.now());
       syncPlayback();
     } catch {
       // The SVG remains the working fallback if the art cannot be cached.
       layer?.remove();
       layer = undefined;
+      source.style.display = '';
+      useSvg = true;
+      syncPlayback();
     } finally {
       if (url) URL.revokeObjectURL(url);
     }
@@ -257,6 +269,7 @@ export function mountRoofLights(scene, stage, signal) {
     active = false;
     stop();
     playbackWatch.disconnect();
+    scene.removeAttribute('data-lights-ready');
     layer?.remove();
     source?.remove();
   };

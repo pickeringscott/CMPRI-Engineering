@@ -28,7 +28,7 @@ function alert(event, expires, geometry = null) {
     effective: new Date(baseline).toISOString(), expires: new Date(expires).toISOString() } };
 }
 
-function clockedStore(request) {
+function clockedStore(request, peers) {
   let now = baseline;
   let watch;
   let id = 0;
@@ -43,6 +43,7 @@ function clockedStore(request) {
     schedule: (task, delay) => { timers.set(++id, { task, at: now + delay }); return id; },
     cancel: key => timers.delete(key),
     watch: listener => { watch = listener; return () => { watch = null; }; },
+    peers,
   });
   const flush = () => new Promise(resolve => setImmediate(resolve));
   async function advance(milliseconds) {
@@ -60,6 +61,101 @@ function clockedStore(request) {
   }
   return { store, timers, calls, flush, advance, foreground: () => watch?.() };
 }
+
+function linkedPeers() {
+  const nodes = new Map();
+  let leader;
+  return id => {
+    const send = message => { for (const [other, node] of nodes) if (other !== id) node.receive(message); };
+    return {
+      send,
+      connect(handlers) {
+        nodes.set(id, handlers);
+        if (!leader) { leader = id; handlers.lead(true); }
+        send({ type: 'replay' });
+        return () => {
+          nodes.delete(id);
+          handlers.lead(false);
+          if (leader === id) {
+            leader = nodes.keys().next().value;
+            nodes.get(leader)?.lead(true);
+          }
+        };
+      },
+    };
+  };
+}
+
+function publication(updatedAt, record) {
+  return { updatedAt, revision: 'revision-' + updatedAt, record };
+}
+
+function publishedScene(now, fog = .5) {
+  return { setAt: now, expiresAt: now + minute, surfaceStart: { snow: 0, ice: 0, snowGoal: null },
+    weather: { kind: 'fog', intensity: 0, mix: 0, snow: 0, fog, lightning: 0,
+      tornado: false, boards: false, clouds: .6 } };
+}
+
+test('desktop and Employment share the elected timer and an in-flight publication refresh', async () => {
+  const join = linkedPeers();
+  let displayed = null;
+  let allowInitialAlerts;
+  const held = new Promise(resolve => { allowInitialAlerts = resolve; });
+  let first = true;
+  const request = async (url, now) => {
+    if (!url.endsWith('part=alerts')) return Response.json(observation(now));
+    const received = displayed;
+    if (first) { first = false; await held; }
+    return Response.json({ ...alerts(now), publishedWeather: received });
+  };
+  const desktop = clockedStore(request, join('desktop'));
+  const employment = clockedStore(request, join('employment'));
+  const desktopOverride = [], employmentOverride = [];
+  const stopDesktop = desktop.store.subscribePublication(value => desktopOverride.push(value?.weather.fog ?? null));
+  const stopEmployment = employment.store.subscribePublication(value => employmentOverride.push(value?.weather.fog ?? null));
+  assert.equal(desktop.calls.length, 2);
+  assert.equal(employment.calls.length, 0);
+  displayed = publication(baseline + 1, publishedScene(baseline));
+  employment.store.updatePublication(displayed);
+  assert.equal(desktop.calls.length, 2, 'publication joins the held alert read and queues one follow-up');
+  allowInitialAlerts();
+  await desktop.flush();
+  assert.deepEqual(desktopOverride, [null, .5]);
+  assert.deepEqual(employmentOverride, [null, .5]);
+  assert.equal(desktop.calls.length, 3);
+  assert.equal(employment.calls.length, 0);
+
+  await desktop.advance(1);
+  displayed = publication(baseline + 2, null);
+  desktop.store.updatePublication(displayed);
+  await desktop.flush();
+  assert.deepEqual(desktopOverride, [null, .5, null]);
+  assert.deepEqual(employmentOverride, [null, .5, null]);
+  assert.equal(desktop.calls.length, 4);
+  assert.equal(employment.calls.length, 0);
+  stopDesktop();
+  await employment.advance(2 * minute + 1);
+  assert.equal(employment.calls.filter(([part]) => part === 'alerts').length, 1);
+  stopEmployment();
+});
+
+test('an old response and an alert outage cannot roll back a publication, and expiry needs no network read', async () => {
+  const older = publication(baseline, publishedScene(baseline, .25));
+  const f = clockedStore(async (url, now) => {
+    if (!url.endsWith('part=alerts')) return Response.json(observation(now));
+    return Response.json({ checkedAt: new Date(now).toISOString(), publishedWeather: older,
+      resources: { alerts: { status: 'unavailable', source: alertSource, data: null } } });
+  });
+  const values = [];
+  const unsubscribe = f.store.subscribePublication(value => values.push(value?.weather.fog ?? null));
+  f.store.updatePublication(publication(baseline + 1, publishedScene(baseline, .8)));
+  await f.flush();
+  assert.deepEqual(values, [null, .8]);
+  await f.advance(minute + 20);
+  assert.deepEqual(values, [null, .8, null]);
+  assert.equal(f.calls.length, 2);
+  unsubscribe();
+});
 
 test('Weather, desktop and widget consume one in-flight read, with an immediate replay on reopen', async () => {
   let release;

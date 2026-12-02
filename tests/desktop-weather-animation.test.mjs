@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WeatherEffects } from '../src/lib/weather-animation/effects.js';
-import { createTrack, phaseWeights, updateTrack } from '../src/lib/weather-animation/state.js';
+import { createTrack, phaseWeights, releaseSnow, updateTrack } from '../src/lib/weather-animation/state.js';
 
 test('the precipitation slider shares one continuous blend between accumulation and the renderer', () => {
   const intensity = .8;
@@ -39,4 +39,19 @@ test('the first snow increment next to ice grows even on fast render intervals',
   for (let frame = 1; frame <= 120; frame++) effects.draw(ctx,ctx,weather,1/120,frame/120);
   assert.ok(effects.current.snow > .0009);
   assert.ok(effects.current.freezingRain > effects.current.snow);
+});
+
+test('manual full accumulation holds independently of flakes until released', () => {
+  const dry = {kind:'clear', intensity:0};
+  const accumulating = createTrack(0,0,1);
+  updateTrack(accumulating,{...dry,manual:true},30);
+  assert.equal(accumulating.snow,1);
+  updateTrack(accumulating,{kind:'snow',intensity:.65,manual:true},30);
+  updateTrack(accumulating,{...dry,manual:true},45);
+  assert.equal(accumulating.snow,1);
+
+  const live = createTrack();
+  releaseSnow(live,dry,accumulating.snow);
+  updateTrack(live,dry,25);
+  assert.equal(live.snow,.5);
 });

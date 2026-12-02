@@ -5,7 +5,7 @@
   right: env(safe-area-inset-right, 0px);
   bottom: env(safe-area-inset-bottom, 0px);
   z-index: 1;
-  inline-size: min(225px, 35vw, 55dvh);
+  inline-size: var(--cmpri-weather-widget-size, min(225px, 35vw, 55dvh));
   aspect-ratio: 1;
   overflow: hidden;
   pointer-events: none;

@@ -1,8 +1,3 @@
-[data-cmpri-desktop-weather] #seasonal-scene {
-  position:fixed; z-index:0; inset:0; overflow:hidden; isolation:isolate;
-  pointer-events:none; background:#080f20;
-}
-
 [data-cmpri-desktop-weather-active] > .cmpri-desktop {
   background:transparent;
 }
@@ -12,21 +7,12 @@
 [data-cmpri-desktop-weather-active] > .cmpri-technician-weather-radar {
   z-index:0;
 }
-/* Reserve the lower-right control row without moving the weather widget elsewhere. */
-[data-cmpri-desktop-weather-active] [data-cmpri-weather-widget],
+[data-cmpri-desktop-weather-active] {
+  --cmpri-weather-widget-size:min(225px,35vw,55dvh);
+}
 [data-cmpri-desktop-weather-active] .cmpri-desktop-pool-notice {
   bottom:calc(max(12px,env(safe-area-inset-bottom,0px)) + 48px);
 }
-#seasonal-stage {
-  position:absolute; top:50%; left:50%; width:1920px; height:1080px;
-  transform:translate(-50%,-50%) scale(var(--stage-scale,1)); transform-origin:center;
-}
-#seasonal-stage > canvas, #seasonal-stage > img, #seasonal-stage > svg {
-  display:block; position:absolute; inset:0; width:1920px; height:1080px; pointer-events:none;
-}
-/* The PNG has no transparent pixels below row 625. */
-#seasonal-stage > #seasonal-sky, #seasonal-stage > #seasonal-rear { height:628px; }
-#seasonal-photo, #seasonal-surfaces { filter:brightness(var(--seasonal-light,1)); }
 #seasonal-estimated {
   position:fixed; z-index:2; bottom:max(12px,env(safe-area-inset-bottom));
   left:max(16px,env(safe-area-inset-left)); margin:0; color:#000;
@@ -41,21 +27,14 @@
   position:absolute; width:1px; height:1px; padding:0; margin:-1px;
   clip-path:inset(50%); overflow:hidden; white-space:nowrap; border:0;
 }
-#seasonal-scene .lamp {
-      animation: cmpri-weather-lamp-fade 3.8s linear var(--phase) infinite;
-    }
-    #seasonal-scene.stopped .lamp, #seasonal-scene.weather-paused .lamp { animation-play-state: paused; }
-    #seasonal-scene.all-on .lamp { animation: none; }
-    @keyframes cmpri-weather-lamp-fade {
-      0%, 100% { opacity: .04; }
-      3% { opacity: .12; animation-timing-function: ease-in-out; }
-      12% { opacity: 1; }
-      88% { opacity: 1; animation-timing-function: ease-in-out; }
-      97% { opacity: .12; }
-    }
 #seasonal-weather-icons {
   position:fixed; z-index:30; display:flex; align-items:center; gap:1px;
   right:max(12px,env(safe-area-inset-right)); bottom:max(12px,env(safe-area-inset-bottom)); pointer-events:none;
+}
+[data-animation-unavailable="true"] #seasonal-weather-icons { display:none; }
+[data-cmpri-desktop-weather-active]:has([data-cmpri-weather-widget]) #seasonal-weather-icons {
+  right:calc(env(safe-area-inset-right,0px) + var(--cmpri-weather-widget-size) + 4px);
+  bottom:env(safe-area-inset-bottom,0px);
 }
 [data-cmpri-desktop-weather] .seasonal-outline-icon {
   display:grid; place-items:center; pointer-events:auto; width:40px; height:40px; padding:0;
@@ -72,14 +51,17 @@
 .cmpri-wx-dialog {
   position:fixed; inset:auto; top:50%; left:50%; transform:translate(-50%,-50%); margin:0;
   box-sizing:border-box; width:min(388px,calc(100vw - 16px));
-  height:min(424px,calc(100dvh - 74px)); padding:0;
+  height:min(202px,calc(100dvh - 74px)); padding:0;
+  z-index:9; pointer-events:auto;
   border:1px solid rgba(251,191,36,.55); border-radius:8px;
   color:#f5f5f5; background:#181818; overflow:hidden;
   box-shadow:0 0 0 1px rgba(251,191,36,.15),0 14px 35px #0008;
   color-scheme:dark; font:11px/1.3 system-ui,sans-serif;
 }
+.cmpri-wx-dialog[data-testing="true"] { height:min(330px,calc(100dvh - 74px)); }
 .cmpri-wx-dialog[open] { display:flex; flex-direction:column; }
-.cmpri-wx-dialog::backdrop { background:transparent; }
+.cmpri-wx-dialog[data-active="true"] { z-index:100; }
+.cmpri-wx-dialog[inert] { pointer-events:none; }
 .cmpri-wx-titlebar {
   flex:none; box-sizing:border-box; height:28px;
   display:flex; align-items:center; justify-content:space-between; gap:8px;
@@ -90,7 +72,9 @@
 .cmpri-wx-titlebar:active { cursor:grabbing; }
 .cmpri-wx-selector {
   display:flex; align-items:center; gap:8px; margin:0;
-  color:#f5f5f5; font:600 12px/1.15 system-ui,sans-serif;
+  --cmpri-text-section:.75rem;
+  color:#f5f5f5; font:600 .75rem/1.15 system-ui,sans-serif;
+  line-height:1.15 !important; font-weight:600 !important;
 }
 .cmpri-wx-selector::before {
   content:""; width:5px; height:5px; flex:none; border-radius:50%; background:#fbbf24;
@@ -114,7 +98,17 @@
   .cmpri-wx-scroll { scrollbar-width:thin; scrollbar-color:#fbbf2466 #181818; }
 }
 .cmpri-wx-body { box-sizing:border-box; padding:9px 10px 10px; }
-.cmpri-wx-fields { display:grid; gap:5px; padding:0; margin:0; border:0; min-inline-size:0; }
+/* These controls sit in a compact desktop window and use local sizes. */
+.cmpri-wx-fields {
+  --cmpri-control-height:0px;
+  --cmpri-text-label:10px;
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 10px;
+  padding:0; margin:0; border:0; min-inline-size:0;
+}
+.cmpri-wx-fields :is(.cmpri-wx-range,.cmpri-wx-toggle) { line-height:1.2 !important; }
+.cmpri-wx-fields .cmpri-wx-range-name { display:block; text-align:center; font-size:10px; }
+.cmpri-wx-fields .cmpri-wx-range output { margin-inline-start:.6ch; font-size:9px; }
+.cmpri-wx-fields .cmpri-wx-range input[type="range"] { margin-block-start:0; }
 .cmpri-wx-range { display:block; min-width:0; }
 .cmpri-wx-range-name { display:flex; justify-content:space-between; align-items:center; gap:5px; font-weight:550; }
 .cmpri-wx-range output { color:#c9c9c9; font-size:10px; font-weight:500; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -128,12 +122,12 @@
 }
 .cmpri-wx-range input::-moz-range-track { height:1px; background:#838383; }
 .cmpri-wx-range input::-moz-range-thumb { width:2px; height:12px; border:0; border-radius:0; background:#fcd34d; }
-.cmpri-wx-spectrum { display:flex; justify-content:space-between; padding:0 2px; margin-top:-5px; font-size:9px; color:#bdbdbd; }
-.cmpri-wx-toggles { display:flex; gap:16px; }
+.cmpri-wx-spectrum { display:flex; justify-content:space-between; padding:0 2px; margin-top:-2px; font-size:9px; color:#bdbdbd; }
+.cmpri-wx-toggles { grid-column:1 / -1; display:flex; gap:13px; }
 .cmpri-wx-toggle { display:flex; align-items:center; gap:5px; border:0; padding:0; cursor:pointer; }
 .cmpri-wx-toggle input {
   appearance:none; display:grid; place-items:center; width:11px; height:11px;
-  margin:0; border:0; border-radius:2px; background:#565656; cursor:pointer;
+  margin:0; border:0; border-radius:0; background:#565656; cursor:pointer;
 }
 .cmpri-wx-toggle input:checked { background:#fcd34d; }
 .cmpri-wx-toggle input:checked::after {
@@ -141,6 +135,7 @@
   border-bottom:1.5px solid #1b1b1b; transform:translateY(-1px) rotate(-45deg);
 }
 .cmpri-wx-actions {
+  --cmpri-text-body:10px;
   display:grid; grid-template-columns:auto auto minmax(0,1fr) auto;
   align-items:end; gap:6px; margin-top:8px;
 }
@@ -152,9 +147,13 @@
 .cmpri-wx-publish:hover { background:#d3424b; }
 .cmpri-wx-actions .cmpri-wx-remove { grid-column:4; background:#090909; border-color:#505050; }
 .cmpri-wx-actions .cmpri-wx-remove:hover { background:#303030; }
-.cmpri-wx-expiration { min-width:0; display:grid; gap:2px; color:#c9c9c9; font-size:9px; }
+.cmpri-wx-expiration {
+  --cmpri-text-label:9px;
+  min-width:0; display:grid; gap:2px; color:#c9c9c9; font-size:9px; line-height:1.2 !important;
+}
 .cmpri-wx-expiration input {
-  box-sizing:content-box; width:16ch; min-height:17px; padding:2px 4px;
+  --cmpri-control-height:0px;
+  box-sizing:content-box; width:16ch; height:15px; padding:2px;
   border:1px solid #616161; border-radius:4px; background:#242424;
   color:#f5f5f5; font:10px ui-monospace,monospace;
 }

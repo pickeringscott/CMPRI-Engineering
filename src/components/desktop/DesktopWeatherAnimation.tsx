@@ -1,26 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CmpriClientSession } from "@/lib/auth/client-session";
 import { isRecognizedChiefEngineer } from "@/lib/server/roles";
-import { subscribeLiveWeather } from "@/lib/weather/live-weather-store";
+import { useTopLevelDesktop } from "@/lib/ui/use-top-level-desktop";
+import { subscribeLiveWeather, subscribePublishedWeather } from "@/lib/weather/live-weather-store";
+import { publishWeatherOverride, removeWeatherOverride } from "@/lib/weather/weather-publication-client";
+import { WEATHER_SCENE_HTML } from "@/lib/weather-animation/scene-markup.js";
+import "../../../public/backgrounds/desktop-weather/scene.css";
 import "./desktop-weather-animation.css";
 
-const photo = "/backgrounds/desktop-weather/hotel.png";
-
-function isDesktopWindow() {
-  const query = new URLSearchParams(window.location.search);
-  return window.self === window.top && query.get("embedded") !== "1" && !query.has("modalToken");
-}
-
-function subscribeDesktopLocation(refresh: () => void) {
-  window.addEventListener("popstate", refresh);
-  return () => window.removeEventListener("popstate", refresh);
-}
+const sceneMarkup = { __html: WEATHER_SCENE_HTML };
 
 export default function DesktopWeatherAnimation({ session }: { session: CmpriClientSession }) {
   const [signedOut, setSignedOut] = useState(false);
-  const isDesktop = useSyncExternalStore(subscribeDesktopLocation, isDesktopWindow, () => false);
+  const isDesktop = useTopLevelDesktop();
   const onDesktop = isDesktop && !signedOut;
   const wallpaper = useRef<HTMLDivElement>(null);
   const { hotelId, user } = session;
@@ -38,9 +32,14 @@ export default function DesktopWeatherAnimation({ session }: { session: CmpriCli
     const root = wallpaper.current;
     if (!onDesktop || !root) return;
     const desktop = root.closest("main");
+    desktop?.setAttribute("data-cmpri-desktop-weather-active", "");
+    delete root.dataset.animationUnavailable;
     let current = true;
     let dispose: (() => void) | undefined;
-    void import("@/lib/weather-animation/runtime.js").then(({ mountDesktopWeather }) => {
+    void Promise.all([
+      import("@/lib/weather-animation/runtime.js"),
+      canEdit ? import("@/lib/weather-animation/controls.js").catch(() => null) : null,
+    ]).then(([{ mountDesktopWeather }, editor]) => {
       if (!current) return;
       dispose = mountDesktopWeather(root, {
         userId,
@@ -48,11 +47,17 @@ export default function DesktopWeatherAnimation({ session }: { session: CmpriCli
         canEdit,
         enableTesting: process.env.NEXT_PUBLIC_CMPRI_PREVIEW === "1",
         subscribeWeather: subscribeLiveWeather,
+        subscribePublishedWeather,
+        createControls: editor?.createWeatherControls,
+        publishWeather: canEdit ? publishWeatherOverride : undefined,
+        removeWeather: canEdit ? removeWeatherOverride : undefined,
+        getWidgetCanvas: () => desktop?.querySelector<HTMLCanvasElement>(
+          '[data-cmpri-weather-widget]:not([data-expanded="true"]) [data-cmpri-desktop-weather-mirror]'
+        ) ?? null,
       });
-      desktop?.setAttribute("data-cmpri-desktop-weather-active", "");
     }).catch(() => {
-      // An unavailable wallpaper leaves the CMPRI desktop usable.
-      if (current) root.hidden = true;
+      // Keep the still photograph if the animation cannot start.
+      if (current) root.dataset.animationUnavailable = "true";
     });
     return () => {
       current = false;
@@ -64,17 +69,7 @@ export default function DesktopWeatherAnimation({ session }: { session: CmpriCli
   if (!onDesktop) return null;
   return (
     <div ref={wallpaper} data-cmpri-desktop-weather>
-      <div id="seasonal-scene" className="all-on" aria-hidden="true">
-        <div id="seasonal-stage">
-          <canvas id="seasonal-sky" width={1920} height={628} />
-          <canvas id="seasonal-rear" width={1920} height={628} />
-          {/* The scene uses the exact approved transparent raster at its native size. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img id="seasonal-photo" width={1920} height={1080} alt="" src={photo} />
-          <canvas id="seasonal-surfaces" width={1920} height={1080} />
-          <canvas id="seasonal-front" width={1920} height={1080} />
-        </div>
-      </div>
+      <div className="cmpri-weather-visuals" dangerouslySetInnerHTML={sceneMarkup} />
       <div id="seasonal-weather-icons" role="group" aria-label="Desktop weather animation">
         <button id="seasonal-weather-playback" className="seasonal-outline-icon" type="button" aria-label="Pause weather" title="Pause weather">
           <svg viewBox="0 0 24 24" width={20} height={20} fill="none" aria-hidden="true">

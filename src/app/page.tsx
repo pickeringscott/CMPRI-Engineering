@@ -13,6 +13,7 @@ import {
   OAUTH_PENDING_KEY,
 } from "@/lib/supabase/client";
 import { APP_TITLE } from "@/lib/constants";
+import HotelStill from "@/components/desktop/HotelStill";
 
 async function authorizedLanding(token: string, signal?: AbortSignal): Promise<"/work-orders" | "/technician" | "/engineering" | "/front-desk"> {
   const response = await fetch("/api/session", {
@@ -64,6 +65,17 @@ export default function SignInPage() {
   const passwordRef = useRef<HTMLInputElement>(null);
   const [rememberMe, setRememberMe] = useState(false);
   const [showPasswordAccess, setShowPasswordAccess] = useState(false);
+
+  useEffect(() => {
+    // Warm the public loading shell. Its data loaders still require a verified session.
+    const prepare = () => router.prefetch("/engineering");
+    if (typeof window.requestIdleCallback === "function") {
+      const idle = window.requestIdleCallback(prepare, { timeout: 2000 });
+      return () => window.cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(prepare, 500);
+    return () => window.clearTimeout(timer);
+  }, [router]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -158,6 +170,7 @@ export default function SignInPage() {
   const showLoading = redirecting || (initializing && processingOAuthCallback);
   return (
     <main className="cmpri-sign-in relative isolate grid min-h-[100svh] w-full items-start justify-items-center overflow-y-auto overscroll-contain px-4 pb-8 pt-4 sm:pt-6">
+      <HotelStill />
       {showLoading ? <p role="status" aria-live="polite" className="cmpri-sign-in-card relative z-10 rounded-[22px] border p-4 text-center text-[16pt] font-semibold">{t("Loading Dashboard...")}<br />{t("Have a wonderful day!")}</p> : <section aria-busy={disabled} className="cmpri-sign-in-card relative z-10 w-full max-w-[22rem] rounded-[22px] border p-4">
         <div className="text-center">
           <p className="cmpri-sign-in-brand text-[0.79rem] font-semibold uppercase tracking-[0.2em]">{t("Hawkeye Hotels")}</p>

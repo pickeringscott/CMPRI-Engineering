@@ -33,7 +33,7 @@ export const drawSurfaces = (() => {
   ];
   const walkway = [
     [[0,884],[61,879],[150,878],[214,878],[324,873],[403,864],[529,856],[646,855],[729,853],[868,850],[1008,865],[1077,858],[1180,849],[1229,842],[1326,831],[1467,836],[1555,836],[1672,824],[1710,826],[1770,819],[1920,827],[1920,846],[1779,841],[1680,848],[1570,859],[1445,869],[1366,862],[1300,861],[1229,875],[1082,886],[1012,883],[888,875],[777,881],[731,894],[486,901],[311,904],[130,915],[0,915]],
-    [[178,841],[230,836],[280,836],[317,855],[262,871],[181,878],[157,869]],
+    [[191,861],[199,853],[244,853],[280,858],[291,864],[279,870],[228,872],[193,874],[181,870]],
     [[727,833],[789,826],[877,835],[1024,852],[1046,864],[893,856],[777,861],[723,851]],
   ];
   const curb = [
@@ -270,15 +270,15 @@ export const drawSurfaces = (() => {
 
   function snowRaised(context) {
     context.filter='blur(2.8px)';
-    polygons(context,garden,'rgba(255,255,255,.80)');
+    polygons(context,garden);
     context.filter='none';
-    polygons(context,roofPlanes,'rgba(255,255,255,.96)');
-    polygons(context,[wallCap],'rgba(255,255,255,.94)');
-    polygons(context,vehicleTops,'rgba(255,255,255,.80)');
-    ribbons(context,ridges,4.8,1.1,'rgba(255,255,255,.94)',1);
-    ribbons(context,sills,2.7,.25,'rgba(255,255,255,.89)',2);
-    ribbons(context,metal,2.3,.3,'rgba(255,255,255,.77)',3);
-    ribbons(context,curb,5.4,.6,'rgba(255,255,255,.87)',8);
+    polygons(context,roofPlanes);
+    polygons(context,[wallCap]);
+    polygons(context,vehicleTops);
+    ribbons(context,ridges,4.8,1.1,'white',1);
+    ribbons(context,sills,2.7,.25,'white',2);
+    ribbons(context,metal,2.3,.3,'white',3);
+    ribbons(context,curb,5.4,.6,'white',8);
     for(let i=0;i<shrubTops.length;i++) {
       const [x,y,wide,tall]=shrubTops[i];
       for (let flake=0;flake<28;flake++) {
@@ -309,51 +309,52 @@ export const drawSurfaces = (() => {
     const vergeCtx=verge.getContext('2d');
     vergeCtx.filter='blur(5px)';
     polygons(vergeCtx,driftBanks);
-    polygons(vergeCtx,walkway,'rgba(255,255,255,.69)');
     vergeCtx.filter='none';
+    polygons(vergeCtx,walkway);
     keepVehiclesClear(vergeCtx);
     const roadCtx=road.getContext('2d');
     polygons(roadCtx,[parking]);
     keepVehiclesClear(roadCtx);
-    // Less powder remains in the two used vehicle tracks leading toward the
-    // camera and through the row directly in front of the entrance.
-    roadCtx.globalCompositeOperation='destination-out';
+    // Wheel tracks are compressed snow at full coverage. Keep their relief
+    // in the shading without cutting bare pavement out of the footprint.
+    const trackCtx=canvas().getContext('2d');
     for(const [x,y,rx,ry,tilt,opacity] of [[1085,968,843,23,-.016,.53],[1118,1025,750,31,.024,.29],
       [1559,896,416,16,-.031,.42],[566,946,362,15,-.014,.37]]) {
-      const fade=roadCtx.createRadialGradient(0,0,0,0,0,1);
+      const fade=trackCtx.createRadialGradient(0,0,0,0,0,1);
       fade.addColorStop(0,`rgba(255,255,255,${opacity})`);
       fade.addColorStop(1,'rgba(255,255,255,0)');
-      roadCtx.save();
-      roadCtx.translate(x,y);
-      roadCtx.rotate(tilt);
-      roadCtx.scale(rx,ry);
-      roadCtx.fillStyle=fade;
-      roadCtx.fillRect(-1,-1,2,2);
-      roadCtx.restore();
+      trackCtx.save();
+      trackCtx.translate(x,y);
+      trackCtx.rotate(tilt);
+      trackCtx.scale(rx,ry);
+      trackCtx.fillStyle=fade;
+      trackCtx.fillRect(-1,-1,2,2);
+      trackCtx.restore();
     }
-    roadCtx.globalCompositeOperation='source-over';
+    const tracks=trackCtx.getImageData(0,0,width,height).data;
     const noise=sampleNoise();
     const shadeLayer=(el,kind)=> {
       const ctx=el.getContext('2d'), data=ctx.getImageData(0,0,width,height), p=data.data;
-      const roadLayer=kind==='road', edges=kind==='verge', raisedLayer=kind==='raised';
+      const roadLayer=kind==='road', raisedLayer=kind==='raised';
       const relief=raisedLayer?27:31, surrounding=raisedLayer?-.16:.28;
       for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
-        const idx=y*width+x, off=idx*4, coverage=p[off+3]/255;
-        if(!coverage) continue;
+        const idx=y*width+x, off=idx*4;
+        if(!p[off+3]) continue;
         const n=noise[idx];
         const near=ease(856,1070,y);
         const yellow=ease(990,1820,x)*ease(802,927,y) +
           .34*Math.exp(-(((x-815)/230)**2))*Math.exp(-(((y-862)/46)**2));
         const fine=Math.sin(x*1.51+y*2.16)*Math.cos(x*.81-y*1.87);
-          const sparkle=4*fine+10*ease(.49,.73,n);
-          const exposure=ease(.25,.64,n);
-          const weight=roadLayer ? .35+.64*ease(.32,.64,n) : edges ? .26+.73*ease(.31,.60,n) : .36+.62*ease(.25,.58,n);
-          const amount=(roadLayer?.93:edges?.93:.97) * weight * coverage;
-          const distanceFog=near*20;
-          p[off]=clamp(170+relief*exposure+sparkle+yellow*38+distanceFog+surrounding*18,0,255);
-          p[off+1]=clamp(187+relief*exposure+sparkle+yellow*24+distanceFog+surrounding*16,0,255);
-          p[off+2]=clamp(211+relief*exposure+sparkle+yellow*5+distanceFog,0,255);
-          p[off+3]=255*amount;
+        const sparkle=4*fine+10*ease(.49,.73,n);
+        const exposure=ease(.25,.64,n);
+        const distanceFog=near*20;
+        const compressed=roadLayer ? tracks[off+3]*.105 : 0;
+        const tone=relief*exposure+sparkle+distanceFog-compressed;
+        p[off]=clamp(170+tone+yellow*38+surrounding*18,0,255);
+        p[off+1]=clamp(187+tone+yellow*24+surrounding*16,0,255);
+        p[off+2]=clamp(211+tone+yellow*5,0,255);
+        // Retain only geometrical edge antialiasing. Surface texture carries
+        // the variation, so the mapped interior is opaque at full buildup.
       }
       ctx.putImageData(data,0,0);
     };
@@ -376,7 +377,7 @@ export const drawSurfaces = (() => {
     if (ice > .002) paintIcePatches(ctx,ice,1-.62*ease(.22,.88,snow));
     if (snow > .006) {
       cached ??= frostLayers();
-      paint(cached.road,.91*ease(.14,.97,snow));
+      paint(cached.road,ease(.14,.97,snow));
       paint(cached.verge,ease(.032,.86,snow));
       paint(cached.raised,ease(.006,.73,snow));
     }

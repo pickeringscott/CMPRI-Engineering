@@ -33,6 +33,16 @@
    space and the outer dial. Decorative SVG/masked layers never intercept it. */
 .dial > :is(.ring, .artboard) { pointer-events: none; }
 
+.sceneMirror {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  clip-path: circle(42% at 51.6% 49%);
+  background: #080f20 url("/backgrounds/desktop-weather/hotel.png") center / cover no-repeat;
+  pointer-events: none;
+}
+
 .dial:focus-visible {
   outline: 1px solid var(--cmpri-gold, #fbbf24);
   outline-offset: 1px;

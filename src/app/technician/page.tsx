@@ -7,6 +7,7 @@ import { subscribeResources } from "@/lib/events/browser";
 import { HOTEL_ID } from "@/lib/constants";
 import PoolStatus from "@/components/desktop/PoolStatus";
 import DesktopWeatherAnimation from "@/components/desktop/DesktopWeatherAnimation";
+import HotelStill from "@/components/desktop/HotelStill";
 import WeatherUtilities from "@/components/desktop/WeatherUtilities";
 import { useWeatherManualAlertHosts } from "@/components/WeatherManualAlertProvider";
 
@@ -293,7 +294,7 @@ export default function TechnicianDashboard() {
 
   return (
     <main className="min-h-[100svh] bg-slate-950 text-white has-[[data-cmpri-weather-wallpaper]]:isolate">
-      {menuSession && <DesktopWeatherAnimation session={menuSession} />}
+      {menuSession ? <DesktopWeatherAnimation session={menuSession} /> : <HotelStill desktopOnly />}
       <div ref={setWeatherWallpaperHost} className="cmpri-technician-weather-radar pointer-events-none fixed inset-0 -z-10" />
       {account && typeof window !== "undefined" && window.parent === window
         && new URLSearchParams(window.location.search).get("embedded") !== "1" && (

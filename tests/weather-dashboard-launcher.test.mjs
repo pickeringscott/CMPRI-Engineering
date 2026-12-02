@@ -132,7 +132,6 @@ test('the weather dial and feed only run at desktop widths without removing the 
     react:React,'react/jsx-runtime':jsx,'next/script':{default:()=>null},
     '@/components/UiLanguageProvider':{useUiLanguage:()=>({t:value=>value})},
     '@/lib/weather/live-weather-store':liveWeather,
-    './WeatherDialScene':{default:()=>null},
     './WeatherWidgetRadar':{default:({children})=>children},
     './weather-utilities.module.css':{default:new Proxy({},{get:(_target,key)=>String(key)})},
   },{window:dom.window,document:dom.window.document}).default;
@@ -146,6 +145,7 @@ test('the weather dial and feed only run at desktop widths without removing the 
     assert.equal(dom.window.document.getElementById('root').textContent,'Utilities');
     await resize(701);
     assert.ok(dial(),'The desktop weather dial appears at the dashboard breakpoint');
+    assert.ok(dial().querySelector('canvas[data-cmpri-desktop-weather-mirror]'),'The dial uses the desktop scene mirror');
     assert.match(dial().getAttribute('aria-label'),/46° · Cloudy/);
     const initial=['/api/weather-preview?part=dashboard','/api/weather-preview?part=alerts'];
     assert.deepEqual(reads,initial);

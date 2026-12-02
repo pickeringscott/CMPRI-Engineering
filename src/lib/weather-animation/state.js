@@ -110,7 +110,8 @@ function updateTrack(track, weather, seconds) {
       remaining -= used;
       if (completion <= seconds) {
         track.snow = track.snowGoal;
-        track.snowGoal = null;
+        if (weather.manual) remaining = 0;
+        else track.snowGoal = null;
       }
     }
     if (snow > .009 && !weather.manual) {
