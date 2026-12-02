@@ -69,11 +69,10 @@ test('create cancellation and completion messages dismiss the matching modal', (
   assert.match(source, /event\.data\.modalToken !== top\.modalToken/);
 });
 
-test('profile sign-out carries the embedded modal token accepted by the host', () => {
+test('profile sign-out delegates to the shared sign-out path for immediate top-level navigation', () => {
   const profile = readFileSync(new URL('../src/app/profile/page.tsx', import.meta.url), 'utf8');
-  assert.match(profile, /const modalToken = new URLSearchParams\(window\.location\.search\)\.get\("modalToken"\) \|\| ""/);
-  assert.match(profile, /type: "cmpri-modal-sign-out", modalToken/);
-  assert.match(source, /if \(event\.data\.type === "cmpri-modal-sign-out"\)/);
+  assert.match(profile, /async function signOut\(\)\s*\{\s*try\s*\{\s*persistProfileRef\.current\(\);\s*await signOutDevice\(true\);/);
+  assert.match(source, /addEventListener\("cmpri-public-sign-in-request", showSignIn\)/);
 });
 
 test('inner embedded forms get first refusal on Escape before the host closes', () => {
