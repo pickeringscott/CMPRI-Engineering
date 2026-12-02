@@ -154,7 +154,7 @@ export class WeatherEffects {
     return requested;
   }
 
-  draw(rearCtx, frontCtx, weather, dt, t, quality = 1) {
+  draw(rearCtx, frontCtx, weather, dt, t, quality = 1, onWeatherFrame) {
     const elapsed = Number.isFinite(t) ? t : 0;
     const delta = clamp(Number(dt) || 0, 0, .064);
     const flashPower = clamp(Number(weather.lightning) || 0);
@@ -172,9 +172,8 @@ export class WeatherEffects {
       } else {
         this.tornadoStart = null;
         this.funnelUpdated = -Infinity;
-        if (weather.kind === 'thunderstorm') this.drawStorm(rearCtx, elapsed, .52);
       }
-      this.drawLightning(rearCtx, flashPower, elapsed);
+      this.drawLightning(rearCtx, flashPower, elapsed, weather.manual === true && !weather.lightningAlert);
       if (weather.tornado) this.drawTornado(rearCtx, elapsed);
       if (fogPower > .001) this.drawFog(frontCtx, fogPower, elapsed);
 
@@ -189,6 +188,7 @@ export class WeatherEffects {
         if (kind === 'snow') this.drawSnowVeil(frontCtx,this.current.snow,elapsed);
         this.drawPrecipitation(frontCtx, kind, this.current[kind], delta, elapsed, wind, draining, quality);
       }
+      onWeatherFrame?.();
       this.drawBoards(frontCtx, Boolean(weather.boards && weather.tornado), elapsed);
     } finally {
       rearCtx.restore();
@@ -441,12 +441,12 @@ export class WeatherEffects {
     return mix(19.5,2.65,Math.pow(amount,1.13));
   }
 
-  startLightning(t, amount) {
+  startLightning(t, amount, allowBolts) {
     const x = random(105, WIDTH - 90);
     const y = random(25, 100);
     const proximity = Math.sqrt(amount) * random(.78,1);
     const tip = mix(250,840,proximity)+random(-38,38);
-    const hasBolt = Math.random() < mix(.10,.35,amount);
+    const hasBolt = allowBolts && Math.random() < mix(.10,.35,amount);
     const segments = [[x, y]];
     const forks = [];
     if (hasBolt) {
@@ -480,7 +480,7 @@ export class WeatherEffects {
     this.lightningAmount = amount;
   }
 
-  drawLightning(ctx, amount, t) {
+  drawLightning(ctx, amount, t, allowBolts) {
     if (amount < .004) {
       this.nextLightning = null;
       this.lightningAmount = 0;
@@ -494,7 +494,7 @@ export class WeatherEffects {
       this.nextLightning = t+(this.nextLightning-t)*ratio;
     }
     this.lightningAmount = amount;
-    if (t >= this.nextLightning) this.startLightning(t, amount);
+    if (t >= this.nextLightning) this.startLightning(t, amount, allowBolts);
     if (!this.flash) return;
     const {x,y,segments,forks,hasBolt,proximity,start,volume,offset,repeat} = this.flash;
     const age = t - start;
@@ -528,7 +528,7 @@ export class WeatherEffects {
     const left = Math.max(0,x-radius);
     ctx.fillRect(left,0,Math.min(WIDTH,x+radius)-left,930);
 
-    if (!hasBolt) return;
+    if (!hasBolt || !allowBolts) return;
     const strike = new Path2D();
     const branches = new Path2D();
     for (const [i, point] of segments.entries()) {

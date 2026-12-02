@@ -24,21 +24,21 @@ async def verify_first_paint():
             result = await page.evaluate('''() => {
               const style = target => getComputedStyle(document.querySelector(target));
               return {
-                cardBackground: style('.cmpri-sign-in-card').backgroundColor,
+                cardBackground: style('.cmpri-sign-in-card').backgroundImage,
                 cardColor: style('.cmpri-sign-in-card').color,
                 cardBorder: style('.cmpri-sign-in-card').borderColor,
                 checkbox: style('input[type=checkbox]').accentColor,
                 link: style('.cmpri-sign-in-link').color,
-                main: style('main').backgroundColor
+                body: style('body').backgroundColor
               };
             }''')
             assert result == {
-                'cardBackground': 'rgba(48, 33, 23, 0.96)',
-                'cardColor': 'rgb(255, 240, 214)',
-                'cardBorder': 'rgb(154, 112, 70)',
+                'cardBackground': 'linear-gradient(rgba(15, 23, 42, 0.95), rgba(2, 6, 23, 0.95))',
+                'cardColor': 'rgb(241, 245, 249)',
+                'cardBorder': 'rgb(51, 65, 85)',
                 'checkbox': 'rgb(223, 172, 81)',
                 'link': 'rgb(255, 219, 145)',
-                'main': 'rgb(39, 27, 20)',
+                'body': 'rgb(8, 15, 32)',
             }, result
             assert not api_requests, api_requests
             output = OUT / 'signin-first-paint-no-js.png'
@@ -84,6 +84,12 @@ async def verify(role, destination, width, height):
             await page.goto(BASE + '/', wait_until='domcontentloaded')
             await asyncio.wait_for(signin_requested.wait(), 60)
             await expect(page.locator(ARCHIVED_FRAME)).to_have_count(0)
+            await expect(page.locator('#seasonal-stage')).to_have_count(1)
+            await expect(page.locator('#seasonal-weather-playback')).to_have_count(0)
+            await page.evaluate('''() => {
+              window.signInStage = document.querySelector('#seasonal-stage');
+              window.signInChrome = getComputedStyle(document.querySelector('.cmpri-sign-in-card')).backgroundImage;
+            }''')
             signin_released.set()
             await asyncio.wait_for(dashboard_requested.wait(), 60)
             await page.wait_for_url('**' + destination, timeout=60000)
@@ -94,6 +100,8 @@ async def verify(role, destination, width, height):
             assert await page.locator('[data-dashboard-account]').count() == 0, 'Account details appeared before authorization'
             dashboard_released.set()
             await page.locator('.cmpri-desktop-topbar').wait_for(state='visible', timeout=60000)
+            assert await page.evaluate("window.signInStage === document.querySelector('#seasonal-stage')"), 'The weather scene was remounted on sign-in'
+            assert await page.evaluate("window.signInChrome === getComputedStyle(document.querySelector('.cmpri-desktop-topbar')).backgroundImage"), 'Sign-in and desktop chrome differ'
             await page.wait_for_timeout(100)
             await expect(page.locator(ARCHIVED_FRAME)).to_have_count(0)
             assert not artwork_requests, artwork_requests

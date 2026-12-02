@@ -4,7 +4,8 @@ import Script from "next/script";
 import { useEffect, useId, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from "react";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 import type { DashboardWeather } from "@/lib/weather/dashboard-weather";
-import { EMPTY_WEATHER_WIDGET_SNAPSHOT, getDashboardWeather, subscribeDashboardWeather } from "@/lib/weather/live-weather-store";
+import { EMPTY_WEATHER_WIDGET_SNAPSHOT, getDashboardWeather, subscribeDashboardWeather, type LiveWeatherConditions } from "@/lib/weather/live-weather-store";
+import WeatherDialScene from "./WeatherDialScene";
 import WeatherWidgetRadar from "./WeatherWidgetRadar";
 import styles from "./weather-utilities.module.css";
 
@@ -61,7 +62,7 @@ function temperatureInk(color: string) {
   return luminance > 0.179 ? "#000" : "#fff";
 }
 
-function WeatherDial({ data, onOpen }: { data: DashboardWeather | null; onOpen: MouseEventHandler<HTMLButtonElement> }) {
+function WeatherDial({ data, conditions, onOpen }: { data: DashboardWeather | null; conditions: LiveWeatherConditions | null; onOpen: MouseEventHandler<HTMLButtonElement> }) {
   const { t } = useUiLanguage();
   const [visuals, setVisuals] = useState<WeatherVisuals | null>(null);
   const [beadAngle, setBeadAngle] = useState(currentTimeAngle);
@@ -108,8 +109,7 @@ function WeatherDial({ data, onOpen }: { data: DashboardWeather | null; onOpen: 
       }} />
       <button type="button" className={styles.dial} data-cmpri-weather-dial="" data-cmpri-desktop-launch="/previews/cmpri-weather-preview.html"
         aria-label={details.replaceAll("\n", ". ")} aria-haspopup="dialog" title={details} onClick={onOpen}>
-        <canvas width={320} height={320} className={styles.sceneMirror} aria-hidden="true"
-          data-cmpri-desktop-weather-mirror="" data-cmpri-weather-scene="" />
+        <WeatherDialScene data={data} conditions={conditions} />
         <span className={styles.ring} style={{ background: arc.background }} aria-hidden="true" />
         <svg className={styles.artboard} viewBox="0 0 100 100" aria-hidden="true" focusable="false">
           <defs>
@@ -161,8 +161,8 @@ function WeatherDial({ data, onOpen }: { data: DashboardWeather | null; onOpen: 
 }
 
 function WeatherTile({ onOpen }: { onOpen: MouseEventHandler<HTMLButtonElement> }) {
-  const { dashboard } = useSyncExternalStore(subscribeDashboardWeather, getDashboardWeather, () => EMPTY_WEATHER_WIDGET_SNAPSHOT);
-  return <WeatherWidgetRadar><WeatherDial data={dashboard} onOpen={onOpen} /></WeatherWidgetRadar>;
+  const { dashboard, conditions } = useSyncExternalStore(subscribeDashboardWeather, getDashboardWeather, () => EMPTY_WEATHER_WIDGET_SNAPSHOT);
+  return <WeatherWidgetRadar><WeatherDial data={dashboard} conditions={conditions} onOpen={onOpen} /></WeatherWidgetRadar>;
 }
 
 function subscribeToWeatherViewport(change: () => void) {

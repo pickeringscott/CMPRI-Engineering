@@ -1,4 +1,4 @@
-import { dashboardWeather } from '../../../lib/weather/dashboard-weather';
+import { dashboardWeather, hourlyPrecipitationAmounts } from '../../../lib/weather/dashboard-weather';
 import { readPublishedWeather } from '../../../lib/server/weather-publication';
 import { NWS_WEATHER_API as API, readPropertyWeatherAlerts } from '../../../lib/weather/property-alerts';
 import { weatherRetryAt } from '../../../lib/weather/weather-retry';
@@ -236,7 +236,8 @@ async function dashboardResource() {
   const dayStart = Date.parse(centralMidnight(now));
   const dayEnd = Date.parse(centralMidnight(new Date(dayStart + 26 * 3600000)));
   return { location: LOCATION, checkedAt: now.toISOString(), resources: { observation },
-    dashboard: dashboardWeather(observation, hourly, grid, now, dayStart, dayEnd, astronomy?.MoonPhase(now) ?? null) };
+    dashboard: dashboardWeather(observation, hourly, grid, now, dayStart, dayEnd, astronomy?.MoonPhase(now) ?? null),
+    hourlyPrecipitation: hourlyPrecipitationAmounts(hourly, grid, now) };
 }
 
 export async function GET(request: Request) {

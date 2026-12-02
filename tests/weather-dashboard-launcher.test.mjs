@@ -128,12 +128,19 @@ test('the weather dial and feed only run at desktop widths without removing the 
         dashboard:{current:46,high:59,low:38,precipitation:10,wind:13,bearing:300,condition:'Cloudy',icon:null,isDaytime:false,moonAngle:42}});
     },
   });
+  const styles={default:new Proxy({},{get:(_target,key)=>String(key)})};
+  const scene=loadTs('src/components/desktop/WeatherDialScene.tsx',{
+    react:React,'react/jsx-runtime':jsx,
+    '@/lib/weather/dial-scene-renderer':{mountDialScene:()=>()=>{}},
+    './weather-utilities.module.css':styles,
+  },{window:dom.window,document:dom.window.document,performance}).default;
   const Component=loadTs('src/components/desktop/WeatherUtilities.tsx',{
     react:React,'react/jsx-runtime':jsx,'next/script':{default:()=>null},
     '@/components/UiLanguageProvider':{useUiLanguage:()=>({t:value=>value})},
     '@/lib/weather/live-weather-store':liveWeather,
+    './WeatherDialScene':{default:scene},
     './WeatherWidgetRadar':{default:({children})=>children},
-    './weather-utilities.module.css':{default:new Proxy({},{get:(_target,key)=>String(key)})},
+    './weather-utilities.module.css':styles,
   },{window:dom.window,document:dom.window.document}).default;
   const {createRoot}=await import('react-dom/client');
   const root=createRoot(dom.window.document.getElementById('root'));
@@ -145,7 +152,8 @@ test('the weather dial and feed only run at desktop widths without removing the 
     assert.equal(dom.window.document.getElementById('root').textContent,'Utilities');
     await resize(701);
     assert.ok(dial(),'The desktop weather dial appears at the dashboard breakpoint');
-    assert.ok(dial().querySelector('canvas[data-cmpri-desktop-weather-mirror]'),'The dial uses the desktop scene mirror');
+    assert.ok(dial().querySelector('canvas[data-cmpri-weather-scene]'),'The dial retains its artwork canvas');
+    assert.ok(dial().querySelector('canvas[data-cmpri-weather-effects]'),'The dial has a separate shared-effects canvas');
     assert.match(dial().getAttribute('aria-label'),/46° · Cloudy/);
     const initial=['/api/weather-preview?part=dashboard','/api/weather-preview?part=alerts'];
     assert.deepEqual(reads,initial);

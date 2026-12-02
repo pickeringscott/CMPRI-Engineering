@@ -155,6 +155,23 @@ test('sign-out clears only the navigation workspace and disables late pagehide w
   } finally { await unmount(root); }
 });
 
+test('explicit sign-out closes the modal stack and releases the public sign-in page', async () => {
+  reset(); seed({ modals: { views: [frame('/profile')], activeKey: '/profile' } });
+  const root = await mount();
+  try {
+    assert.ok(document.querySelector('iframe[title="Manage Profile"]'));
+    const request = new dom.window.Event('cmpri-public-sign-in-request', { cancelable: true });
+    await React.act(async () => {
+      window.dispatchEvent(new dom.window.Event('cmpri-workspace-sign-out'));
+      window.dispatchEvent(request);
+    });
+    assert.equal(request.defaultPrevented, true);
+    assert.deepEqual(navigated, ['/']);
+    assert.equal(document.querySelector('iframe[title="Manage Profile"]'), null);
+    assert.ok(!document.getElementById('root').inert);
+  } finally { await unmount(root); }
+});
+
 test('the shared host decides the standalone route before hydrating or persisting its landing', async () => {
   reset('/engineering'); seed({ topHref: '/notes?tab=journal', modals: { views: [frame('/profile')], activeKey: '/profile' } });
   const root = await mount();

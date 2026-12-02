@@ -9,6 +9,7 @@ import UserPresence from "@/components/UserPresence";
 import ModalTheme from "@/components/ModalTheme";
 import UiLanguageProvider from "@/components/UiLanguageProvider";
 import WeatherManualAlertProvider from "@/components/WeatherManualAlertProvider";
+import WeatherSceneHost from "@/components/desktop/WeatherSceneHost";
 import { manualWeatherAlertScope } from "@/lib/weather/manual-alert-environment";
 import { sitePalette } from "@/lib/ui/site-palette-defaults";
 import "./globals.css";
@@ -41,7 +42,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <WeatherManualAlertProvider enabled={manualWeatherAlertScope() !== null}>
           <ModalTheme />
           <UserPresence />
-          {children}
+          <WeatherSceneHost>{children}</WeatherSceneHost>
         <GlobalModalHost />
         <AskCmpri />
         <StaffNotesUnread />

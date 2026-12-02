@@ -40,6 +40,7 @@ const nextConfig: NextConfig = {
 		return [
 			...(WEATHER_RELEASE ? [{ source: "/previews/cmpri-weather-preview.html", headers: [{ key: "X-CMPRI-Weather-Release", value: WEATHER_RELEASE }] }] : []),
 			{ source: "/sw.js", headers: revalidate },
+			{ source: "/backgrounds/desktop-weather/:art(hotel\\.png|roof-lights\\.svg)", headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }] },
 			// Assets are generated from pinned packages and the URL changes with their versions.
 			{ source: "/local-ocr/tesseract-7.0.0-core-7.0.0-eng-1.0.0-pdf-6.3.289-app-v1/:path*", headers: immutable },
 		];

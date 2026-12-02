@@ -55,3 +55,27 @@ test('manual full accumulation holds independently of flakes until released', ()
   updateTrack(live,dry,25);
   assert.equal(live.snow,.5);
 });
+
+test('live lightning paints silent sky flashes and higher strength schedules them sooner', context => {
+  context.mock.method(Math,'random',() => .05);
+  const effects = new WeatherEffects();
+  let sheetPaints = 0;
+  const gradient = {addColorStop() {}};
+  const canvas = {
+    createLinearGradient:() => gradient,
+    createRadialGradient:() => gradient,
+    fillRect() { sheetPaints++; },
+    stroke() { assert.fail('Live lightning must use sky flashes'); },
+  };
+  effects.drawLightning(canvas,.32,0,false);
+  const occasionalStart = effects.nextLightning;
+  effects.drawLightning(canvas,.32,occasionalStart,false);
+  effects.drawLightning(canvas,.32,occasionalStart+.1,false);
+  assert.equal(sheetPaints,2);
+  assert.equal(effects.flash.hasBolt,false);
+  effects.drawLightning(canvas,0,20,false);
+  effects.drawLightning(canvas,.8,20,false);
+  assert.ok(effects.nextLightning-20 < occasionalStart*.6);
+  effects.startLightning(30,.8,true);
+  assert.equal(effects.flash.hasBolt,true);
+});

@@ -728,20 +728,30 @@ export default function GlobalModalHost() {
       workspaceRef.current = null;
       setWorkspaceCheck(value => value + 1);
     };
+    const showSignIn = (event: Event) => {
+      event.preventDefault();
+      stackRef.current = [];
+      activeIdRef.current = null;
+      setStack([]);
+      setActiveId(null);
+      if (window.location.pathname !== "/") router.replace("/");
+    };
     const hidden = () => { if (document.hidden) persistWorkspace(); };
     window.addEventListener("cmpri-workspace-sign-out", signOut);
+    window.addEventListener("cmpri-public-sign-in-request", showSignIn);
     window.addEventListener("cmpri-data-cache-invalidated", sessionChanged);
     window.addEventListener("pagehide", persistWorkspace);
     window.addEventListener("popstate", persistWorkspace);
     document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("cmpri-workspace-sign-out", signOut);
+      window.removeEventListener("cmpri-public-sign-in-request", showSignIn);
       window.removeEventListener("cmpri-data-cache-invalidated", sessionChanged);
       window.removeEventListener("pagehide", persistWorkspace);
       window.removeEventListener("popstate", persistWorkspace);
       document.removeEventListener("visibilitychange", hidden);
     };
-  }, [persistWorkspace]);
+  }, [persistWorkspace, router]);
   function openWorkOrder(order: DesktopWorkOrder, opener?: HTMLElement) {
     const path = `/work-orders/${encodeURIComponent(order.id)}`;
     openEntry({

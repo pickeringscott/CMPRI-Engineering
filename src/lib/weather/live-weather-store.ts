@@ -1,5 +1,5 @@
 import { normalizeAlerts, normalizeObservation, validateWeatherResource } from "./animation-observation";
-import type { DashboardWeather } from "./dashboard-weather";
+import type { DashboardWeather, HourlyPrecipitation } from "./dashboard-weather";
 import { browserWeatherPeers, type WeatherPeerMessage, type WeatherPeers } from "./live-weather-peers";
 import { parsePublishedWeatherSnapshot, type PublishedWeatherRecord, type PublishedWeatherSnapshot } from "./weather-publication";
 import { weatherRetryAt } from "./weather-retry";
@@ -18,6 +18,7 @@ export type LiveWeatherEnvelope = {
   checkedAt: string;
   resources: Partial<Record<LiveWeatherPart, WeatherResource>>;
   dashboard?: DashboardWeather | null;
+  hourlyPrecipitation?: HourlyPrecipitation;
   publishedWeather?: PublishedWeatherSnapshot | null;
 };
 export type LiveWeatherConditions = ReturnType<typeof normalizeObservation> & {

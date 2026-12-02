@@ -25,6 +25,7 @@ export function receiveWeatherResources(subscribeWeather, onWeather, onStatus) {
       ...(current ? observation.data : clear),
       observationStamp:current ? observation.stamp : null,
       tornado:active.tornado,
+      lightningAlert:active.lightning,
       warning:active.warning,
       boards:false,
       observationAvailable:Boolean(current),

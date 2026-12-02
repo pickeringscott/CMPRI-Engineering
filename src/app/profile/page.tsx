@@ -164,14 +164,7 @@ export default function ProfilePage() {
   async function signOut() {
     try {
       persistProfileRef.current();
-      window.dispatchEvent(new Event("cmpri-workspace-sign-out"));
-      await signOutDevice();
-      if (embedded && window.parent !== window) {
-        const modalToken = new URLSearchParams(window.location.search).get("modalToken") || "";
-        window.parent.postMessage({ type: "cmpri-modal-sign-out", modalToken }, window.location.origin);
-      } else {
-        window.location.replace("/");
-      }
+      await signOutDevice(true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not sign out.");
     }

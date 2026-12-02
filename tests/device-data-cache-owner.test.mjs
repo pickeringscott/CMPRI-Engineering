@@ -14,3 +14,29 @@ test('sign-out still clears persistent records after the previous cache owner ha
 test('a still-live cache from an older parent bundle remains usable during an incremental release',async()=>{const f=fixture();try{f.host.__cmpriDeviceData={fetch:async()=>Response.json({legacy:true})};const view=f.load();assert.deepEqual(await(await view.view.fetch('/api/notes')).json(),{legacy:true})}finally{f.dom.window.close()}});
 
 test('cache invalidation during an in-flight session check is distinguishable from server denial',async()=>{const f=fixture();try{const view=f.load();let complete;f.respond(()=>new Promise(resolve=>complete=resolve));const pending=view.view.fetch('/api/session');await view.cacheApi.clearDeviceDataCache();complete(Response.json({user:{id:'a'},hotelId:'hotel',capabilities:[]}));const restarted=await pending;assert.equal(restarted.status,401);assert.equal(restarted.headers.get('X-CMPRI-Session-Changed'),'1');f.respond(()=>new Response('{}',{status:401}));const denied=await view.view.fetch('/api/session');assert.equal(denied.status,401);assert.equal(denied.headers.get('X-CMPRI-Session-Changed'),null)}finally{f.dom.window.close()}});
+
+test('a late layout denial cannot invalidate a newly signed-in session for the same user', async () => {
+ const f=fixture();
+ try {
+  const {view,cacheApi}=f.load();
+  const headers=token=>({Authorization:`Bearer ${token}`});
+  const setup={user:{id:'actor',role:'chief_engineer'},hotelId:'hotel',capabilities:[]};
+  let finish;
+  f.respond(request=>{
+   const path=new URL(request.url).pathname;
+   if(path==='/api/session')return Response.json(setup);
+   if(path==='/api/resource-revisions')return Response.json({userId:'actor',hotelId:'hotel',versions:{}});
+   assert.equal(request.headers.get('authorization'),'Bearer outgoing');
+   return new Promise(resolve=>{finish=resolve});
+  });
+  assert.equal((await view.fetch('/api/session',{headers:headers('outgoing')})).status,200);
+  const save=view.fetch('/api/profile/header-layout',{method:'PUT',headers:headers('outgoing')});
+  await cacheApi.clearDeviceDataCache();
+  assert.equal((await view.fetch('/api/session',{headers:headers('fresh')})).status,200);
+  const scope=f.host.localStorage.getItem('cmpri:data-cache:scope');
+  assert.ok(scope);
+  finish(new Response(null,{status:401}));
+  assert.equal((await save).status,401);
+  assert.equal(f.host.localStorage.getItem('cmpri:data-cache:scope'),scope);
+ } finally { f.dom.window.close(); }
+});

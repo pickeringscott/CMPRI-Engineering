@@ -66,11 +66,15 @@ export default function ApprovedDashboardMenus<T extends Action>({groups,onLaunc
   const element=root.current,key=`cmpri:header-layout:${hotelId}:${userId}`;
   const askScope=`${hotelId}:${userId}`;
   const pendingKey=`${key}:pending`;
+  const controller=new AbortController();
   let active=true,sending=false,loading=false,refreshPending=false,revision=0,unmount:ReturnType<typeof mountApprovedMenus>|ReturnType<typeof mountAnchoredMenus>|undefined;
   let askLauncher:ReturnType<typeof mountAskDashboardLauncher>;
   let pending=readCachedLayout(pendingKey);
   let layout=pending ?? readCachedLayout(key) ?? normalizeHeaderLayout(null);
-  const headers=async()=>{const session=await getValidSession();if(session?.user.id!==userId)throw Error('Account changed.');return {Authorization:`Bearer ${session.access_token}`,'Content-Type':'application/json'}};
+  const headers=async()=>{const session=await getValidSession();if(!active||session?.user.id!==userId)return null;return {Authorization:`Bearer ${session.access_token}`,'Content-Type':'application/json'}};
+  const stop=()=>{active=false;controller.abort()};
+  const signOut=()=>{stop();setError('')};
+  window.addEventListener('cmpri-workspace-sign-out',signOut);
   const persist=async()=>{
    if(sending)return;
    sending=true;
@@ -81,7 +85,10 @@ export default function ApprovedDashboardMenus<T extends Action>({groups,onLaunc
      pending=null;
      const write=writes.current.catch(()=>{}).then(async()=>{
       if(!active)return false;
-      const response=await fetch('/api/profile/header-layout',{method:'PUT',headers:await headers(),body:JSON.stringify({layout:next})});
+      const auth=await headers();
+      if(!auth||!active)return false;
+      const response=await fetch('/api/profile/header-layout',{method:'PUT',headers:auth,body:JSON.stringify({layout:next}),signal:controller.signal});
+      if(!active)return false;
       if(!response.ok)throw Error('Save failed.');
       try{
        if(localStorage.getItem(pendingKey)===serialized)localStorage.removeItem(pendingKey);
@@ -90,7 +97,7 @@ export default function ApprovedDashboardMenus<T extends Action>({groups,onLaunc
      });
      writes.current=write;
      try{
-      if(!await write)break;
+      if(!await write){pending??=next;break}
       if(active)setError('');
      }catch{
       pending??=next;
@@ -101,6 +108,7 @@ export default function ApprovedDashboardMenus<T extends Action>({groups,onLaunc
    }finally{sending=false;if(active&&refreshPending&&!pending)void load()}
   };
   const save=(value:HeaderLayout)=>{
+   if(!active)return;
    layout=normalizeHeaderLayout(value);
    revision++;
    pending=layout;
@@ -148,7 +156,9 @@ export default function ApprovedDashboardMenus<T extends Action>({groups,onLaunc
    const requestedAt=revision;
    loading=true;
    try{
-    const response=await fetch('/api/profile/header-layout',{headers:await headers(),cache:'no-store'});
+    const auth=await headers();
+    if(!auth||!active)return;
+    const response=await fetch('/api/profile/header-layout',{headers:auth,cache:'no-store',signal:controller.signal});
     if(!response.ok)throw Error('Load failed.');
     const data=await response.json();
     if(!active||revision!==requestedAt)return;
@@ -163,7 +173,8 @@ export default function ApprovedDashboardMenus<T extends Action>({groups,onLaunc
   gestures.observe(document.body,{attributes:true,attributeFilter:['class']});
   mount();void load();const wake=()=>void load();window.addEventListener('focus',wake);window.addEventListener('online',wake);document.addEventListener('visibilitychange',wake);
   return()=>{
-   active=false;localize.current=null;stopResources();gestures.disconnect();
+   stop();localize.current=null;stopResources();gestures.disconnect();
+   window.removeEventListener('cmpri-workspace-sign-out',signOut);
    if(askLauncher){savedAskState.current={scope:askScope,state:askLauncher.getState()};askLauncher.dispose()}
    unmount?.();window.removeEventListener('focus',wake);window.removeEventListener('online',wake);document.removeEventListener('visibilitychange',wake);
   };

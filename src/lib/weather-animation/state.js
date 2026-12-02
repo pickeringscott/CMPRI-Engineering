@@ -18,6 +18,7 @@ function normalize(input = {}, manual = false) {
   const intensity = kind === 'fog' && !hasWeights ? 0 : clamp(input.intensity);
   const fog = clamp(input.fog);
   const lightning = clamp(input.lightning);
+  const lightningAlert = manual ? 0 : clamp(input.lightningAlert);
   const tornado = input.tornado === true;
   const clouds = input.clouds == null ? (kind === 'clear' || kind === 'fog' ? 0 : .57) : clamp(input.clouds);
   const result = {
@@ -28,6 +29,7 @@ function normalize(input = {}, manual = false) {
   };
   if (hasWeights && intensity > 0) result.weights = weights;
   if (!manual && input.snowReported === true) result.snowReported = true;
+  if (lightningAlert > 0) result.lightningAlert = lightningAlert;
   return result;
 }
 

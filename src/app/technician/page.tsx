@@ -7,14 +7,12 @@ import { subscribeResources } from "@/lib/events/browser";
 import { HOTEL_ID } from "@/lib/constants";
 import PoolStatus from "@/components/desktop/PoolStatus";
 import DesktopWeatherAnimation from "@/components/desktop/DesktopWeatherAnimation";
-import HotelStill from "@/components/desktop/HotelStill";
 import WeatherUtilities from "@/components/desktop/WeatherUtilities";
 import { useWeatherManualAlertHosts } from "@/components/WeatherManualAlertProvider";
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isRecognizedChiefEngineer, profileCanUseHoursTracker } from "@/lib/server/roles";
-import { useRouter } from "next/navigation";
 import { getValidSession } from "@/lib/supabase/client";
 import { signOutDevice } from "@/lib/supabase/client";
 import { hasCapability, type CmpriClientSession } from "@/lib/auth/client-session";
@@ -59,7 +57,6 @@ function readSoundPreference() {
 
 export default function TechnicianDashboard() {
   const { t, tt, locale } = useUiLanguage();
-  const router = useRouter();
   const [orders, setOrders] = useState<AssignedWorkOrder[]>([]);
   const [newWorkQueue, setNewWorkQueue] = useState<AssignedWorkOrder[]>([]);
   const [menuSession, setMenuSession] = useState<CmpriClientSession | null>(null);
@@ -121,9 +118,7 @@ export default function TechnicianDashboard() {
   }, [playAlertTone]);
 
   async function signOut() {
-    window.dispatchEvent(new Event("cmpri-workspace-sign-out"));
-    await signOutDevice();
-    router.replace("/");
+    await signOutDevice(true);
   }
 
   const loadAssignedWork = useCallback(async () => {
@@ -293,8 +288,8 @@ export default function TechnicianDashboard() {
   }
 
   return (
-    <main className="min-h-[100svh] bg-slate-950 text-white has-[[data-cmpri-weather-wallpaper]]:isolate">
-      {menuSession ? <DesktopWeatherAnimation session={menuSession} /> : <HotelStill desktopOnly />}
+    <main data-cmpri-technician-desktop className="min-h-[100svh] bg-slate-950 text-white has-[[data-cmpri-weather-wallpaper]]:isolate">
+      {menuSession && <DesktopWeatherAnimation session={menuSession} />}
       <div ref={setWeatherWallpaperHost} className="cmpri-technician-weather-radar pointer-events-none fixed inset-0 -z-10" />
       {account && typeof window !== "undefined" && window.parent === window
         && new URLSearchParams(window.location.search).get("embedded") !== "1" && (

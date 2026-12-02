@@ -1,5 +1,7 @@
 .cmpri-desktop-root .cmpri-desktop-topbar[data-cmpri-chief-header] {
   --chief-title-toggle-size: 28px;
+  --chief-title-tab-height: 15px;
+  --chief-title-tab-text-size: 9px;
   padding-inline-end: calc(var(--chief-title-toggle-size) + 4px);
 }
 
@@ -36,6 +38,15 @@
   align-items: start;
   gap: 0 4px;
   padding-block: 0;
+  border-block-end-width: 0;
+}
+
+[data-cmpri-chief-header="collapsed"] > .cmpri-chief-title-toggle {
+  block-size: var(--chief-title-tab-height);
+}
+
+[data-cmpri-chief-header="collapsed"] > .cmpri-chief-title-toggle svg {
+  block-size: 12px;
 }
 
 [data-cmpri-chief-header="collapsed"] > .cmpri-header-shelf {
@@ -62,29 +73,44 @@
 
 .cmpri-desktop-root [data-cmpri-chief-header="collapsed"] .cmpri-header-utilities > :is(.cmpri-header-status-pill, .cmpri-header-create) {
   inline-size: auto;
-  padding-inline: 8px;
+}
+
+.cmpri-desktop-root [data-cmpri-chief-header] .cmpri-header-utilities > :is(.cmpri-header-status-pill, .cmpri-header-create) {
+  block-size: var(--chief-title-tab-height);
+  min-block-size: var(--chief-title-tab-height);
+  padding: 0 6px;
   white-space: nowrap;
+  font-size: var(--chief-title-tab-text-size) !important;
+  line-height: 13px !important;
 }
 
 @media (max-width: 700px) {
-  [data-cmpri-chief-header="collapsed"] > .cmpri-dashboard-menu-rail {
-    grid-column: 1 / -1;
+  .cmpri-desktop-root .cmpri-desktop-topbar[data-cmpri-chief-header="collapsed"] {
+    grid-template-columns: minmax(0, 1fr) auto max-content;
   }
 
   [data-cmpri-chief-header="collapsed"] > .cmpri-header-shelf > :has(> .cmpri-header-utilities) {
-    grid-row: 2;
+    grid-column: 3;
   }
 
   [data-cmpri-chief-header="collapsed"] > .cmpri-header-shelf > .cmpri-ask-mobile-launcher {
     position: static;
-    grid-area: 2 / 1;
-    justify-self: start;
-    max-inline-size: 100%;
+    grid-area: 1 / 2;
+    block-size: var(--chief-title-tab-height);
+    min-block-size: var(--chief-title-tab-height);
+    padding: 0 3px;
+    gap: 3px;
+    font-size: var(--chief-title-tab-text-size);
   }
+}
 
+@media (max-width: 430px) {
   [data-cmpri-chief-header="collapsed"] .cmpri-ask-mobile-launcher > span {
-    min-inline-size: 0;
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
     overflow: hidden;
-    text-overflow: ellipsis;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }

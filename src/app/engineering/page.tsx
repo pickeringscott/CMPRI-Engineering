@@ -13,7 +13,6 @@ import {mergeConfirmedWorkOrder,reconcileWorkOrderList,workOrderListSnapshot} fr
 import { claimWorkOrder, releaseWorkOrder } from "@/lib/open-work-orders";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
-import { useRouter } from "next/navigation";
 import { getValidSession, signOutDevice } from "@/lib/supabase/client";
 import { enforceSessionPreference } from "@/lib/auth/session-preference";
 import { hasCapability, loadCmpriSession, type CmpriClientSession } from "@/lib/auth/client-session";
@@ -51,7 +50,6 @@ import { animateWindowTelescope, captureWindowLauncher, clearWindowTelescope, cu
 import { isRecognizedChiefEngineer, profileCanReopenPool, profileCanUseHoursTracker, profileIsChiefEngineerOrSystemAdmin, roleAllows, roleKey } from "@/lib/server/roles";
 import PoolStatus from "@/components/desktop/PoolStatus";
 import DesktopWeatherAnimation from "@/components/desktop/DesktopWeatherAnimation";
-import HotelStill from "@/components/desktop/HotelStill";
 import WeatherUtilities from "@/components/desktop/WeatherUtilities";
 import ApprovedDashboardMenus from "@/components/desktop/ApprovedDashboardMenus";
 import DesktopWindow from "@/components/desktop/DesktopWindow";
@@ -154,7 +152,6 @@ function writeSoundPreference(enabled: boolean) {
 
 export default function EngineeringDashboardPage() {
   const { t, tt } = useUiLanguage();
-  const router = useRouter();
   const refreshInFlightRef = useRef(false);
   const refreshQueuedRef = useRef(false);
   const [orders, setOrders] = useState<DesktopWorkOrder[]>([]);
@@ -166,7 +163,7 @@ export default function EngineeringDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [chatgptConnected, setChatgptConnected] = useState(false);
-  const [chiefTitleCollapsed, setChiefTitleCollapsed] = useState(false);
+  const [chiefTitleCollapsed, setChiefTitleCollapsed] = useState(true);
   const [newFeedbackCount, setNewFeedbackCount] = useState(0);
   const [inbox, setInbox] = useState<WorkOrderNotification[]>([]);
   const [notificationError, setNotificationError] = useState("");
@@ -757,7 +754,6 @@ export default function EngineeringDashboardPage() {
       <main data-cmpri-modal-ignore="true" className="cmpri-desktop-root flex h-svh w-full min-w-0 flex-col overflow-hidden text-white lg:h-dvh" aria-busy="true">
         <header className="cmpri-desktop-topbar" hidden aria-hidden="true" />
         <div ref={desktopRef} className="cmpri-desktop relative isolate min-h-0 flex-1 overflow-hidden">
-          <HotelStill desktopOnly />
           <p role="status" aria-live="polite" className="cmpri-sign-in-card relative z-10 mx-auto mt-4 w-fit rounded-[22px] border p-4 text-center text-[16pt] font-semibold">{t("Loading Dashboard...")}<br />{t("Have a wonderful day!")}</p>
         </div>
       </main>
@@ -777,9 +773,7 @@ export default function EngineeringDashboardPage() {
   const displayRole = accountRoleDisplayName(session.user);
 
   async function signOut() {
-    window.dispatchEvent(new Event("cmpri-workspace-sign-out"));
-    await signOutDevice();
-    router.replace("/");
+    await signOutDevice(true);
   }
 
   function openApprovals(event: ReactMouseEvent<HTMLButtonElement>) {

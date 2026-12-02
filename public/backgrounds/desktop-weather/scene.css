@@ -1,4 +1,4 @@
-.cmpri-hotel-still,
+[data-cmpri-weather-scene] #seasonal-scene,
 [data-cmpri-desktop-weather] #seasonal-scene {
   position: fixed;
   z-index: 0;
@@ -7,13 +7,6 @@
   isolation: isolate;
   pointer-events: none;
   background: #080f20;
-}
-
-.cmpri-hotel-still > img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 #seasonal-stage {

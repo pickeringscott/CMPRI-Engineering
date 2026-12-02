@@ -87,11 +87,17 @@ class BrowserDataCache {
     this.host.dispatchEvent(new this.host.CustomEvent('cmpri-data-cache-invalidated', { detail: { topics } }));
   }
   async clear(broadcast = true) {
-    this.generation++; this.scope = undefined; this.identity = undefined; this.authorization = ''; this.validated = 0; this.authRead = undefined; this.revisionRead = undefined;
+    const generation = ++this.generation;
+    this.scope = undefined; this.identity = undefined; this.authorization = ''; this.validated = 0; this.authRead = undefined; this.revisionRead = undefined;
     try { this.host.localStorage.removeItem('cmpri:data-cache:scope'); } catch {}
     this.clearNotepad();
     if (broadcast) this.channel?.postMessage({ type: 'clear' });
-    await this.cache.clear(); this.notify(['session']);
+    await this.cache.clear();
+    if (generation === this.generation && !this.scope && !this.authRead) this.notify(['session']);
+  }
+  private isCurrentAuthorization(generation: number, authorization: string | null) {
+    return generation === this.generation && (!this.authorization || authorization === this.authorization)
+      && (!this.authRead || authorization === this.authRead.authorization);
   }
   private clearNotepad() {
     try { this.host.sessionStorage.removeItem(NOTEPAD_CACHE_KEY); } catch {}
@@ -115,21 +121,22 @@ class BrowserDataCache {
   reconcile() {
     if (!this.scope || !this.identity || !this.authorization) return Promise.resolve();
     if (this.revisionRead) return this.revisionRead;
-    const scope = this.scope, generation = this.generation, identity = this.identity;
+    const scope = this.scope, generation = this.generation, identity = this.identity, authorization = this.authorization;
     this.revisionRead = (async () => {
       try {
-        const result = await this.native(new Request(new URL('/api/resource-revisions', this.host.location.origin), { headers: { Authorization: this.authorization }, cache: 'no-store', signal: this.signal }));
-        if (generation !== this.generation) return;
+        const result = await this.native(new Request(new URL('/api/resource-revisions', this.host.location.origin), { headers: { Authorization: authorization }, cache: 'no-store', signal: this.signal }));
+        if (!this.isCurrentAuthorization(generation, authorization)) return;
         if (result.status === 401 || result.status === 403) { await this.clear(); return; }
         const payload = await result.json();
+        if (!this.isCurrentAuthorization(generation, authorization)) return;
         if (!result.ok || payload.userId !== identity.user.id || payload.hotelId !== identity.hotelId || !payload.versions) throw Error('Revision check unavailable');
         const vector = Object.fromEntries(Object.entries(payload.versions).filter(([, n]) => typeof n === 'number' && Number.isFinite(n))) as Record<string, number>;
         const changed = await this.cache.reconcile(scope, vector);
         if (changed.includes('session')) this.validated = 0;
-        if (changed.length) this.notify(changed);
+        if (changed.length && this.isCurrentAuthorization(generation, authorization)) this.notify(changed);
       } catch {
         // Never trust durable records across a reconnect when freshness cannot be verified.
-        if (generation === this.generation) await this.cache.invalidate(scope);
+        if (this.isCurrentAuthorization(generation, authorization)) await this.cache.invalidate(scope);
       }
     })().finally(() => { if (generation === this.generation) this.revisionRead = undefined; });
     return this.revisionRead;
@@ -137,17 +144,25 @@ class BrowserDataCache {
   private async session(request: Request): Promise<Response> {
     const authorization = request.headers.get('authorization') || '';
     if (this.authRead?.authorization === authorization) return (await this.authRead.promise).clone();
-    const generation = this.generation;
+    let generation = this.generation;
+    const isCurrent = () => generation === this.generation && this.authRead?.authorization === authorization;
     const promise = (async () => {
       const response = await this.native(request);
-      if (generation !== this.generation) return sessionChanged();
+      if (!isCurrent()) return sessionChanged();
       if (response.status === 401 || response.status === 403) { await this.clear(); return response; }
       if (response.ok) {
         const session: Session = await response.clone().json();
+        if (!isCurrent()) return sessionChanged();
         if (session.user?.id && session.hotelId && Array.isArray(session.capabilities)) {
           const scope = permissionKey(session);
           let previous; try { previous = this.host.localStorage.getItem('cmpri:data-cache:scope'); } catch {}
-          if ((this.scope && this.scope !== scope) || (previous && previous !== scope)) { this.generation++; this.clearNotepad(); await this.cache.clear(); }
+          if ((this.scope && this.scope !== scope) || (previous && previous !== scope)) {
+            generation = ++this.generation;
+            this.revisionRead = undefined;
+            this.clearNotepad();
+            await this.cache.clear();
+            if (!isCurrent()) return sessionChanged();
+          }
           const changed = this.scope !== scope;
           this.scope = scope; this.identity = session; this.authorization = authorization; this.validated = Date.now();
           try { this.host.localStorage.setItem('cmpri:data-cache:scope', scope); } catch {}
@@ -162,16 +177,20 @@ class BrowserDataCache {
     const url = new URL(request.url);
     if (url.origin !== this.host.location.origin || !url.pathname.startsWith('/api/')) return this.native(request);
     if (url.pathname === '/api/session' && request.method === 'GET') return withAbort(this.session(new Request(request, { signal: this.signal })), request.signal);
+    const authorization = request.headers.get('authorization');
     if (request.method !== 'GET') {
+      const generation = this.generation;
       const response = await this.native(request);
+      if (request.signal.aborted || !this.isCurrentAuthorization(generation, authorization)) return response;
       if (response.status === 401 || response.status === 403) await this.clear();
       else if (response.ok && ['POST','PUT','PATCH','DELETE'].includes(request.method)) await this.invalidate(mutationTopics(url.pathname, request.method));
       return response;
     }
-    const policy = dataCachePolicy(url.pathname, url.searchParams), authorization = request.headers.get('authorization');
+    const policy = dataCachePolicy(url.pathname, url.searchParams);
     if (!policy || !authorization || [...url.searchParams.keys()].some(key => /^(access_token|refresh_token|token|password|secret|signature|api_key)$/i.test(key))) {
+      const generation = this.generation;
       const response = await this.native(request);
-      if (response.status === 401 || response.status === 403) await this.clear();
+      if ((response.status === 401 || response.status === 403) && !request.signal.aborted && this.isCurrentAuthorization(generation, authorization)) await this.clear();
       return response;
     }
     if (!this.scope || authorization !== this.authorization || Date.now() - this.validated >= 60_000) {
@@ -179,6 +198,7 @@ class BrowserDataCache {
       if (!result.ok) return result;
     }
     await this.revisionRead;
+    if (authorization !== this.authorization) return sessionChanged();
     if (!this.scope) return this.native(request);
     const scope = this.scope, generation = this.generation;
     url.searchParams.sort();
@@ -187,10 +207,10 @@ class BrowserDataCache {
     const scopedPolicy = { ...policy, topics: [...policy.topics, 'session'] };
     const result = await withAbort(this.cache.read(scope, key, scopedPolicy, async () => {
       const response = await this.native(new Request(request, { signal: this.signal }));
-      if (response.status === 401 || response.status === 403) await this.clear();
+      if ((response.status === 401 || response.status === 403) && this.isCurrentAuthorization(generation, authorization)) await this.clear();
       return response;
     }, force), request.signal);
-    if (generation !== this.generation || scope !== this.scope) return sessionChanged();
+    if (!this.isCurrentAuthorization(generation, authorization) || scope !== this.scope) return sessionChanged();
     return result;
   }
 }

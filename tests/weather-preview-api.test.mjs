@@ -119,6 +119,28 @@ test('dashboard does not show stale observation, stale outlook, or missing value
   }
 });
 
+test('dashboard adds real current-hour precipitation amounts without a new forecast request',async()=>{
+  const asOf='2026-11-23T14:30:00Z';
+  const start='2026-11-23T14:00:00Z';
+  const end='2026-11-23T15:00:00Z';
+  const {get,calls}=fixture({now:asOf,sources:payloads({
+    '/stations/KCMI/observations/latest':{properties:{timestamp:asOf,textDescription:'Rain and Snow'}},
+    '/gridpoints/ILX/95,71/forecast/hourly':{properties:{updateTime:asOf,periods:[{
+      startTime:start,endTime:end,probabilityOfPrecipitation:{value:100,unitCode:'wmoUnit:percent'},
+      rainfallAmount:{value:2,unitCode:'wmoUnit:mm'},
+    }]}},
+    '/gridpoints/ILX/95,71':{properties:{updateTime:asOf,
+      quantitativePrecipitation:{uom:'wmoUnit:mm',values:[{validTime:start+'/PT6H',value:23}]},
+      snowfallAmount:{uom:'wmoUnit:cm',values:[{validTime:start+'/PT1H',value:1}]},
+    }},
+  })});
+  const body=await(await get('dashboard')).json();
+  assert.equal(calls.length,4);
+  assert.deepEqual(body.hourlyPrecipitation,{rain:{value:2,unitCode:'mm'},snow:{value:1,unitCode:'cm'}});
+  assert.equal(body.dashboard.precipitation,100);
+  assert.equal(body.resources.observation.data.properties.textDescription,'Rain and Snow');
+});
+
 test('dashboard selects the new Central day when an upstream read crosses midnight', async () => {
   let asOf = '2026-11-24T05:59:58Z';
   class Clock extends Date {

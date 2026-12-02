@@ -13,6 +13,63 @@ const baseline = Date.parse('2026-12-02T12:00:00Z');
 const observationSource = 'https://api.weather.gov/stations/KCMI/observations/latest';
 const alertSource = 'https://api.weather.gov/alerts/active?point=40.138080,-88.251416';
 
+test('reported cloud percentage and rate take priority over broader descriptions and forecast amounts', () => {
+  const base={textDescription:'Heavy Rain',cloudCoverPercent:37,cloudLayers:[{amount:'OVC'}]};
+  const forecast={precipitation:{value:9,unitCode:'wmoUnit:mm'}};
+  const measured=observationParser.normalizeObservation({...base,precipitationRate:{value:1.2,unitCode:'wmoUnit:mm_h-1'},
+    precipitationLastHour:{value:13,unitCode:'wmoUnit:mm'}},forecast);
+  assert.equal(measured.clouds,.37);
+  assert.equal(measured.rateMmHour,1.2);
+  assert.equal(measured.estimated,false);
+  const radar=observationParser.normalizeObservation({...base,radarPrecipitationRate:{value:2.2,unitCode:'wmoUnit:mm_h-1'}},forecast);
+  assert.equal(radar.rateBasis,'radar-derived rate');
+  assert.equal(radar.estimated,false);
+  const hourly=observationParser.normalizeObservation({...base,precipitationLastHour:{value:3,unitCode:'wmoUnit:mm'}},forecast);
+  assert.equal(hourly.rateBasis,'measured one-hour amount');
+  assert.equal(hourly.estimated,false);
+  const estimate=observationParser.normalizeObservation(base,forecast);
+  assert.equal(estimate.rateBasis,'hourly forecast amount');
+  assert.equal(estimate.estimated,true);
+  assert.equal(observationParser.normalizeObservation({textDescription:'Light Snow'}).estimated,true);
+  assert.equal(observationParser.normalizeObservation({textDescription:'Clear'},forecast).intensity,0);
+});
+
+test('surface visibility only adds fog when reported and boosts visibility-limiting rain and snow', () => {
+  const visibility = miles => ({value:miles,unitCode:'wmoUnit:mi'});
+  const reported = miles => observationParser.normalizeObservation({textDescription:'Fog',surfaceVisibility:visibility(miles)});
+  assert.equal(reported(1.5).fog,0);
+  assert.equal(reported(1).fog,0);
+  assert.equal(reported(.5).fog,.5);
+  assert.equal(reported(0).fog,1);
+  assert.equal(observationParser.normalizeObservation({textDescription:'Fog'}).fog,0);
+  assert.equal(observationParser.normalizeObservation({textDescription:'Mist',visibility:visibility(.5)}).fog,0);
+  for (const type of ['Rain','Snow']) {
+    const fair = observationParser.normalizeObservation({textDescription:'Light '+type,visibility:visibility(10)});
+    const wet = observationParser.normalizeObservation({textDescription:'Light '+type,visibility:visibility(.5)});
+    const fog = observationParser.normalizeObservation({textDescription:'Light '+type+' and Fog',visibility:visibility(.5)});
+    assert.equal(wet.fog,0);
+    assert.ok(wet.intensity>fair.intensity);
+    assert.equal(fog.intensity,fair.intensity);
+    assert.equal(fog.fog,.5);
+  }
+});
+
+test('observed lightning is occasional and only verified effective local alert text promotes its frequency', () => {
+  assert.equal(observationParser.normalizeObservation({textDescription:'Thunderstorm'}).lightning,.32);
+  assert.equal(observationParser.normalizeObservation({textDescription:'Some lightning'}).lightning,.32);
+  const start = baseline + minute;
+  const event = alert('Special Weather Statement', start+minute);
+  event.properties.description = 'Storms are producing frequent lightning locally.';
+  assert.equal(observationParser.normalizeAlerts([event],alertSource,start).lightning,.8);
+  assert.equal(observationParser.normalizeAlerts([event],alertSource,start+minute).lightning,0);
+  assert.equal(observationParser.normalizeAlerts([{...event,properties:{...event.properties,status:'Test'}}],alertSource,start).lightning,0);
+  const outside = { type:'Polygon',coordinates:[[[-91,40],[-90,40],[-90,41],[-91,41],[-91,40]]] };
+  assert.equal(observationParser.normalizeAlerts([{...event,geometry:outside}],alertSource,start).lightning,0);
+  assert.equal(observationParser.normalizeAlerts([event],alertSource.replace('40.138080','42'),start).lightning,0);
+  assert.equal(observationParser.normalizeAlerts([{...event,properties:{...event.properties,description:'No frequent lightning is expected.'}}],alertSource,start).lightning,0);
+  assert.equal(observationParser.normalizeAlerts([{...event,properties:{...event.properties,description:'Thunderstorms are possible.'}}],alertSource,start).lightning,0);
+});
+
 function observation(now, weather = {}) {
   const stamp = new Date(now).toISOString();
   return { checkedAt: stamp, resources: { observation: { status: 'live', source: observationSource, sourceTimestamp: stamp,

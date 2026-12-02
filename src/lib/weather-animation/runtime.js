@@ -9,25 +9,29 @@ import { mountRoofLights } from './lights.js';
 import { receiveWeatherResources } from './live-resources.js';
 
 /**
- * @param {HTMLElement} root
- * @param {{
+ * @typedef {{
  *   userId?: string,
  *   hotelId?: string,
  *   canEdit?: boolean,
  *   enableTesting?: boolean,
  *   createControls?: typeof import('./controls.js').createWeatherControls,
  *   getWidgetCanvas?: () => HTMLCanvasElement | null,
- *   subscribeWeather: typeof import('../weather/live-weather-store').subscribeLiveWeather,
- *   subscribePublishedWeather?: typeof import('../weather/live-weather-store').subscribePublishedWeather,
- *   onOfficialAlert?: (event: string) => void,
  *   publishWeather?: typeof import('../weather/weather-publication-client').publishWeatherOverride,
  *   removeWeather?: typeof import('../weather/weather-publication-client').removeWeatherOverride,
+ * }} DesktopOptions
+ */
+
+/**
+ * @param {HTMLElement} root
+ * @param {DesktopOptions & {
+ *   subscribeWeather: typeof import('../weather/live-weather-store').subscribeLiveWeather,
+ *   subscribePublishedWeather?: typeof import('../weather/live-weather-store').subscribePublishedWeather,
+ *   subscribeWeatherPause?: (listener: (paused: boolean) => void) => () => void,
+ *   onOfficialAlert?: (event: string) => void,
  * }} options
- * @returns {() => void}
  */
 export function mountDesktopWeather(root, {
-  hotelId, canEdit = false, enableTesting = false, getWidgetCanvas, subscribeWeather, createControls,
-  subscribePublishedWeather, publishWeather, removeWeather, onOfficialAlert,
+  subscribeWeather, subscribePublishedWeather, subscribeWeatherPause, onOfficialAlert, ...initialDesktopOptions
 }) {
   const width = 1920;
   const height = 1080;
@@ -44,19 +48,11 @@ export function mountDesktopWeather(root, {
   const scene = element('seasonal-scene');
   const listeners = new AbortController();
   const photo = element('seasonal-photo');
-  const estimated = element('seasonal-estimated');
-  const status = element('seasonal-status');
-  const icons = element('seasonal-weather-icons');
-  const playback = element('seasonal-weather-playback');
+  const publicEstimate = element('cmpri-public-weather-estimate');
   scene.removeAttribute('data-weather-ready');
   scene.removeAttribute('data-lights-ready');
   scene.classList.remove('stopped','weather-paused');
   scene.classList.add('all-on');
-  if (playback) {
-    playback.classList.remove('is-paused');
-    playback.setAttribute('aria-label','Pause weather');
-    playback.title = 'Pause weather';
-  }
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const astronomy = new AstronomicalSky();
   const effects = new WeatherEffects();
@@ -68,11 +64,14 @@ export function mountDesktopWeather(root, {
   let lastReportedDepthAt = null;
   let haveObservation = false;
   let statusState;
+  let desktop = null;
+  let detachDesktop = null;
   let controls = null;
   let draft = null;
   let expiresTimer = 0;
   let published = null;
   let publishedTrack = null;
+  let removingTrack = null;
   let liveTrack = loadLiveCover();
   let advancedAt = Date.now();
   let coverTimer = 0;
@@ -96,6 +95,7 @@ export function mountDesktopWeather(root, {
   let active = true;
   let disposed = false;
   let playing = true;
+  let weatherOnlyPaused = false;
   let elapsed = 0;
   let initialFrame = true;
   let photoDecoded = false;
@@ -118,6 +118,7 @@ export function mountDesktopWeather(root, {
   }
 
   function loadLiveCover() {
+    const {hotelId} = initialDesktopOptions;
     const saved = readLocal(surfaceKey) ?? (hotelId ? readLocal(`cmpri:desktop-weather:surface:v1:${hotelId}`) : null);
     const now = Date.now();
     if (!Number.isFinite(saved?.at) || saved.at > now || now - saved.at > 7*86400_000) return createTrack();
@@ -142,6 +143,7 @@ export function mountDesktopWeather(root, {
     updateTrack(liveTrack,live,seconds);
     if (publishedTrack && published) updateTrack(publishedTrack,published.weather,seconds);
     if (draft) updateTrack(draft.track,draft.weather,seconds);
+    if (removingTrack) updateTrack(removingTrack,live,seconds);
   }
 
   function layout() {
@@ -167,13 +169,20 @@ export function mountDesktopWeather(root, {
   }
 
   function activeTrack() {
-    return draft?.track || publishedTrack || liveTrack;
+    return removingTrack || draft?.track || publishedTrack || liveTrack;
   }
 
   function activeWeather() {
-    const selected = draft?.weather || published?.weather || live;
-    if (!live.tornado || selected === live) return selected;
-    return {...selected, tornado:true, clouds:Math.max(selected.clouds,.94)};
+    const selected = removingTrack ? live : draft?.weather || published?.weather || live;
+    const lightningAlert = live.lightningAlert || 0;
+    if (!live.tornado && !lightningAlert) return selected;
+    return {
+      ...selected,
+      tornado:selected.tornado || live.tornado,
+      clouds:live.tornado ? Math.max(selected.clouds,.94) : selected.clouds,
+      lightning:Math.max(selected.lightning,lightningAlert),
+      lightningAlert,
+    };
   }
 
   function baseWeather() {
@@ -197,7 +206,8 @@ export function mountDesktopWeather(root, {
   }
 
   function releaseVisibleSnow() {
-    if ((draft || published) && !initialFrame && releaseSnow(liveTrack,live,visual.snow)) {
+    const snow = removingTrack?.snow ?? visual.snow;
+    if ((draft || published) && !initialFrame && releaseSnow(liveTrack,live,snow)) {
       persistLiveCover();
     }
   }
@@ -211,12 +221,15 @@ export function mountDesktopWeather(root, {
   }
 
   function updateEstimate() {
+    const estimated = desktop?.estimated || publicEstimate;
+    if (publicEstimate && publicEstimate !== estimated) publicEstimate.hidden = true;
     if (!estimated) return;
     const base = activeWeather();
     estimated.hidden = !(base.estimated && base.intensity > .006);
   }
 
   function updateStatus() {
+    const status = desktop?.status;
     const sourceState = statusState?.observation?.state;
     let message = 'Following live Champaign conditions.';
     if (sourceState === 'stale' || sourceState === 'unavailable') {
@@ -224,8 +237,10 @@ export function mountDesktopWeather(root, {
     } else if (!haveObservation) {
       message = 'Waiting for live Champaign conditions.';
     }
-    if (draft) message = 'Showing a desktop weather draft.';
-    else if (published) message = 'Showing the published desktop weather override.';
+    if (!removingTrack) {
+      if (draft) message = 'Showing a desktop weather draft.';
+      else if (published) message = 'Showing the published desktop weather override.';
+    }
     if (status && status.textContent !== message) status.textContent = message;
     updateEstimate();
     wakeWeather();
@@ -260,7 +275,7 @@ export function mountDesktopWeather(root, {
   }
 
   function onDraftChange(changes) {
-    if (!canEdit) return;
+    if (!desktop?.canEdit) return;
     advanceTracks();
     if (!changes) {
       draft = null;
@@ -285,7 +300,8 @@ export function mountDesktopWeather(root, {
 
   async function onPublish(changes, expiresAt) {
     const setAt = Date.now();
-    if (!canEdit || !publishWeather || !Number.isFinite(expiresAt) || expiresAt-setAt < 60_000 || expiresAt-setAt > 24*60*60_000) return false;
+    const editor = desktop;
+    if (!editor?.canEdit || !editor.publishWeather || !Number.isFinite(expiresAt) || expiresAt-setAt < 60_000 || expiresAt-setAt > 24*60*60_000) return false;
     advanceTracks(setAt);
     let weather = draft?.weather || editWeather(baseWeather(),changes);
     if (!published && live.tornado && !('tornado' in changes)) {
@@ -295,36 +311,37 @@ export function mountDesktopWeather(root, {
       weather, setAt, expiresAt, surfaceStart:activeTrack(),
     }, setAt);
     if (!record) return false;
-    const confirmed = await publishWeather(record);
-    if (!disposed && !subscribePublishedWeather) applyPublication(confirmed);
+    const confirmed = await editor.publishWeather(record);
+    if (!disposed && desktop === editor && !subscribePublishedWeather) applyPublication(confirmed);
     return true;
   }
 
   async function onRemove() {
-    if (!canEdit || !removeWeather) return false;
-    await removeWeather();
-    if (!disposed) {
-      if (!subscribePublishedWeather) applyPublication(null);
-      resetControls();
+    const editor = desktop;
+    if (!editor?.canEdit || !editor.removeWeather || removingTrack) return false;
+    advanceTracks();
+    const preview = createTrack(liveTrack.snow,liveTrack.ice,liveTrack.snowGoal);
+    removingTrack = preview;
+    // Preview the current live conditions while the server confirms removal.
+    // Retain the actual publication and draft so a failed request can restore both.
+    if (!initialFrame && (published || draft)) releaseSnow(preview,live,visual.snow);
+    updateStatus();
+    try {
+      await editor.removeWeather();
+      if (!disposed && desktop === editor) {
+        if (!subscribePublishedWeather) applyPublication(null);
+        if (!published && draft) {
+          releaseVisibleSnow();
+          resetControls();
+        }
+      }
+      return true;
+    } finally {
+      if (removingTrack === preview) {
+        removingTrack = null;
+        if (!disposed) updateStatus();
+      }
     }
-    return true;
-  }
-
-  if (canEdit && icons && createControls) {
-    controls = createControls({
-      mount:root, iconMount:icons, enableTesting, getCurrent:currentControls,
-      onDraftChange, onPublish, onRemove,
-      onTestChange:next => {
-        if (!canEdit) return;
-        tests = {
-          sunPosition:next.sunPosition == null ? null : clamp(next.sunPosition),
-          moonPosition:next.moonPosition == null ? null : clamp(next.moonPosition),
-          moonPhase:next.moonPhase == null ? null : clamp(next.moonPhase),
-        };
-        updateEstimate();
-        wakeWeather();
-      },
-    });
   }
 
   function applyPublication(record) {
@@ -376,13 +393,17 @@ export function mountDesktopWeather(root, {
   }
 
   let paintedQuality = -1;
-  function canDraw() {
+  function canPresent() {
     return active && !disposed && playing && photoDecoded && !document.hidden;
   }
 
-  function presentWidget(timestamp) {
-    if (!canDraw() || !scene.hasAttribute('data-weather-ready') || timestamp === lastWidgetFrame) return;
-    const target = getWidgetCanvas?.();
+  function canDraw() {
+    return canPresent() && !weatherOnlyPaused;
+  }
+
+  function presentWidget(timestamp, delta, daylight, rearMoving, frontMoving) {
+    if (timestamp === lastWidgetFrame) return;
+    const target = desktop?.getWidgetCanvas?.();
     if (!target) return;
     const context = target.getContext('2d');
     if (!context) return;
@@ -390,27 +411,21 @@ export function mountDesktopWeather(root, {
     const scale = Math.max(target.width/width,target.height/height);
     const left = (target.width-width*scale)/2;
     const top = (target.height-height*scale)/2;
-    context.save();
-    context.fillStyle = '#080f20';
-    context.fillRect(0,0,target.width,target.height);
-    context.drawImage(sky.canvas,left,top,width*scale,skyHeight*scale);
-    context.drawImage(rear.canvas,left,top,width*scale,skyHeight*scale);
-    if (lastPhotoLight !== 1) context.filter = `brightness(${lastPhotoLight})`;
-    context.drawImage(photo,left,top,width*scale,height*scale);
-    context.drawImage(surfaces.canvas,left,top,width*scale,height*scale);
-    context.filter = 'none';
-    const lamps = element('seasonal-light-render');
-    if (lamps && scene.hasAttribute('data-lights-ready')) {
-      context.drawImage(lamps,left+parseFloat(lamps.style.left)*scale,top+parseFloat(lamps.style.top)*scale,
-        lamps.width*scale,lamps.height*scale);
+    context.clearRect(0,0,target.width,target.height);
+    if (visual.clouds > .003) {
+      context.save();
+      context.setTransform(scale,0,0,scale,left,top);
+      effects.drawCloudCover(context,visual.clouds,elapsed,daylight);
+      context.restore();
     }
-    context.drawImage(front.canvas,left,top,width*scale,height*scale);
-    context.restore();
-    target.setAttribute('data-weather-mirror-ready','');
+    if (rearMoving) context.drawImage(rear.canvas,left,top,width*scale,skyHeight*scale);
+    if (frontMoving) context.drawImage(front.canvas,left,top,width*scale,height*scale);
+    target.setAttribute('data-weather-effects-ready','');
+    target.dispatchEvent(new CustomEvent('cmpri-widget-frame',{detail:{timestamp,delta}}));
   }
 
   function scheduleFrame() {
-    if (canDraw() && frame === null) frame = requestAnimationFrame(tick);
+    if (canPresent() && (canDraw() || !stopLights) && frame === null) frame = requestAnimationFrame(tick);
   }
 
   function wakeWeather() {
@@ -428,23 +443,25 @@ export function mountDesktopWeather(root, {
         advanceTracks();
         persistLiveCover();
       },15_000);
-      scheduleFrame();
     } else {
       stopDrawing();
       clearInterval(coverTimer);
       coverTimer = 0;
     }
+    scheduleFrame();
   }
 
   function tick(timestamp) {
     frame = null;
-    if (!canDraw()) return;
+    if (!canPresent()) return;
     // Give the decoded still a paint opportunity before revealing any animation.
     if (!photoPresented) {
       photoPresented = true;
       scheduleFrame();
       return;
     }
+    stopLights ??= mountRoofLights(scene,stage,listeners.signal);
+    if (!canDraw()) return;
     const firstFrame = initialFrame;
     if (firstFrame) {
       for (const context of [sky,rear,surfaces,front]) {
@@ -481,9 +498,10 @@ export function mountDesktopWeather(root, {
     visual.ice = ease(visual.ice,cover.ice,surfaceSeconds,1.5);
 
     elapsed += dt*(motion.matches ? .48 : 1);
+    const skyTests = removingTrack ? testDefaults : tests;
     const astro = astronomy.draw(sky,{
       now:new Date(), clouds:visual.clouds,
-      sunPosition:tests.sunPosition, moonPosition:tests.moonPosition, moonPhase:tests.moonPhase,
+      sunPosition:skyTests.sunPosition, moonPosition:skyTests.moonPosition, moonPhase:skyTests.moonPhase,
     },elapsed);
     const daylight = astro?.daylight ?? 0;
     effects.drawCloudCover(sky,visual.clouds,elapsed,daylight);
@@ -493,15 +511,18 @@ export function mountDesktopWeather(root, {
       lastPhotoLight = photoLight;
     }
     const lightning = visual.lightning*(motion.matches ? .35 : 1);
-    const rearMoving = base.tornado || base.kind === 'thunderstorm' || lightning >= .004;
+    const rearMoving = base.tornado || lightning >= .004;
     const frontMoving = (base.tornado && base.boards) || visual.fog > .001 || base.intensity > .001 ||
       Object.values(effects.current).some(value => value > .001);
     if (rearMoving || rearWasDrawn) rear.clearRect(0,0,width,skyHeight);
     if (frontMoving || frontWasDrawn) front.clearRect(0,0,width,height);
+    // The widget advances from this clock and consumes the transparent effect
+    // layers. Roof planks belong only to the hotel scene.
+    const paintWidget = () => presentWidget(timestamp,Math.min(.4,interval/1000),daylight,rearMoving,frontMoving);
     if (!effects.initialized || rearMoving || rearWasDrawn || frontMoving || frontWasDrawn) {
       effects.draw(rear,front,{
         ...base, fog:visual.fog, lightning, skyLight:daylight, reducedMotion:motion.matches,
-      },dt,elapsed,qualitySteps[qualityIndex]);
+      },dt,elapsed,qualitySteps[qualityIndex],base.tornado && (base.boards || effects.boards.length) ? paintWidget : undefined);
     }
     rearWasDrawn = rearMoving;
     frontWasDrawn = frontMoving;
@@ -513,11 +534,8 @@ export function mountDesktopWeather(root, {
       if (signature !== '0,0') drawSurfaces(surfaces,visual.snow,visual.ice);
       surfaceSignature = signature;
     }
-    if (firstFrame) {
-      scene.setAttribute('data-weather-ready','');
-      stopLights = mountRoofLights(scene,stage,listeners.signal,presentWidget);
-    }
-    presentWidget(timestamp);
+    if (firstFrame) scene.setAttribute('data-weather-ready','');
+    paintWidget();
     const cloudsMoving = visual.clouds > .003 || base.clouds > .003;
     const settling = Math.abs(visual.snow-cover.snow) > .002 || Math.abs(visual.ice-cover.ice) > .002;
     const quiet = !rearMoving && !frontMoving && !cloudsMoving && !settling;
@@ -549,17 +567,76 @@ export function mountDesktopWeather(root, {
     fastFrames = 0;
   }
 
-  playback?.addEventListener('click', () => {
-    advanceTracks();
-    playing = !playing;
-    playback.classList.toggle('is-paused',!playing);
-    scene.classList.toggle('weather-paused',!playing);
+  function updatePlaybackButton() {
+    const playback = desktop?.playback;
+    if (!playback) return;
     const label = playing ? 'Pause weather' : 'Play weather';
+    playback.classList.toggle('is-paused',!playing);
     playback.setAttribute('aria-label',label);
     playback.title = label;
+  }
+
+  function setPlaying(next) {
+    if (playing === next) return;
+    advanceTracks();
+    playing = next;
+    scene.classList.toggle('weather-paused',!playing);
+    updatePlaybackButton();
     if (!playing) persistLiveCover();
     updateDrawing();
-  }, {signal:listeners.signal});
+  }
+
+  /** @param {HTMLElement} desktopRoot @param {DesktopOptions} options */
+  function attachDesktop(desktopRoot, {canEdit = false, enableTesting = false, createControls,
+    publishWeather, removeWeather, getWidgetCanvas}) {
+    detachDesktop?.();
+    if (disposed) return () => {};
+    const find = id => desktopRoot.querySelector('#'+id);
+    const attachment = {
+      canEdit, publishWeather, removeWeather, getWidgetCanvas,
+      playback:find('seasonal-weather-playback'),
+      status:find('seasonal-status'), estimated:find('seasonal-estimated'),
+    };
+    desktop = attachment;
+    const attachmentListeners = new AbortController();
+    const detach = () => {
+      if (desktop !== attachment) return;
+      attachmentListeners.abort();
+      if (attachment.estimated) attachment.estimated.hidden = true;
+      desktop = null;
+      controls?.destroy();
+      controls = null;
+      detachDesktop = null;
+      removingTrack = null;
+      resetControls();
+      setPlaying(true);
+    };
+    detachDesktop = detach;
+    attachment.playback?.addEventListener('click',() => setPlaying(!playing),{signal:attachmentListeners.signal});
+    const icons = find('seasonal-weather-icons');
+    if (canEdit && icons && createControls) {
+      controls = createControls({
+        mount:desktopRoot, iconMount:icons, enableTesting, getCurrent:currentControls,
+        onDraftChange:changes => {
+          if (desktop === attachment) onDraftChange(changes);
+        },
+        onPublish:(changes,expiresAt) => desktop === attachment && onPublish(changes,expiresAt),
+        onRemove:() => desktop === attachment && onRemove(),
+        onTestChange:next => {
+          if (desktop !== attachment) return;
+          tests = {
+            sunPosition:next.sunPosition == null ? null : clamp(next.sunPosition),
+            moonPosition:next.moonPosition == null ? null : clamp(next.moonPosition),
+            moonPhase:next.moonPhase == null ? null : clamp(next.moonPhase),
+          };
+          wakeWeather();
+        },
+      });
+    }
+    updatePlaybackButton();
+    updateStatus();
+    return detach;
+  }
 
   function expiryAfterHidden() {
     if (published?.expiresAt <= Date.now()) expire();
@@ -568,6 +645,12 @@ export function mountDesktopWeather(root, {
 
   const stopFeed = receiveWeatherResources(subscribeWeather, onFeedWeather, onFeedStatus);
   const stopPublication = subscribePublishedWeather?.(applyPublication);
+  const stopWeatherPause = subscribeWeatherPause?.(paused => {
+    if (disposed || paused === weatherOnlyPaused) return;
+    advanceTracks();
+    weatherOnlyPaused = paused;
+    updateDrawing();
+  });
   expiryAfterHidden();
   updateStatus();
   updateDrawing();
@@ -600,8 +683,13 @@ export function mountDesktopWeather(root, {
   }, {signal:listeners.signal});
   motion.addEventListener('change',wakeWeather,{signal:listeners.signal});
 
-  return () => {
+  if (root.querySelector('#seasonal-weather-icons, #seasonal-weather-playback') || initialDesktopOptions.getWidgetCanvas) {
+    attachDesktop(root,initialDesktopOptions);
+  }
+
+  const dispose = () => {
     disposed = true;
+    detachDesktop?.();
     advanceTracks();
     persistLiveCover();
     updateDrawing();
@@ -610,7 +698,8 @@ export function mountDesktopWeather(root, {
     resize.disconnect();
     stopFeed();
     stopPublication?.();
+    stopWeatherPause?.();
     stopLights?.();
-    controls?.destroy();
   };
+  return Object.assign(dispose,{attachDesktop});
 }
