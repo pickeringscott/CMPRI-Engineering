@@ -902,6 +902,43 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
     return Math.atan2(-alongAltitude, alongAzimuth);
   }
 
+  // The supplied guide marks the common center of the two discs in
+  // 1920×1080 scene coordinates. The first point blends from the upper path.
+  const markedDescent = [
+    [1180,80.7], [1457.5,187.8], [1547.4,234], [1636.4,280.2],
+    [1717.3,336.4], [1777.3,396.6], [1853.2,483.9], [1909.2,555.2],
+  ];
+  const descentSlopes = markedDescent.map(([x,y],index) => {
+    if (index === 0) return 0;
+    const [leftX,leftY] = markedDescent[index-1];
+    const leftSpan = x-leftX;
+    const leftSlope = (y-leftY)/leftSpan;
+    const right = markedDescent[index+1];
+    if (!right) return leftSlope;
+    const rightSpan = right[0]-x;
+    const rightSlope = (right[1]-y)/rightSpan;
+    const a = 2*rightSpan+leftSpan;
+    const b = rightSpan+2*leftSpan;
+    return (a+b)/(a/leftSlope+b/rightSlope);
+  });
+
+  function descentCenter(x) {
+    const next = markedDescent.findIndex(([at]) => at > x);
+    if (next === 0) return markedDescent[0][1];
+    if (next === -1) {
+      const [lastX,lastY] = markedDescent.at(-1);
+      return lastY+(x-lastX)*descentSlopes.at(-1);
+    }
+    const [leftX,leftY] = markedDescent[next-1];
+    const [rightX,rightY] = markedDescent[next];
+    const span = rightX-leftX;
+    const t = (x-leftX)/span;
+    const t2 = t*t;
+    const t3 = t2*t;
+    return (2*t3-3*t2+1)*leftY+(t3-2*t2+t)*span*descentSlopes[next-1]+
+      (-2*t3+3*t2)*rightY+(t3-t2)*span*descentSlopes[next];
+  }
+
   class AstronomicalSky {
     constructor({width = 1920, height = 1080} = {}) {
       this.width = width;
@@ -1081,11 +1118,12 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       const altitude = manual ? position.apparentRise+arc*(position.highest-position.apparentRise) : position.altitude;
       const aboveHorizon = timed && !manual ? fraction >= 0 && fraction <= 1 :
         altitude >= position.apparentRise-1e-5 && fraction >= -.012 && fraction <= 1.012;
-      const path = this.skyPath(nominalRadius);
+      const path = this.skyPath(28*this.scale);
       if (!path) return {...position,altitude,fraction,x:this.width/2,y:this.viewport.top,visible:false,opacity:0};
 
       const {left,top,right,bottom} = this.viewport;
       const {radius,center} = path;
+      const drawRadius = radius*nominalRadius/(28*this.scale);
       const guard = Math.ceil(radius+3*this.scale);
       const minY = top+guard;
       const maxY = bottom-guard;
@@ -1112,7 +1150,6 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
 
       const skyline = column => this.horizon?.[clamp(Math.round(column),0,this.width-1)] ?? this.height*.25;
       const dipEnd = clamp(this.width*(1717/1920),sign+(last-sign)*.48,sign+(last-sign)*.76);
-      const upper = progress >= climb && progress <= descent;
       const crown = this.height*.074+15*this.scale*((x-center)/(this.width*.5))**2;
       const ceiling = path.limits[Math.round(x)];
       const level = clamp(crown,minY,ceiling >= minY ? Math.min(maxY,ceiling) : maxY);
@@ -1125,7 +1162,15 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       const dipY = clamp(reappears ? this.height*(440/1080) : skyline(dipEnd)+radius+7*this.scale,minY,maxY);
       const rise = smooth(0,climb,progress);
       const fall = smooth(sign,dipEnd,x);
-      const y = startY+(level-startY)*rise+(dipY-level)*fall;
+      let y = startY+(level-startY)*rise+(dipY-level)*fall;
+      const [joinX,joinY] = markedDescent[0];
+      const rightY = markedDescent.at(-1)[1];
+      if (right > markedDescent[1][0]*this.scale && x >= joinX*this.scale) {
+        const openingY = clamp(joinY*this.scale,minY,maxY);
+        const exitY = clamp(rightY*this.scale,minY,maxY);
+        const progressY = (descentCenter(x/this.scale)-joinY)/(rightY-joinY);
+        y = clamp(openingY+(exitY-openingY)*progressY,minY,maxY);
+      }
 
       const fadeEndStart = reappears ? clamp(opening+radius+15*this.scale,dipEnd,last-1) :
         dipEnd+(last-dipEnd)*.20;
@@ -1133,45 +1178,7 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
       const opacity = centered && buriedY < maxY ? fade : fade*smooth(0,.10,progress);
       return {...position,altitude,fraction,x,y,minY,
         maxY:ceiling >= minY ? Math.min(maxY,ceiling) : maxY,
-        radius,upper,opacity,visible:aboveHorizon && opacity > .001};
-    }
-
-    separateDiscs(sun,moon) {
-      const clearance = sun.radius+moon.radius+this.scale*3;
-      const horizontal = Math.abs(sun.x-moon.x);
-      if (Math.hypot(horizontal,sun.y-moon.y) >= clearance) return true;
-
-      const vertical = Math.sqrt(clearance*clearance-horizontal*horizontal);
-      const below = sun.y+vertical;
-      const above = sun.y-vertical;
-      if (moon.y >= sun.y && below <= moon.maxY) moon.y = below;
-      else if (above >= moon.minY) moon.y = above;
-      else if (below <= moon.maxY) moon.y = below;
-      else {
-        // A very shallow crop can leave only a small shared sky pocket.
-        // Keep the Moon whole and visible at a smaller size if necessary.
-        const away = moon.x < sun.x ? -1 : 1;
-        for (const factor of [1,.82,.64,.48]) {
-          const path = this.skyPath(this.scale*24*factor);
-          if (!path) continue;
-          const separation = sun.radius+path.radius+this.scale*3;
-          const origin = clamp(moon.x,path.start,path.end);
-          for (let step=0; step<=Math.ceil(separation*2); step++) {
-            for (const direction of [away,-away]) {
-              const x = origin+step*direction;
-              if (x < path.start || x > path.end) continue;
-              const bottom = path.limits[Math.round(x)];
-              const ideal = clamp(moon.y,path.topLimit,bottom);
-              const y = [ideal,bottom,path.topLimit].find(y => Math.hypot(x-sun.x,y-sun.y) >= separation);
-              if (y === undefined) continue;
-              Object.assign(moon,{x,y,radius:path.radius,minY:path.topLimit,maxY:bottom});
-              return true;
-            }
-          }
-        }
-        return false;
-      }
-      return true;
+        radius:drawRadius,opacity,visible:aboveHorizon && opacity > .001};
     }
 
     draw(ctx, {now, clouds = 0, sunPosition, moonPosition, moonPhase} = {}, elapsedSeconds = 0) {
@@ -1197,12 +1204,8 @@ return new kd(this.curr.time,a,b)};$jscomp.global.Object.defineProperties(H.prot
 
       const directLight = 1-smooth(.06,.97,cloudCover);
       const sunVisible = sun.visible && directLight > .001;
-      let paired = true;
-      if (sunVisible && moon.visible && sun.upper && moon.upper) paired = this.separateDiscs(sun,moon);
-      else if (sunVisible && moon.visible) {
-        paired = Math.hypot(sun.x-moon.x,sun.y-moon.y) >= sun.radius+moon.radius;
-      }
-      const moonVisible = moon.visible && illuminated > .008 && directLight > .001 && paired;
+      const moonVisible = moon.visible && illuminated > .008 && directLight > .001;
+      // Render the Moon first so a crossing keeps the Sun in front.
       if (moonVisible) {
         const angle = Number.isFinite(sunPosition) || Number.isFinite(moonPosition) ?
           Math.atan2(sun.y-moon.y,sun.x-moon.x) : moonLightAngle(observed.sun,observed.moon);
@@ -2998,17 +3001,17 @@ const drawSurfaces = (() => {
 
     function formatExpiration(timestamp) {
         const fields = Object.fromEntries(centralTime.formatToParts(timestamp).map(({type,value}) => [type,value]));
-        return `${fields.year}-${fields.month}-${fields.day}T${fields.hour}:${fields.minute}`;
+        return `${fields.year}-${fields.month}-${fields.day} ${fields.hour}:${fields.minute}`;
     }
 
     function parseExpiration(value, now) {
-        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
-        const wallTime = Date.parse(value+'Z');
+        if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value)) return null;
+        const wallTime = Date.parse(value.replace(' ','T')+'Z');
         if (!Number.isFinite(wallTime)) return null;
         // Round trip both offsets near a DST transition. Nonexistent spring
         // times have no match; during fall the next matching instant wins.
         const offsets = new Set([wallTime-day,wallTime+day].map(timestamp =>
-            Date.parse(formatExpiration(timestamp)+'Z')-timestamp));
+            Date.parse(formatExpiration(timestamp).replace(' ','T')+'Z')-timestamp));
         const matches = [...offsets].map(offset => wallTime-offset)
           .filter(timestamp => formatExpiration(timestamp) === value)
           .sort((first,second) => first-second);
@@ -3131,7 +3134,7 @@ const drawSurfaces = (() => {
             border-bottom:1.5px solid #1b1b1b; transform:translateY(-1px) rotate(-45deg);
           }
           .cmpri-wx-actions {
-            display:grid; grid-template-columns:auto minmax(0,1fr) auto;
+            display:grid; grid-template-columns:auto auto minmax(0,1fr) auto;
             align-items:end; gap:6px; margin-top:8px;
           }
           .cmpri-wx-actions button {
@@ -3140,14 +3143,15 @@ const drawSurfaces = (() => {
           }
           .cmpri-wx-publish { background:#b82d35; }
           .cmpri-wx-publish:hover { background:#d3424b; }
-          .cmpri-wx-actions .cmpri-wx-remove { background:#090909; border-color:#505050; }
+          .cmpri-wx-actions .cmpri-wx-remove { grid-column:4; background:#090909; border-color:#505050; }
           .cmpri-wx-actions .cmpri-wx-remove:hover { background:#303030; }
           .cmpri-wx-expiration { min-width:0; display:grid; gap:2px; color:#c9c9c9; font-size:9px; }
           .cmpri-wx-expiration input {
-            box-sizing:border-box; width:100%; min-width:0; min-height:23px; padding:2px 4px;
+            box-sizing:content-box; width:16ch; min-height:17px; padding:2px 4px;
             border:1px solid #616161; border-radius:4px; background:#242424;
-            color:#f5f5f5; font:10px system-ui,sans-serif;
+            color:#f5f5f5; font:10px ui-monospace,monospace;
           }
+          .cmpri-wx-expiration input::selection { background:#f6cd79; color:#171411; }
           .cmpri-wx-notice { color:#ffb0b4; margin:5px 0 0; font-size:10px; }
           .cmpri-wx-notice:empty { display:none; }
           .cmpri-wx-test { display:grid; gap:4px; border:0; border-top:1px solid #4d4d4d; padding:6px 0 0; margin:9px 0 0; }
@@ -3224,7 +3228,9 @@ const drawSurfaces = (() => {
           <div class="cmpri-wx-actions">
             <button type="button" class="cmpri-wx-publish" data-action="publish">Publish</button>
             <label class="cmpri-wx-expiration">Expires
-              <input type="datetime-local" step="60" required data-field="expiration" aria-label="Expiration (Central Time)">
+              <input type="text" maxlength="16" autocomplete="off" spellcheck="false"
+                placeholder="YYYY-MM-DD HH:MM" required data-field="expiration"
+                aria-label="Expiration (Central Time)" aria-description="Type year, month, day, hour and minute as YYYY-MM-DD HH:MM.">
             </label>
             <button type="button" class="cmpri-wx-remove" data-action="remove">Remove</button>
           </div>
@@ -3312,8 +3318,7 @@ const drawSurfaces = (() => {
         }
 
         function resetExpiration() {
-            const now = Date.now();
-            initialExpirationAt = options.getExpiration?.() ?? Math.floor(now/minute)*minute+60*minute;
+            initialExpirationAt = Date.now()+15*minute;
             initialExpiration = formatExpiration(initialExpirationAt);
             expiration.value = initialExpiration;
         }
@@ -3406,7 +3411,7 @@ const drawSurfaces = (() => {
                     if (changed) {
                         const now = Date.now();
                         const expiresAt = expirationChanged ? parseExpiration(expiration.value,now) : initialExpirationAt;
-                        if (expiresAt === null) throw Error('Enter a valid Central Time expiration.');
+                        if (expiresAt === null) throw Error('Enter a valid Central Time expiration as YYYY-MM-DD HH:MM.');
                         if (expiresAt-now < minute || expiresAt-now > day) {
                             throw Error('Choose a Central Time expiration 1 minute to 24 hours from now.');
                         }
@@ -3574,6 +3579,15 @@ const SeasonalWeatherState = (() => {
     return rain > .012 && rain >= p.snow;
   }
 
+  function releaseSnow(track, weather, visibleSnow) {
+    const cover = clamp(visibleSnow);
+    if (cover <= track.snow) return false;
+    const liveCover = track.snowGoal ?? track.snow;
+    track.snow = cover;
+    track.snowGoal = phaseWeights(weather).snow > .009 || liquidMeltsSnow(weather) ? null : liveCover;
+    return true;
+  }
+
   function growCover(value, seconds, rate, runoff) {
     return clamp(value - (1/runoff - value) * Math.expm1(-rate*runoff*seconds));
   }
@@ -3588,11 +3602,13 @@ const SeasonalWeatherState = (() => {
       track.snow = Math.max(0, track.snow - seconds*(.000095+rain*.00122));
     } else {
       let remaining = seconds;
+      if (!weather.manual && snow > .009) track.snowGoal = null;
       if (track.snowGoal !== null) {
+        const halfLife = track.snowGoal < track.snow ? 25 : .62;
         const difference = Math.abs(track.snow-track.snowGoal);
-        const completion = Math.max(0, .62 * Math.log2(difference/.001));
-        const used = Math.min(seconds, completion);
-        track.snow = ease(track.snow, track.snowGoal, used, .62);
+        const completion = Math.max(0,halfLife*Math.log2(difference/.001));
+        const used = Math.min(seconds,completion);
+        track.snow = ease(track.snow,track.snowGoal,used,halfLife);
         remaining -= used;
         if (completion <= seconds) {
           track.snow = track.snowGoal;
@@ -3635,7 +3651,7 @@ const SeasonalWeatherState = (() => {
     return track;
   }
 
-  return {clear, clamp, ease, normalize, editWeather, createTrack, liquidMeltsSnow, updateTrack, sanitizeRecord, trackForRecord};
+  return {clear, clamp, ease, normalize, editWeather, createTrack, liquidMeltsSnow, releaseSnow, updateTrack, sanitizeRecord, trackForRecord};
 })();
 
 </script>
@@ -3645,7 +3661,7 @@ const SeasonalWeatherState = (() => {
   'use strict';
   const {
     clear, normalize, editWeather, clamp, ease, createTrack, liquidMeltsSnow,
-    updateTrack, sanitizeRecord, trackForRecord,
+    releaseSnow, updateTrack, sanitizeRecord, trackForRecord,
   } = SeasonalWeatherState;
   const width = 1920;
   const height = 1080;
@@ -3749,7 +3765,7 @@ const SeasonalWeatherState = (() => {
     const saved = readLocal(surfaceKey);
     const now = Date.now();
     if (!Number.isFinite(saved?.at) || saved.at > now || now - saved.at > 7*86400_000) return createTrack();
-    const cover = createTrack(saved.snow, saved.ice);
+    const cover = createTrack(saved.snow,saved.ice,saved.snowGoal);
     const age = (now-saved.at)/1000;
     const trustedDuration = Math.min(age, Math.max(0, (Number(saved.validUntil)-saved.at)/1000 || 0));
     updateTrack(cover, normalize(saved.weather), trustedDuration);
@@ -3760,7 +3776,7 @@ const SeasonalWeatherState = (() => {
   function persistLiveCover() {
     const stamp = statusState?.observation?.sourceTimestamp;
     const validUntil = haveObservation ? Math.min(Date.now()+90*60_000, (stamp ?? Date.now())+90*60_000) : 0;
-    writeLocal(surfaceKey, {at:advancedAt, snow:liveTrack.snow, ice:liveTrack.ice, weather:live, validUntil});
+    writeLocal(surfaceKey,{at:advancedAt,...liveTrack,weather:live,validUntil});
   }
 
   function advanceTracks(now = Date.now()) {
@@ -3803,7 +3819,7 @@ const SeasonalWeatherState = (() => {
   }
 
   function currentControls() {
-    return {...baseWeather(), snow:(publishedTrack || liveTrack).snow};
+    return {...baseWeather(),snow:publishedTrack?.snow ?? liveTrack.snowGoal ?? liveTrack.snow};
   }
 
   function resetControls() {
@@ -3818,12 +3834,19 @@ const SeasonalWeatherState = (() => {
     if (published) expiresTimer = setTimeout(expire, Math.max(0,published.expiresAt-Date.now())+10);
   }
 
+  function releaseVisibleSnow() {
+    if ((draft || published) && !initialFrame && releaseSnow(liveTrack,live,visual.snow)) {
+      persistLiveCover();
+    }
+  }
+
   function expire() {
     if (!published || published.expiresAt > Date.now()) {
       scheduleExpiry();
       return;
     }
     advanceTracks();
+    releaseVisibleSnow();
     published = null;
     publishedTrack = null;
     writeLocal(overrideKey,null);
@@ -3857,7 +3880,12 @@ const SeasonalWeatherState = (() => {
     const depthAt = Number.isFinite(data.observationStamp) ? data.observationStamp : null;
     if (next.snowReported && (!haveObservation || !live.snowReported || next.snow !== live.snow ||
         (depthAt !== null && depthAt !== lastReportedDepthAt))) {
-      liveTrack.snow = next.snow;
+      if (liveTrack.snowGoal !== null && next.snow < liveTrack.snow) {
+        liveTrack.snowGoal = next.snow;
+      } else {
+        liveTrack.snow = next.snow;
+        liveTrack.snowGoal = null;
+      }
       lastReportedDepthAt = depthAt;
     }
     haveObservation = data.observationAvailable !== false;
@@ -3929,6 +3957,7 @@ const SeasonalWeatherState = (() => {
   function onRemove() {
     if (!reviewPermission || !writeLocal(overrideKey,null)) return false;
     advanceTracks();
+    releaseVisibleSnow();
     published = null;
     publishedTrack = null;
     draft = null;
@@ -3951,7 +3980,6 @@ const SeasonalWeatherState = (() => {
     }
     controls = createWeatherControls({
       mount:document.body, iconMount:icons, canEdit:true, getCurrent:currentControls,
-      getExpiration:() => published?.expiresAt,
       onDraftChange, onPublish, onRemove,
       onTestChange:next => {
         if (!reviewPermission) return;
@@ -4045,7 +4073,9 @@ const SeasonalWeatherState = (() => {
     if ([authKey,'cmpri:remember','cmpri:auth:logout-generation'].includes(event.key)) refreshFallbackIdentity();
     if (event.key !== overrideKey) return;
     advanceTracks();
-    published = loadOverride();
+    const current = loadOverride();
+    if (!current && published) releaseVisibleSnow();
+    published = current;
     publishedTrack = trackForRecord(published);
     scheduleExpiry();
     if (!published) resetControls();
