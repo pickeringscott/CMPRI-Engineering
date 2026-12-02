@@ -207,11 +207,11 @@ body { font:14px/1.45 system-ui,sans-serif; }
   reads the existing /api/weather-preview observation and alerts endpoints.
   A standalone file reads the public upstream NWS endpoints directly.
 
-  Only the verified Chief Engineer can edit. A trusted same-origin host can
+  Hosted editing requires a verified Chief Engineer. A trusted same-origin host can
   provide getSession() and subscribeSession(listener) backed by CMPRI's
   verified identity. Without that host, the preview verifies the existing
   signed-in session via GET /api/session on the same CMPRI HTTPS origin.
-  A standalone file has public playback and no editing controls.
+  Opening the file directly enables browser-local editing for review.
 
   Play/Pause controls weather and sky drawing independently of live checks.
   Christmas lights use a separate SVG and separate animation. The testing
@@ -2620,8 +2620,8 @@ const drawSurfaces = (() => {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'seasonal-outline-icon cmpri-wx-pencil';
-        button.title = 'Weather controls';
-        button.setAttribute('aria-label', 'Open weather controls');
+        button.title = 'Desktop Weather Animation Controls';
+        button.setAttribute('aria-label', 'Open desktop weather animation controls');
         button.setAttribute('aria-haspopup', 'dialog');
         button.innerHTML = pencilIcon;
 
@@ -2630,7 +2630,7 @@ const drawSurfaces = (() => {
         modal.setAttribute('aria-labelledby', 'cmpri-wx-title');
         modal.innerHTML = `<div class="cmpri-wx-body">
           <div class="cmpri-wx-head">
-            <h2 id="cmpri-wx-title" tabindex="-1">Weather controls</h2>
+            <h2 id="cmpri-wx-title" tabindex="-1">Desktop Weather Animation Controls</h2>
             <div>
               <button type="button" class="cmpri-wx-icon" data-action="minimize" aria-label="Minimize and keep draft" title="Minimize and keep draft">${minimizeIcon}</button>
               <button type="button" class="cmpri-wx-icon" data-action="close" aria-label="Close and discard draft" title="Close and discard draft">${closeIcon}</button>
@@ -3323,6 +3323,10 @@ const SeasonalWeatherState = (() => {
   }
 
   function bindIdentity() {
+    if (location.protocol === 'file:') {
+      activateControls(true);
+      return;
+    }
     if (!cmpriOrigin) return;
     if (!usesHostIdentity()) {
       refreshFallbackIdentity();
