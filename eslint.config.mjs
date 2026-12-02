@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     "_update-backups/**",
     // Versioned third-party OCR runtimes copied by build:local-ocr.
     "public/local-ocr/**",
+    // Generated from linted TypeScript and JavaScript by build:employment-weather.
+    "public/backgrounds/desktop-weather/employment-weather.js",
     "next-env.d.ts",
   ]),
 ]);
