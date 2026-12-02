@@ -16,14 +16,6 @@ body { font:14px/1.45 system-ui,sans-serif; }
 #seasonal-stage > canvas, #seasonal-stage > img, #seasonal-stage > svg {
   display:block; position:absolute; inset:0; width:1920px; height:1080px; pointer-events:none;
 }
-#motion {
-  z-index:3; position:fixed; right:max(14px,env(safe-area-inset-right));
-  bottom:max(14px,env(safe-area-inset-bottom)); padding:8px 12px; border:1px solid #ffffff38;
-  border-radius:7px; background:#171717d9; color:#faf5e9; font:14px/1.3 system-ui,sans-serif;
-  cursor:pointer;
-}
-.seasonal-with-editor #motion { right:calc(max(14px,env(safe-area-inset-right)) + 40px); }
-#motion:focus-visible { outline:2px solid #faf5e9; outline-offset:3px; }
 #seasonal-estimated {
   position:fixed; z-index:2; bottom:max(12px,env(safe-area-inset-bottom));
   left:max(16px,env(safe-area-inset-left)); margin:0; color:#ced8df;
@@ -180,7 +172,6 @@ body { font:14px/1.45 system-ui,sans-serif; }
   </div>
   <span id="seasonal-estimated" hidden>Estimated intensity</span>
   <span id="seasonal-status" class="seasonal-visually-hidden" role="status" aria-live="polite"></span>
-  <button id="motion" type="button">Play lights</button>
 </main>
 <!--
   Preview contract. This file performs no production writes. Published preview
@@ -206,7 +197,7 @@ body { font:14px/1.45 system-ui,sans-serif; }
   #chief-engineer-review opens a local review persona on file and loopback
   only. Hosted access is gated by verified Chief Engineer role.
 
-  Remove the independent Christmas light SVG, its script and its Pause button
+  Remove the independent Christmas light SVG and its script
   to review the weather without decorative light animation.
 -->
 <!-- Photo and artwork sources
@@ -242,32 +233,17 @@ https://creativecommons.org/licenses/by/4.0/
 
 -->
 <script>
-
-  const scene = document.querySelector('main');
-  const control = document.querySelector('#motion');
+(() => {
+  const scene = document.getElementById('seasonal-scene');
   const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
-  let playing = !motionPreference.matches;
-  let allOn = !playing;
-
   function updatePlayback() {
-    scene.classList.toggle('all-on', allOn);
-    scene.classList.toggle('stopped', !playing || document.hidden);
-    control.textContent = playing ? 'Pause lights' : 'Play lights';
+    scene.classList.toggle('all-on', motionPreference.matches);
+    scene.classList.toggle('stopped', document.hidden);
   }
-
-  control.addEventListener('click', () => {
-    playing = !playing;
-    if (playing) allOn = false;
-    updatePlayback();
-  });
-  motionPreference.addEventListener('change', ({matches}) => {
-    allOn = matches;
-    playing = !matches;
-    updatePlayback();
-  });
+  motionPreference.addEventListener('change', updatePlayback);
   document.addEventListener('visibilitychange', updatePlayback);
   updatePlayback();
-
+})();
 </script>
 <script>
 /*
@@ -3077,13 +3053,11 @@ const SeasonalWeatherState = (() => {
     if (!reviewPermission) {
       controls?.destroy();
       controls = null;
-      document.documentElement.classList.remove('seasonal-with-editor');
       draft = null;
       tests = {...testDefaults};
       updateStatus();
       return;
     }
-    document.documentElement.classList.add('seasonal-with-editor');
     controls = createWeatherControls({
       mount:document.body, canEdit:true, getCurrent:currentControls,
       onDraftChange, onPublish, onRemove,
