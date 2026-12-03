@@ -916,6 +916,7 @@ export const ASK_NATIVE_NON_OPERATIONS = Object.freeze([
   { path: "/api/mcp/personal/[token]", reason: "External authentication/protocol surface." },
   { path: "/api/assistant", reason: "Retired 410 endpoint." },
   { path: "/api/room-ranker", reason: "Retired 410 endpoint; ticket-room-ranker is the active read." },
+  { path: "/api/room-ranker/history", method: "GET", reason: "Supplies the Chief Engineer's paginated Room Rank Over Time chart." },
   { path: "/api/integrations/room-ranker/sync", reason: "GET/PATCH retired; POST is a secret-authenticated committed-change webhook." },
   { path: "/api/room-operations/extract", reason: "Retired 410 image-extraction endpoint." },
   { path: "/api/room-operations/guest-reports/extract", reason: "Retired 410 image-extraction endpoint." },
