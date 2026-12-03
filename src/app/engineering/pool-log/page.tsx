@@ -46,6 +46,7 @@ type Log = Record<string, unknown> & {
   remarks: string;
   updated_at: string;
 };
+type PoolOwner = Pick<PoolDraftScope, "hotelId" | "userId">;
 
 const periods = ["am", "pm"] as const;
 const numericFields = ["ph_am", "ph_pm", "flow_rate_gpm", "temperature_f"] as const;
@@ -196,7 +197,8 @@ export default function PoolLogPage() {
   const [form, setForm] = useState<Record<string, unknown>>(emptyForm);
   const [baseline, setBaseline] = useState("");
   const [canEdit, setCanEdit] = useState(false);
-  const [pageAllowed, setPageAllowed] = useState(false);
+  const [owner, setOwner] = useState<PoolOwner | null>(null);
+  const [opened, setOpened] = useState(false);
   const [canEditSavedLog, setCanEditSavedLog] = useState(false);
   const [editingSavedLog, setEditingSavedLog] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -231,66 +233,67 @@ export default function PoolLogPage() {
     void loadCmpriSession().then(session => {
       if (!active) return;
       if (!hasCapability(session, "view_pool_log")) { window.location.replace(session.landing); return; }
-      setPageAllowed(true);
+      if (!session.hotelId || !session.user.id) throw new Error("The account and property could not be verified.");
+      const verifiedOwner = { hotelId: session.hotelId, userId: session.user.id };
+      // Resolve the retained selection before requesting the day. An explicit URL date takes priority.
+      if (!poolDateFromUrl()) {
+        try {
+          const selection = readPoolSelection(window.localStorage, verifiedOwner, poolLogTodayDate());
+          if (selection) {
+            setDate(selection.date);
+            setFacilityChoice(selection.facilityId);
+          }
+        } catch { /* An unavailable local selection does not prevent opening today's log. */ }
+      }
+      setOwner(verifiedOwner);
     }).catch(() => { if (active) window.location.replace("/"); });
     return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    if (!pageAllowed) return;
+    if (!owner) return;
     const controller = new AbortController();
     void (async () => {
       setLoading(true);
       setMessage("");
       setEditingSavedLog(false);
       setChemicalUses([]); setChemicalItem(""); setChemicalQuantity(""); setUncertainChemicalSave(false);
-      const [session, verified] = await Promise.all([getValidSession(), loadCmpriSession()]);
+      const session = await getValidSession();
+      if (controller.signal.aborted) return;
       if (!session) { window.location.replace("/"); return; }
-      if (!verified.hotelId || verified.user.id !== session.user.id) throw new Error("The account and property could not be verified. Your retained readings have not been changed.");
-      const owner = { hotelId: verified.hotelId, userId: verified.user.id };
-      let selection: ReturnType<typeof readPoolSelection> = null;
-      try { selection = readPoolSelection(window.localStorage, owner, poolLogTodayDate()); } catch {}
-      if (chosenDate === null && !requestedDate) {
-        if (selection && (selection.date !== date || !facilityChoice && selection.facilityId)) {
-          setDate(selection.date);
-          setFacilityChoice(selection.facilityId);
-          return;
-        }
-      }
+      if (owner.userId !== session.user.id) throw new Error("The account and property could not be verified. Your retained readings have not been changed.");
       // Retained edits need an authoritative revision before being restored.
       // Other opens may reuse a still-valid response from the shared cache.
       let hasRetainedEdits = false;
-      const draftFacility = facilityChoice || selection?.facilityId;
-      if (draftFacility) {
-        try { hasRetainedEdits = !!readPoolDraft(window.localStorage, { ...owner, facilityId: draftFacility, date }); } catch {}
-      }
-      const query = new URLSearchParams({ date, ...(facilityChoice ? { facility: facilityChoice } : {}) });
+      try {
+        const draftFacility = facilityChoice || readPoolSelection(window.localStorage, owner, poolLogTodayDate())?.facilityId;
+        if (draftFacility) hasRetainedEdits = !!readPoolDraft(window.localStorage, { ...owner, facilityId: draftFacility, date });
+      } catch { /* The server can still return the saved readings. */ }
+      const query = new URLSearchParams({ date, view: "editor", ...(facilityChoice ? { facility: facilityChoice } : {}) });
       const response = await fetch(`/api/pool-log?${query}`, {
         headers: { Authorization: `Bearer ${session.access_token}` },
         cache: hasRetainedEdits ? "reload" : "no-store",
         signal: controller.signal,
       });
-      const result = await response.json() as { error?: string; facilities?: Facility[]; facility?: Facility; log?: Log | null; retests?: Record<string, unknown>[]; daily_entries?: PoolDailyEntry[] | null; daily_entries_error?: string; can_edit?: boolean; can_edit_saved?: boolean };
-      if (!response.ok) throw new Error(result.error || "Unable to load pool log.");
+      const result = await response.json() as { error?: string; facilities?: Facility[]; facility?: Facility; log?: Log | null; daily_entries?: PoolDailyEntry[] | null; daily_entries_error?: string; can_edit?: boolean; can_edit_saved?: boolean };
+      if (!response.ok || !result.facility?.id) throw new Error(result.error || "Unable to load pool log.");
       if (controller.signal.aborted) return;
       const values = formFromLog(result.log || null);
       const savedValues = JSON.stringify(values);
-      const scope = result.facility?.id ? { ...owner, facilityId: result.facility.id, date } : null;
+      const scope = { ...owner, facilityId: result.facility.id, date };
       let draft: PoolDraft | null = null;
       let conflict: PoolDraft | null = null;
-      if (scope) {
-        try {
-          savePoolSelection(window.localStorage, scope);
-          const retained = result.can_edit === true ? readPoolDraft(window.localStorage, scope) : null;
-          if (retained && poolDraftMatchesSaved(retained, result.log || null, owner.userId)) clearPoolDraft(window.localStorage, scope);
-          else if (retained && retained.baseRevision === (result.log?.revision ?? null)) draft = retained;
-          else conflict = retained;
-        } catch { setStorageProblem("This browser could not retain pool readings. Keep this window open until saving succeeds."); }
-      }
+      try {
+        savePoolSelection(window.localStorage, scope);
+        const retained = result.can_edit === true ? readPoolDraft(window.localStorage, scope) : null;
+        if (retained && poolDraftMatchesSaved(retained, result.log || null, owner.userId)) clearPoolDraft(window.localStorage, scope);
+        else if (retained && retained.baseRevision === (result.log?.revision ?? null)) draft = retained;
+        else conflict = retained;
+      } catch { setStorageProblem("This browser could not retain pool readings. Keep this window open until saving succeeds."); }
       setFacilities(result.facilities || []);
-      setFacility(result.facility || null);
+      setFacility(result.facility);
       setSaved(result.log || null);
-      if (result.facility?.id) setDailyActivity({ date, facilityId: result.facility.id, entries: result.daily_entries || [], error: Array.isArray(result.daily_entries) ? "" : result.daily_entries_error || "Pool activity could not be loaded." });
+      if (result.daily_entries !== undefined) setDailyActivity({ date, facilityId: scope.facilityId, entries: result.daily_entries || [], error: Array.isArray(result.daily_entries) ? "" : result.daily_entries_error || "Pool activity could not be loaded." });
       setDraftScope(scope);
       setRetainedDraft(conflict);
       setForm(draft?.form || values);
@@ -307,34 +310,41 @@ export default function PoolLogPage() {
         setSaved(null);
         setMessage(error instanceof Error ? error.message : "Unable to load pool log.");
       }
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }).finally(() => {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setOpened(true);
+      }
+    });
     return () => controller.abort();
-  }, [date, facilityChoice, pageAllowed, reload, chosenDate, requestedDate]);
+  }, [date, facilityChoice, owner, reload]);
 
+  const activityFacilityId = draftScope?.date === date && draftScope.facilityId === facility?.id ? draftScope.facilityId : null;
+  const activityLoaded = !!activityFacilityId && dailyActivity?.date === date && dailyActivity.facilityId === activityFacilityId;
   useEffect(() => {
-    if (!facility?.id) return;
+    if (!activityFacilityId) return;
     const controller = new AbortController();
     let pending: Promise<void> | null = null;
     const loadActivity = () => {
       if (pending) return pending;
       pending = (async () => {
         const session = await getValidSession();
-        if (!session) throw new Error("Sign in again to view pool activity.");
-        const query = new URLSearchParams({ date, facility: facility.id });
+        if (!session || session.user.id !== owner?.userId) throw new Error("Sign in again to view pool activity.");
+        const query = new URLSearchParams({ date, facility: activityFacilityId });
         const response = await fetch(`/api/pool-log?${query}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store", signal: controller.signal });
         const result = await response.json() as { error?: string; daily_entries?: PoolDailyEntry[] | null; daily_entries_error?: string };
         if (!response.ok || !Array.isArray(result.daily_entries)) throw new Error(result.daily_entries_error || result.error || "Pool activity could not be loaded.");
-        if (!controller.signal.aborted) setDailyActivity({ date, facilityId: facility.id, entries: result.daily_entries, error: "" });
-      })().catch(error => { if (!controller.signal.aborted) setDailyActivity({ date, facilityId: facility.id, entries: [], error: error instanceof Error ? error.message : "Pool activity could not be loaded." }); })
+        if (!controller.signal.aborted) setDailyActivity({ date, facilityId: activityFacilityId, entries: result.daily_entries, error: "" });
+      })().catch(error => { if (!controller.signal.aborted) setDailyActivity({ date, facilityId: activityFacilityId, entries: [], error: error instanceof Error ? error.message : "Pool activity could not be loaded." }); })
         .finally(() => { pending = null; });
       return pending;
     };
     const refreshRequested = requestedActivityRefresh.current !== activityRefresh;
     requestedActivityRefresh.current = activityRefresh;
     const stop = subscribeResources(["pool"], loadActivity, false);
-    if (refreshRequested) void loadActivity();
+    if (!activityLoaded || refreshRequested) void loadActivity();
     return () => { controller.abort(); stop(); };
-  }, [date, facility?.id, activityRefresh]);
+  }, [date, activityFacilityId, activityLoaded, activityRefresh, owner?.userId]);
 
   useEffect(() => {
     if(!chemicalOpen||!canEdit)return;
@@ -526,7 +536,19 @@ export default function PoolLogPage() {
   const flagClass = "mt-1 text-xs font-bold text-red-300";
   const warnClass = "mt-1 text-xs font-bold text-amber-300";
 
-  if (!pageAllowed) return null;
+  if (!opened || (!facility && !facilities.length)) return (
+    <main data-pool-log data-cmpri-action-surface aria-busy={!opened} className="min-h-screen bg-slate-950 p-4 text-white">
+      {!opened ? <p role="status">{t("Loading saved readings…")}</p> : (
+        <div className="space-y-3">
+          <p role="alert">{t(message || "Unable to load pool log.")}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => { setOpened(false); setReload(value => value + 1); }} className="rounded-lg border border-slate-600 px-3 py-2">{t("Retry")}</button>
+            <ModalDashboardLink className="rounded-lg border border-slate-600 px-3 py-2">{t("Dashboard")}</ModalDashboardLink>
+          </div>
+        </div>
+      )}
+    </main>
+  );
   return (
     <main data-pool-log data-cmpri-action-surface className="min-h-screen bg-slate-950 p-4 text-white print:bg-white print:p-0 print:text-black">
       <div className="mx-auto w-full space-y-2">

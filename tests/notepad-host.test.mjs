@@ -21,12 +21,12 @@ const note = userId => ({ id: noteId, authorId: userId, title: `${userId}'s note
   createdAt: "2026-11-23T20:00:00Z", updatedAt: "2026-11-23T20:00:00Z", revision: 1 });
 const bootstrap = userId => ({ hotelId: "property", userId, people: [{ id: userId, name: userId, roles: ["engineer"], active: true, taggable: true }], roles: [], notes: [note(userId)], order: [noteId], legacyAliases: {} });
 
-async function fixture({ holdInitial = false, count = 1 } = {}) {
+async function fixture({ holdInitial = false, holdRecovery = false, count = 1 } = {}) {
   window.localStorage.clear();
   window.sessionStorage.clear();
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container), authCallbacks = [], outgoing = [], requests = [];
-  const firstGet = deferred();
+  const firstGet = deferred(), recovery = deferred();
   const state = { userId: "account-A", writeGate: null, writeStatus: 200, readStatus: 200, readGate: null, uploadGate: null, savedNote: null };
   let readCount = 0;
   const client = { auth: { onAuthStateChange: callback => { authCallbacks.push(callback); return { data: { subscription: { unsubscribe() {} } } }; } },
@@ -39,7 +39,7 @@ async function fixture({ holdInitial = false, count = 1 } = {}) {
     "@/lib/supabase/client": { createClient: () => client, getValidSession: async () => state.userId ? { access_token: `session:${state.userId}`, user: { id: state.userId } } : null },
     "@/lib/general-notes-session": { isNotesSessionRestart: async () => false }, "@/lib/giphy": {}, "@/lib/staff-note-media": { STAFF_FILE_BUCKET: "staff-note-files", staffFileInput: value => value },
     "@/lib/notepad-sync": syncModule, "@/lib/ui/notepad-close": closeModule, "@/lib/notepad": notepadModule,
-    "@/lib/notepad-device-drafts": { recoverNotepadDeviceDrafts: async (_data, restored) => restored },
+    "@/lib/notepad-device-drafts": { recoverNotepadDeviceDrafts: async (_data, restored) => { if (holdRecovery) await recovery.promise; return restored; } },
   }, { window, document, localStorage: window.localStorage, crypto: { randomUUID: () => crypto.randomUUID(), subtle: { digest: async (_algorithm, bytes) => createHash("sha256").update(bytes).digest() } }, URL, URLSearchParams, Headers, AbortController, Error, File, TextEncoder, Uint8Array,
     getComputedStyle: dom.window.getComputedStyle, MutationObserver: dom.window.MutationObserver, queueMicrotask,
     fetch: async (path, options) => {
@@ -90,7 +90,7 @@ async function fixture({ holdInitial = false, count = 1 } = {}) {
     },
     async releaseInitial() { await act(async () => { firstGet.resolve(); await settle(); }); },
     async account(userId, notify = true) { await act(async () => { state.userId = userId; if (notify) for (const callback of authCallbacks) callback("SIGNED_IN", { user: { id: userId } }); await settle(); }); },
-    async close() { await act(async () => { root.unmount(); await settle(); }); container.remove(); },
+    async close() { await act(async () => { root.unmount(); recovery.resolve(); await settle(); }); container.remove(); },
   };
 }
 
@@ -151,6 +151,41 @@ test("a targeted close flushes only its editor and waits for its matching acknow
     assert.deepEqual(ready, ["first"]);
     await f.send("flushed", { requestId });
     assert.deepEqual(ready, ["first"], "a duplicate acknowledgement cannot close another surface");
+  } finally { await f.close(); }
+});
+
+test("a bridge that is ready before draft recovery cannot trap a close waiting for an editor flush", async () => {
+  const f = await fixture({ holdRecovery: true });
+  try {
+    assert.ok(f.requests.some(item => item.method === "GET"), "The server-side bootstrap started");
+    assert.ok(!f.outgoing.some(message => message.data.type === "initialize"));
+    let closed = false;
+    await act(async () => { closeModule.requestNotepadClose(f.container, () => { closed = true; }); await settle(); });
+    assert.equal(closed, true);
+    assert.ok(!f.outgoing.some(message => message.data.type === "flush"));
+  } finally { await f.close(); }
+});
+
+test("a failed close save lets the user close with the last flushed draft protected", async () => {
+  const f = await fixture();
+  try {
+    f.state.writeStatus = 503;
+    let closed = false;
+    await act(async () => { closeModule.requestNotepadClose(f.container, () => { closed = true; }); await settle(); });
+    const requestId = f.outgoing.find(message => message.data.type === "flush").data.payload.requestId;
+    await f.send("save", { id: noteId, sequence: 1, baseRevision: 1, document: { ...note("account-A"), title: "Flushed offline draft" } });
+    await f.send("flushed", { requestId });
+    assert.equal(closed, false);
+    const action = [...f.container.querySelectorAll("button")].find(button => button.textContent === "Close and keep draft");
+    assert.ok(action);
+    await act(async () => { action.click(); await settle(); });
+    assert.equal(closed, false, "close must capture edits made after the failed save");
+    const finalFlush = f.outgoing.filter(message => message.data.type === "flush").at(-1).data.payload.requestId;
+    assert.notEqual(finalFlush, requestId);
+    await f.send("save", { id: noteId, sequence: 2, baseRevision: 1, document: { ...note("account-A"), title: "Latest offline draft" } });
+    await f.send("flushed", { requestId: finalFlush });
+    assert.equal(closed, true);
+    assert.match(window.localStorage.getItem("cmpri:notepad:outbox:v1:property:account-A"), /Latest offline draft/);
   } finally { await f.close(); }
 });
 

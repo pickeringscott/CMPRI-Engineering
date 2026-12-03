@@ -45,16 +45,19 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
   const openWorkOrder = useRef(onOpenWorkOrder);
   const send = useRef<(type: string, payload?: unknown) => void>(() => {});
   const reload = useRef<() => Promise<void>>(async () => {});
+  const closeKeepingDraft = useRef<() => void>(() => {});
   const [source, setSource] = useState('');
   const [notice, setNotice] = useState('');
+  const [closeState, setCloseState] = useState<'saving' | 'protected' | null>(null);
   const [state, setState] = useState<NotepadSyncState>(EMPTY_STATE);
   useEffect(() => { openWorkOrder.current = onOpenWorkOrder; }, [onOpenWorkOrder]);
   useEffect(() => { target.current = targetNoteId; send.current('select', { id: targetNoteId }); }, [targetNoteId]);
 
   useEffect(() => {
-    let alive = true, ready = false, bootstrap: NotepadBootstrap | null = null, epoch = 0;
+    let alive = true, ready = false, bootstrapReady = false, initialized = false, bootstrap: NotepadBootstrap | null = null, epoch = 0;
     let loading: Promise<void> | null = null, authorizedUserId: string | null = null;
-    let closingRequested: (NotepadCloseRequest & { flushed: boolean; flushId: string }) | null = null;
+    let closingRequested: (NotepadCloseRequest & { flushed: boolean; flushId: string; keepDraft: boolean }) | null = null;
+    let closeTimer: number | undefined, closeDelayElapsed = false;
     let subscription: ReturnType<ReturnType<typeof createClient>['channel']> | null = null;
     const client = createClient(), token = crypto.randomUUID();
     const controllers = new Set<AbortController>();
@@ -80,7 +83,7 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
     const request = async (path: string, options: RequestInit = {}, scope = bootstrap) => {
       const controller = new AbortController(); controllers.add(controller);
       try {
-        const init = { ...options, headers: await authorize(scope), signal: controller.signal, cache: 'no-store' as RequestCache };
+        const init = { ...options, headers: { ...Object.fromEntries(new Headers(options.headers)), ...await authorize(scope) }, signal: controller.signal, cache: 'no-store' as RequestCache };
         let response = await fetch(path, init);
         if (await isNotesSessionRestart(response)) response = await fetch(path, init);
         const result = await response.json().catch(() => ({}));
@@ -89,29 +92,47 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
       } finally { controllers.delete(controller); }
     };
     const initializeFrame = () => {
-      if (!ready || !bootstrap || !sync.current) return;
+      if (!ready || !bootstrapReady || closingRequested || !bootstrap || !sync.current) return;
       post('initialize', { ...bootstrap, targetNoteId: target.current, palette: palette(), sequences: Object.fromEntries([...sync.current.pending].map(([id, draft]) => [id, draft.sequence])) });
+      initialized = true;
       setNotice('');
+    };
+    const canLeaveDraft = () => !!closingRequested?.flushed && !uploads.size && !!sync.current?.hasPending && sync.current.isDurable;
+    const clearCloseRequest = () => {
+      window.clearTimeout(closeTimer);
+      closeDelayElapsed = false;
+      closingRequested = null;
+      setCloseState(null);
     };
     const finishRequestedClose = () => {
       const request = closingRequested, coordinator = sync.current;
-      if (!alive || !request?.flushed || !coordinator || uploads.size || coordinator.hasPending || coordinator.conflicts.size) return;
-      closingRequested = null;
+      if (!alive || !request?.flushed || !coordinator || uploads.size) return;
+      if ((coordinator.hasPending || coordinator.conflicts.size) && !(request.keepDraft && coordinator.isDurable)) return;
+      clearCloseRequest();
       request.onReady();
+    };
+    const showProtectedClose = (failed = false) => {
+      if ((failed || closeDelayElapsed) && canLeaveDraft()) setCloseState('protected');
     };
     const flushEditorForClose = () => {
       if (!closingRequested) return;
-      closingRequested.flushed = !ready;
+      closingRequested.flushed = !initialized;
       closingRequested.flushId = crypto.randomUUID();
-      if (ready) post('flush', { requestId: closingRequested.flushId });
+      if (initialized) post('flush', { requestId: closingRequested.flushId });
       else void sync.current?.flushAll().then(finishRequestedClose);
+    };
+    closeKeepingDraft.current = () => {
+      if (!closingRequested || !canLeaveDraft()) return;
+      closingRequested.keepDraft = true;
+      setCloseState('saving');
+      flushEditorForClose();
     };
     const resetSession = (userId: string | null, retry: boolean, message = '') => {
       cachedNotepad = undefined;
       cacheNotepad();
       epoch++; controllers.forEach(controller => controller.abort()); sync.current?.stop(); sync.current = null;
       if (subscription) { void client.removeChannel(subscription); subscription = null; }
-      authorizedUserId = userId; bootstrap = null; loading = null; closingRequested = null; uploads.clear();
+      authorizedUserId = userId; bootstrapReady = false; initialized = false; bootstrap = null; loading = null; clearCloseRequest(); uploads.clear();
       post('clear'); setNotice(message); setState(EMPTY_STATE);
       if (retry && userId) queueMicrotask(() => { if (alive) void load(); });
     };
@@ -122,7 +143,7 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
         write: (pending, keepalive) => { const body = JSON.stringify({ id: pending.id, expectedRevision: pending.expectedRevision, expectedLegacyVersion: pending.expectedLegacyVersion, changeId: pending.changeId, document: pending.document }); return request('/api/notepad', { method: 'PUT', body, keepalive: keepalive && body.length < 50_000 }, data); },
         order: async order => { await request('/api/notepad', { method: 'PATCH', body: JSON.stringify({ order }) }, data); },
       });
-      coordinator.onState = next => { if (alive && version === epoch) { setState(next); post('status', next); finishRequestedClose(); } };
+      coordinator.onState = next => { if (alive && version === epoch) { setState(next); post('status', next); finishRequestedClose(); showProtectedClose(next.error); } };
       coordinator.onSaved = (id, sequence, note, revision, taggedPeople) => {
         if (!alive || version !== epoch) return;
         if (cachedNotepad?.data.userId === data.userId && cachedNotepad.data.hotelId === data.hotelId) {
@@ -141,6 +162,7 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
         bootstrap = recovered;
       } catch { if (alive && version === epoch) setState(current => ({ ...current, error: true, message: 'Some older device drafts could not be imported. Their original browser data is unchanged.' })); }
       if (!alive || version !== epoch) return;
+      bootstrapReady = true;
       initializeFrame();
       void coordinator.flushAll();
       subscription = client.channel(`notepad:${data.hotelId}:${data.userId}:${token}`)
@@ -167,7 +189,7 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
               if (!alive || version !== epoch) return;
             }
           }
-          const data = await request('/api/notepad', {}, restoredFromCache ? null : bootstrap) as NotepadBootstrap;
+          const data = await request('/api/notepad', { headers: { 'X-CMPRI-Notepad-View': 'editor' } }, restoredFromCache ? null : bootstrap) as NotepadBootstrap;
           // Authentication can change while the first GET is in flight, before
           // bootstrap exists. Recheck the actual current account before display.
           const session = await getValidSession();
@@ -212,6 +234,10 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
     const mediaRequest = async (action: string, payload: Record<string, unknown>) => {
       const scope = bootstrap;
       if (!scope) throw Error('Sign in to use Notepad.');
+      if (action === 'attachment-previews') {
+        if (typeof payload.noteId !== 'string' || !NOTEPAD_UUID.test(payload.noteId)) throw Error('Invalid note.');
+        return request('/api/notepad?mediaFor=' + encodeURIComponent(payload.noteId), {}, scope);
+      }
       if (action === 'history') {
         if (typeof payload.id !== 'string' || !NOTEPAD_UUID.test(payload.id)) throw Error('Invalid note.');
         const params = new URLSearchParams({ id: payload.id });
@@ -295,6 +321,9 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
         if (!closingRequested || payload.requestId !== closingRequested.flushId) return;
         closingRequested.flushed = true;
         const coordinator = sync.current;
+        showProtectedClose();
+        finishRequestedClose();
+        if (!closingRequested) return;
         void coordinator?.flushAll().then(finishRequestedClose);
       }
       if (data.type === 'openWorkOrder' && typeof payload.id === 'string' && NOTEPAD_UUID.test(payload.id)) {
@@ -337,7 +366,7 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
           uploads.delete(data.requestId);
           const message = error instanceof Error ? error.message : 'Notepad request failed.';
           post('result', { requestId: data.requestId, error: message });
-          if (uploading) { closingRequested = null; setState(current => ({ ...current, error: true, message })); }
+          if (uploading) { clearCloseRequest(); setState(current => ({ ...current, error: true, message })); }
         });
       }
     };
@@ -349,7 +378,10 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
       const request = (event as CustomEvent<NotepadCloseRequest>).detail;
       if (!request || typeof request.requestId !== 'string' || typeof request.onReady !== 'function' || !bootstrap || !sync.current) return;
       event.preventDefault();
-      closingRequested = { ...request, flushed: false, flushId: '' };
+      if (closingRequested) return;
+      closingRequested = { ...request, flushed: false, flushId: '', keepDraft: false };
+      setCloseState('saving');
+      closeTimer = window.setTimeout(() => { closeDelayElapsed = true; showProtectedClose(); }, 2000);
       flushEditorForClose();
     };
     const localChange = (event: Event) => {
@@ -380,7 +412,7 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
     setSource(`/notepad/editor.html?bridge=${encodeURIComponent(token)}`);
     void load();
     return () => {
-      alive = false; epoch++; controllers.forEach(controller => controller.abort()); sync.current?.stop(); sync.current = null;
+      alive = false; epoch++; window.clearTimeout(closeTimer); controllers.forEach(controller => controller.abort()); sync.current?.stop(); sync.current = null;
       if (subscription) void client.removeChannel(subscription);
       authListener.subscription.unsubscribe(); observer.disconnect();
       window.removeEventListener('cmpri-data-cache-invalidated', localChange);
@@ -388,6 +420,7 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
       window.removeEventListener('message', receive); window.removeEventListener('focus', wake); window.removeEventListener('online', wake); window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', wake); hostElement?.removeEventListener(NOTEPAD_CLOSE_REQUEST, onCloseRequest);
       send.current = () => {};
+      closeKeepingDraft.current = () => {};
     };
   }, [router]);
 
@@ -403,6 +436,9 @@ export default function Notepad({ targetNoteId, onOpenWorkOrder, compact }: Prop
   return <div ref={host} className="cmpri-notepad-host" data-compact={compact || undefined}>
     {notice && <div className="cmpri-notepad-loading" role="status">{notice}<button type="button" onClick={() => void reload.current()}>Retry</button></div>}
     {source && <iframe ref={frame} src={source} title="Notepad" className="cmpri-notepad-frame" allow="local-fonts; camera 'self'" onLoad={() => send.current('hello')} />}
+    {closeState && <div className="cmpri-notepad-loading" role="status">
+      {closeState === 'protected' ? <>Your draft is saved on this device.<button type="button" onClick={() => closeKeepingDraft.current()}>Close and keep draft</button></> : 'Finishing Notepad edits…'}
+    </div>}
     {state.error && <div className="cmpri-notepad-sync-error" role="alert"><span>{state.message}</span><button type="button" onClick={() => void sync.current?.flushAll().then(() => reload.current())}>Retry</button><button type="button" onClick={downloadDrafts}>Download draft</button>{state.conflictIds.length > 0 && <button type="button" onClick={() => void reloadConflicts()}>Reload saved notes</button>}</div>}
   </div>;
 }

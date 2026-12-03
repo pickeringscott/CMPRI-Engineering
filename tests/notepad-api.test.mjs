@@ -18,7 +18,7 @@ function fixture(){
  let signed=true,rpcError=null,preferences={},profile={role:'chief_engineer'};
  const calls=[],state={hotelId:hotel,userId:actor,people:[{id:actor,active:true,taggable:true}],roles:[],notes:[],rows:[],order:[],legacyAliases:{}},uploads=[];
  const admin={from(table){calls.push(['table',table]);const q={select(){return q},eq(){return q},maybeSingle:async()=>({data:{preferences},error:null}),in(){return Promise.resolve({data:uploads,error:null})},upsert:async row=>{calls.push(['order',row]);return{error:null}}};return q},rpc:async(name,args)=>{calls.push([name,args]);return {error:rpcError,data:{id:args.p_id,hotel_id:args.p_hotel,author_user_id:state.notes[0]?.authorId||actor,document:args.p_document,revision:2,created_at:at,updated_at:at,deleted_at:args.p_document?null:at}}}};
- const route=loadTs('src/app/api/notepad/route.ts',{'next/server':{NextResponse:{json}},'@/lib/server/auth':{requireUser:async()=>signed?{principal:{hotelId:hotel,identity:{id:actor},profile},admin}:null},'@/lib/notepad':model,'@/lib/profile-preferences':preferencesTools,'@/lib/server/notepad-document':documentTools,'@/lib/server/notepad-store':{loadNotepad:async(_admin,property,user)=>{calls.push(['load',property,user]);return state},projectNotepadRow:row=>row.document?{...row.document,id:row.id,authorId:row.author_user_id,revision:row.revision,createdAt:row.created_at,updatedAt:row.updated_at}:null,signNotepadAttachments:async()=>{},notepadFileOwners:async(_admin,_hotel,_note,ids)=>new Map(uploads.filter(file=>ids.includes(file.id)).map(file=>[file.id,file.author_user_id]))}},{TextDecoder});
+ const route=loadTs('src/app/api/notepad/route.ts',{'next/server':{NextResponse:{json}},'@/lib/server/auth':{requireUser:async()=>signed?{principal:{hotelId:hotel,identity:{id:actor},profile},admin}:null},'@/lib/notepad':model,'@/lib/profile-preferences':preferencesTools,'@/lib/server/notepad-document':documentTools,'@/lib/server/notepad-store':{loadNotepad:async(_admin,property,user,...options)=>{calls.push(['load',property,user,...options]);return state},projectNotepadRow:row=>row.document?{...row.document,id:row.id,authorId:row.author_user_id,revision:row.revision,createdAt:row.created_at,updatedAt:row.updated_at}:null,signNotepadAttachments:async(_admin,property,notes)=>{calls.push(['sign',property,notes.map(note=>note.id)])},notepadFileOwners:async(_admin,_hotel,_note,ids)=>new Map(uploads.filter(file=>ids.includes(file.id)).map(file=>[file.id,file.author_user_id]))}},{TextDecoder});
  return{route,calls,state,uploads,setSigned:value=>signed=value,setRpcError:value=>rpcError=value,setProfile:(next,setting)=>{profile=next;preferences=setting},body:()=>({id,expectedRevision:null,changeId:change,document:document()})};
 }
 test('Notepad APIs bind every load and mutation to the active principal and reject tenant or ownership injection',async()=>{
@@ -37,6 +37,25 @@ test('Notepad bootstrap derives the signed-in user’s default and applies an ex
  assert.equal((await f.route.GET(request(null))).body.timeFormat,'12h');
  f.setProfile({role:'technician'},{time_format:'24h'});
  assert.equal((await f.route.GET(request(null))).body.timeFormat,'24h');
+});
+test('the editor opens without signing and signs only the authorized selected note on demand',async()=>{
+ const f=fixture();
+ const attachments=[{id:fileId,kind:'file',name:'Photo.png',type:'image/png'}];
+ f.state.notes=[{...document(),id,attachments},{...document(),id:owner,attachments:[]}];
+ const bootstrap=request(null);
+ bootstrap.headers.set('X-CMPRI-Notepad-View','editor');
+ assert.equal((await f.route.GET(bootstrap)).body.notes.length,2);
+ assert.deepEqual(f.calls[0],['load',hotel,actor,false]);
+ assert.ok(f.calls.every(([operation])=>operation!=='sign'));
+ const preview=await f.route.GET(request(null,'https://fixture.invalid/api/notepad?mediaFor='+id));
+ assert.equal(preview.body.noteId,id);
+ assert.deepEqual(preview.body.attachments,attachments);
+ const [signed]=f.calls.filter(([operation])=>operation==='sign');
+ assert.equal(signed[1],hotel);
+ assert.deepEqual(Array.from(signed[2]),[id]);
+ assert.equal((await f.route.GET(request(null,'https://fixture.invalid/api/notepad?mediaFor='+fileId))).status,404);
+ assert.equal((await f.route.GET(request(null,'https://fixture.invalid/api/notepad?mediaFor=invalid'))).status,400);
+ assert.equal(f.calls.filter(([operation])=>operation==='sign').length,1);
 });
 test('Edit History binds note pagination to the authenticated account and property',async()=>{
  let signed=true;

@@ -21,7 +21,7 @@
 
 .radar {
   transform: translateY(100%);
-  background: #1c261c;
+  background: #000;
 }
 
 .radar:not([inert]) { pointer-events: auto; }
@@ -42,14 +42,14 @@
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid #737766;
+  border: 1px solid #777;
   border-radius: 4px 0 0 0;
-  background: #192219e8;
-  color: #fff8e6;
+  background: #000;
+  color: #fff;
   pointer-events: auto;
 }
 
-.toggle:focus-visible { outline: 2px solid #ffcd00; outline-offset: -2px; }
+.toggle:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .dock[data-expanded="true"] .toggle { bottom: calc(100% - var(--radar-control-size)); border-radius: 0 0 0 4px; }
 .dock[data-expanded="true"] .radar { transform: translateY(0); }
 .dock[data-expanded="true"] .dial { clip-path: inset(0 0 100%); }

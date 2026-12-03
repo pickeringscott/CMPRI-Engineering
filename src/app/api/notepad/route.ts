@@ -17,10 +17,21 @@ const sameAudience = (a:NotepadDocument['audience'],b:NotepadDocument['audience'
 export async function GET(request:NextRequest) {
   const auth=await principal(request);if(!auth)return response({error:'Sign in is required.'},401);
   const id=request.nextUrl.searchParams.get('id');if(id&&!NOTEPAD_UUID.test(id))return response({error:'Invalid note.'},400);
+  const mediaFor = request.nextUrl.searchParams.get('mediaFor');
+  if (mediaFor !== null && (!NOTEPAD_UUID.test(mediaFor) || id)) return response({error:'Invalid note.'},400);
   try {
     const { hotelId: property, identity, profile } = auth.principal;
+    if (mediaFor) {
+      const { notes, legacyAliases } = await loadNotepad(auth.admin, property, identity.id, false);
+      const note = notes.find(item => item.id === (legacyAliases[mediaFor] || mediaFor));
+      if (!note) return response({error:'This note is unavailable.'},404);
+      await signNotepadAttachments(auth.admin, property, [note], legacyAliases);
+      return response({noteId: note.id, attachments: note.attachments});
+    }
     const [notepad, preferences] = await Promise.all([
-      loadNotepad(auth.admin,property,identity.id),
+      request.headers.get('X-CMPRI-Notepad-View') === 'editor'
+        ? loadNotepad(auth.admin,property,identity.id,false)
+        : loadNotepad(auth.admin,property,identity.id),
       auth.admin.from('profiles').select('preferences').eq('id',identity.id).maybeSingle(),
     ]);
     const {hotelId,userId,people,roles,notes,order,legacyAliases}=notepad;

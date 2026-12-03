@@ -172,15 +172,11 @@ test('interval placement preserves free gaps, handles saved ordering and cannot 
 });
 
 test('restored title and expanded row hitboxes stay separate, and both rows are immediately actionable', async () => {
-  const h = fixture();
+  const h = fixture({ collapsed: names.filter(name => !['Assets & Inventory', 'Safety & Logs'].includes(name)) });
   try {
     h.disjoint();
-    assert.equal(parseFloat(h.field('Assets & Inventory').style.left), 246);
-    assert.ok(parseFloat(h.field('Safety & Logs').style.left) > 343);
-    assert.equal(h.field('Safety & Logs').requestedX, 343);
-    for (const name of ['Daily Work', 'Rooms & Reports', 'Admin', 'Account']) assert.equal(parseFloat(h.field(name).style.left), saved[name]);
+    for (const name of names) assert.equal(h.field(name).requestedX, saved[name]);
     assert.equal(h.saves.length, 0, 'display repair must not save account data');
-    h.open('Assets & Inventory'); h.open('Safety & Logs');
     const a = h.field('Assets & Inventory').getBoundingClientRect(), b = h.field('Safety & Logs').getBoundingClientRect();
     assert.ok(Math.min(a.right, b.right) < Math.max(a.left, b.left), 'expanded content rows must stay separate');
     const firstAction = h.field('Assets & Inventory').querySelector('.action');
@@ -195,27 +191,73 @@ test('restored title and expanded row hitboxes stay separate, and both rows are 
   } finally { h.close(); }
 });
 
-test('refusing a crowded row preserves open state and an oversized first row remains scrollable', () => {
-  const h = fixture({ width: 240, ask: false, tabWidths: { 'Assets & Inventory': 400 } });
+test('a clear tab opens in place, and a blocked tab moves right at full width without moving other captions', async () => {
+  const positions = { ...saved, 'Rooms & Reports': 99, 'Safety & Logs': 750, 'Assets & Inventory': 650 };
+  const h = fixture({ width: 1100, ask: false, positions });
   try {
-    h.open('Assets & Inventory');
-    const assets = h.field('Assets & Inventory');
-    const safety = h.field('Safety & Logs');
+    const daily = h.field('Daily Work');
+    const rooms = h.field('Rooms & Reports');
+    const railWidth = h.root.scrollWidth;
+    const left = daily.style.left;
+    rooms.style.left = `${Number.parseFloat(rooms.style.left).toFixed(4)}px`;
+    h.open('Daily Work');
+    assert.equal(daily.querySelector('legend').getAttribute('aria-expanded'), 'true');
+    assert.equal(daily.style.left, left);
+    const before = h.state().map(({ label, left }) => [label, left]);
+    const beforeRooms = rooms.getBoundingClientRect().left;
+    assert.ok(beforeRooms < daily.getBoundingClientRect().right, 'the clicked tab is above the open row');
+    h.open('Rooms & Reports');
+    assert.equal(rooms.querySelector('legend').getAttribute('aria-expanded'), 'true');
+    assert.ok(rooms.getBoundingClientRect().left >= daily.getBoundingClientRect().right);
+    assert.equal(rooms.getBoundingClientRect().width, rooms.fittedWidth);
+    assert.equal(h.root.scrollLeft, 0);
+    assert.equal(h.root.scrollWidth, railWidth);
+    await h.flush();
+    assert.deepEqual(h.state().filter(({ label }) => label !== 'Rooms & Reports').map(({ label, left }) => [label, left]),
+      before.filter(([label]) => label !== 'Rooms & Reports'));
+  } finally { h.close(); }
+});
+
+test('an opening that cannot fit leaves every position and width unchanged and fades the capacity notice', () => {
+  const h = fixture({ width: 520, ask: false });
+  try {
+    h.open('Daily Work');
+    const daily = h.field('Daily Work');
+    const rooms = h.field('Rooms & Reports');
     const notice = h.document.querySelector('.cmpri-menu-capacity-notice[role=status]');
-    assert.equal(assets.querySelector('legend').getAttribute('aria-expanded'), 'true');
-    assert.equal(assets.querySelector('.group-scroll').hidden, false);
-    assert.equal(h.rail.querySelector('.cmpri-menu-rail-scroll').hidden, false);
+    assert.equal(daily.querySelector('legend').getAttribute('aria-expanded'), 'true');
+    assert.equal(daily.getBoundingClientRect().width, daily.fittedWidth);
     const savesBefore = h.saves.length;
-    h.open('Safety & Logs');
-    assert.equal(safety.querySelector('legend').getAttribute('aria-expanded'), 'false');
-    assert.equal(assets.getAttribute('data-active'), 'true');
+    const widthBefore = daily.style.width;
+    const stateBefore = h.state();
+    const scrollBefore = [h.root.scrollLeft, h.root.scrollWidth];
+    h.open('Rooms & Reports');
+    assert.equal(rooms.querySelector('legend').getAttribute('aria-expanded'), 'false');
+    assert.equal(daily.getAttribute('data-active'), 'true');
+    assert.equal(daily.style.width, widthBefore);
+    assert.deepEqual(h.state(), stateBefore);
+    assert.deepEqual([h.root.scrollLeft, h.root.scrollWidth], scrollBefore);
     assert.equal(notice.textContent, 'Close another tab');
     assert.equal(h.saves.length, savesBefore);
     h.hold();
     assert.equal(notice.textContent, '');
-    h.open('Assets & Inventory');
-    h.open('Safety & Logs');
-    assert.equal(safety.querySelector('legend').getAttribute('aria-expanded'), 'true');
+    h.open('Daily Work');
+    h.open('Rooms & Reports');
+    assert.equal(rooms.querySelector('legend').getAttribute('aria-expanded'), 'false', 'a clear row near the right edge still cannot grow the rail');
+  } finally { h.close(); }
+});
+
+test('a panel can use the last visible pixels without extending the title rail', () => {
+  const h = fixture({ width: 522, ask: false, positions: { ...saved, 'Daily Work': 51 } });
+  try {
+    const field = h.field('Daily Work');
+    const start = field.style.left;
+    const before = [h.root.scrollLeft, h.root.scrollWidth];
+    h.open('Daily Work');
+    assert.equal(field.querySelector('legend').getAttribute('aria-expanded'), 'true');
+    assert.equal(field.style.left, start);
+    assert.equal(field.getBoundingClientRect().right, h.root.clientWidth - 1);
+    assert.deepEqual([h.root.scrollLeft, h.root.scrollWidth], before);
   } finally { h.close(); }
 });
 

@@ -1,4 +1,4 @@
-import { placeDashboardTitleTabs, titleTabOutline, titleTabRailWidth } from './dashboard-title-tabs.js';
+import { findDashboardTabOpening, placeDashboardTitleTabs, titleTabOutline, titleTabRailWidth } from './dashboard-title-tabs.js';
 
 /**
  * The approved launcher DOM and gestures, anchored to the title line.
@@ -15,8 +15,8 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   let translate = initialTranslate || identity, tooltip = initialTooltip || translate;
   const presentationLabels = [];
   const PRESS_MS = 320, SLIDE_MS = 240, MOUSE_DRAG_PX = 12, TOUCH_DRAG_PX = 8;
-  const TAB_INSET = 15, TAB_GAP = 5, TAB_HEIGHT = 14, ROW_GAP = 4;
-  let observer, suppressedClick, cancelGesture, active = null, zIndex = 1, openOrder = 0, suppressRailClickUntil = 0;
+  const TAB_INSET = 15, TAB_GAP = 5, TAB_HEIGHT = 14;
+  let observer, suppressedClick, cancelGesture, active = null, zIndex = 1, suppressRailClickUntil = 0;
   const ghosts = new Set(), cleanups = [], itemWidths = new WeakMap();
   root.replaceChildren();
   const preview = document.createElement('div');
@@ -160,6 +160,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     const initialActive = active;
     const initialOpen = new Set(fields().filter(isOpen));
     const initialLayers = new Map(fields().map(field => [field, field.style.zIndex]));
+    const initialSlots = new Map(fields().map(field => [field, field.openingX]));
     const touchedFields = new Set([origin]);
     const start = { x: event.clientX, y: event.clientY, scroll: container.scrollLeft, hostLeft: host.scrollLeft, hostTop: host.scrollTop };
     const rect = item.getBoundingClientRect(), grab = { x: start.x - rect.left, y: start.y - rect.top };
@@ -206,11 +207,11 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
         return;
       const targetSurface = next.tab ? next.field.querySelector('legend') : next.row;
       const before = targetSurface.getBoundingClientRect();
-      if ((active !== next.field || !isOpen(next.field)) && openField(next.field, false)) {
-        next.field.querySelector('legend').focus({ preventScroll: true });
-      }
       const previousField = item.closest('fieldset');
       const sameRow = previousField === next.field;
+      if (active !== next.field && (isOpen(next.field) || !sameRow) && openField(next.field, false)) {
+        next.field.querySelector('legend').focus({ preventScroll: true });
+      }
       if (!settle && sameRow && !next.tab && performance.now() < slideUntil)
         return;
       const target = next.tab ? null : insertion(next.row);
@@ -338,11 +339,13 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
           if (!initialOpen.has(field) && field !== droppedOn) {
             field.classList.add('collapsed');
             field.querySelector('legend').setAttribute('aria-expanded', 'false');
+            field.openingX = initialSlots.get(field);
           }
         }
         if (!next) {
           setActive(initialActive);
           for (const [field, layer] of initialLayers) field.style.zIndex = layer;
+          for (const [field, position] of initialSlots) field.openingX = position;
           initialActive?.querySelector('legend').focus({ preventScroll: true });
         }
         ghost.remove();
@@ -400,7 +403,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   const viewportWidth = () => Math.max(1, root.clientWidth - 3);
   const widthLimit = field => Math.min(field.fittedWidth, viewportWidth());
   const minimumRowWidth = field => Math.min(field.minimumWidth, widthLimit(field));
-  const requiredWidth = open => open.reduce((sum, field) => sum + minimumRowWidth(field), 0) + Math.max(0, open.length - 1) * ROW_GAP;
+  const normalRowWidth = field => Math.min(widthLimit(field), Math.max(minimumRowWidth(field), field.requestedWidth || field.fittedWidth));
   const intrinsicTabWidth = title => Math.max(title.offsetWidth, Math.ceil(Number.parseFloat(getComputedStyle(title).width) || 0));
   function fitTab(field) {
     const title = field.querySelector('legend');
@@ -414,17 +417,12 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     }
     field.querySelector('.tab-resize-edge').style.left = `${title.offsetLeft + width - 3}px`;
   }
+  const fitRow = field => {
+    field.style.minWidth = `${minimumRowWidth(field)}px`;
+    field.style.width = `${normalRowWidth(field)}px`;
+  };
   const renderPositions = () => {
-    const open = fields().filter(isOpen).sort((a, b) => a.openOrder - b.openOrder);
-    let leftover = Math.max(0, viewportWidth() - requiredWidth(open));
-    for (const field of open) {
-      const minimum = minimumRowWidth(field);
-      const preferred = Math.min(widthLimit(field), Math.max(minimum, field.requestedWidth || field.fittedWidth));
-      const extra = Math.min(leftover, preferred - minimum);
-      leftover -= extra;
-      field.style.minWidth = `${minimum}px`;
-      field.style.width = `${minimum + extra}px`;
-    }
+    fields().filter(isOpen).forEach(fitRow);
     placeDashboardTitleTabs(root, bar);
     fields().forEach(field => field.drawOutline());
     stageHeight();
@@ -432,6 +430,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   const boundPosition = (field, x) => Math.round(Math.max(0, Math.min(x, titleTabRailWidth(root, bar) - field.tabWidth - 26)));
   const setPosition = (field, x) => {
     field.positionX = boundPosition(field, x);
+    if (field.openingX !== undefined) field.openingX = field.positionX;
     renderPositions();
   };
   const place = (preserveGesture = false) => {
@@ -494,26 +493,31 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     return edge;
   }
   function openField(field, notify = true) {
-    if (!isOpen(field) && requiredWidth([...fields().filter(isOpen), field]) > viewportWidth()) {
-      if (notify) showCapacityNotice();
-      return false;
+    if (!isOpen(field)) {
+      // Measure the prospective open outline without moving the currently painted tabs.
+      const { width, minWidth } = field.style;
+      field.classList.remove('collapsed');
+      fitRow(field);
+      const position = findDashboardTabOpening(root, bar, field);
+      if (position === undefined) {
+        field.classList.add('collapsed');
+        field.style.width = width;
+        field.style.minWidth = minWidth;
+        if (notify) showCapacityNotice();
+        return false;
+      }
+      for (const current of fields()) current.openingX = displayedX(current);
+      field.openingX = position;
+      field.querySelector('legend').setAttribute('aria-expanded', 'true');
+      renderPositions();
     }
-    if (!isOpen(field)) field.openOrder = ++openOrder;
-    field.classList.remove('collapsed');
-    field.querySelector('legend').setAttribute('aria-expanded', 'true');
     setActive(field);
-    place(Boolean(cancelGesture));
-    const left = displayedX(field), right = left + Number.parseFloat(field.style.width);
-    if (notify) {
-      if (left < root.scrollLeft) root.scrollLeft = left;
-      else if (right > root.scrollLeft + viewportWidth()) root.scrollLeft = right - viewportWidth();
-    }
-    syncRailScroll();
     return true;
   }
   function activate(field) {
     if (isOpen(field)) {
       field.classList.add('collapsed');
+      field.openingX = undefined;
       field.querySelector('legend').setAttribute('aria-expanded', 'false');
       if (active === field) {
         const remaining = fields().filter(isOpen).sort((a, b) => Number(b.style.zIndex) - Number(a.style.zIndex));
@@ -529,7 +533,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       return;
     suppressedClick = undefined;
     const touch = event.pointerType !== 'mouse';
-    const initialX = field.positionX, initialDisplayX = displayedX(field), initialScroll = root.scrollLeft, initialZ = field.style.zIndex;
+    const initialX = field.positionX, initialSlotX = field.openingX, initialDisplayX = displayedX(field), initialScroll = root.scrollLeft, initialZ = field.style.zIndex;
     let last = event, dragging = false, moved = false, swiping = false, frame;
     const within = () => { const { left, right, top } = root.getBoundingClientRect(); return last.clientX >= left && last.clientX <= right && last.clientY >= top - 1 && last.clientY <= top + TAB_HEIGHT + 1; };
     const displace = () => { if (moved && within())
@@ -592,11 +596,13 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
         suppressRailClickUntil = performance.now() + 400;
         if (cancel || !within()) {
           root.scrollLeft = initialScroll;
-          setPosition(field, initialX);
+          field.positionX = initialX;
+          field.openingX = initialSlotX;
+          renderPositions();
         }
         else {
           displace();
-          if (moved && field.positionX !== initialX) {
+          if (moved && field.positionX !== (initialSlotX ?? initialX)) {
             field.requestedX = field.positionX;
             emit();
           }
@@ -722,7 +728,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     title.onkeydown = e => {
       if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault();
-        setPosition(field, field.positionX + (e.key === 'ArrowLeft' ? -10 : 10));
+        setPosition(field, (field.openingX ?? field.positionX) + (e.key === 'ArrowLeft' ? -10 : 10));
         field.requestedX = field.positionX;
         stageHeight();
         emit();
@@ -757,10 +763,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       field.classList.add('collapsed');
       title.setAttribute('aria-expanded', 'false');
     }
-    else {
-      field.openOrder = ++openOrder;
-      setActive(field);
-    }
+    else setActive(field);
   }
   const preferred = fields().find(field => isOpen(field) && label(field) === layout.active);
   if (preferred || layout.active === null)

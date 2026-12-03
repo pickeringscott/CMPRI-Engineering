@@ -1202,7 +1202,7 @@ export default function GlobalModalHost() {
               : <EmbeddedModalFrame
                 allow="camera" entryId={entry.id} register={registerFrame} title={entry.title}
                 src={entry.href} onLoad={event => handleEmbeddedLoad(event, entry)}
-                className="block size-full min-h-0 min-w-0 border-0 bg-slate-950"
+                className="cmpri-modal-content-frame block size-full min-h-0 min-w-0 border-0"
               />}
           </DesktopWindow>
         );
@@ -1281,7 +1281,7 @@ export default function GlobalModalHost() {
                 src={entry.href}
                 scrolling="yes"
                 onLoad={(event) => handleEmbeddedLoad(event, entry)}
-                className="min-h-0 min-w-0 flex-1 overscroll-contain border-0 bg-white"
+                className="cmpri-modal-content-frame min-h-0 min-w-0 flex-1 overscroll-contain border-0"
                 style={{ pointerEvents: isTop ? "auto" : "none" }}
               />}
             </div>

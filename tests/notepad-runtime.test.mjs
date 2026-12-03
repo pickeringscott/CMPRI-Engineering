@@ -140,6 +140,34 @@ test('the approved Familiar Sidebar boots from authenticated data with the exact
   } finally {s.cleanup();}
 });
 
+test('the selected note can be edited while its private attachment preview loads', async () => {
+  const file = {id: uuid(30), kind: 'file', name: 'Pump.jpg', type: 'image/jpeg', size: 120};
+  const original = makeNote({attachments: [file], content: `<p data-item-id="${uuid(20)}">Pump photo <span data-notepad-attachment-id="${file.id}" contenteditable="false"></span></p>`});
+  const other = makeNote({id: uuid(11), title: 'Other note', attachments: [{...file, id: uuid(31)}]});
+  const s = setup({notes: [original, other]});
+  try {
+    const requests = () => s.outgoing.filter(({data}) => data.type === 'request' && data.action === 'attachment-previews');
+    assert.equal(s.find('#note-title').value, original.title);
+    assert.equal(s.document.querySelector('[data-open-inline-attachment] img'), null);
+    assert.deepEqual(requests().map(({data}) => data.payload.noteId), [original.id]);
+
+    s.input('#note-title', 'Updated pump note');
+    const url = 'https://fixture.example/signed-pump.jpg';
+    s.send('result', {requestId: requests()[0].data.requestId, result: {noteId: original.id, attachments: [{...file, url}]}});
+    await tick();
+
+    assert.equal(s.find('#note-title').value, 'Updated pump note');
+    assert.equal(s.find('[data-open-inline-attachment] img').src, url);
+    s.send('flush', {requestId: 'fixture-close'});
+    assert.equal(s.latestSave().document.title, 'Updated pump note');
+    assert.equal(s.latestSave().document.attachments[0].url, undefined);
+
+    s.click(`[data-note="${other.id}"]`);
+    await tick();
+    assert.deepEqual(requests().map(({data}) => data.payload.noteId), [original.id, other.id]);
+  } finally {s.cleanup();}
+});
+
 test('the mobile sidebar grip collapses left and reopens at the saved width', () => {
   const s = setup();
   try {

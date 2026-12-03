@@ -54,6 +54,7 @@ test('user, property, permission signature, route filters and transient response
     const isolated=new MemoryDataStore();await new DeviceDataCache(isolated).read('a','/data',policy,async()=>response);assert.equal(isolated.entries.size,0);
   }
   assert.equal(dataCachePolicy('/api/room-operations/guest-reports/drive'),null);assert.equal(dataCachePolicy('/api/session'),null);assert.equal(dataCachePolicy('/api/profile'),null);assert.equal(dataCachePolicy('/api/work-orders/00000000-0000-4000-8000-000000000001'),null);
+  assert.equal(dataCachePolicy('/api/room-operations',new URLSearchParams('projection=client')),null);
   assert.equal(dataCachePolicy('/api/work-orders/references').durable,true);
   assert.equal(dataCachePolicy('/api/work-orders/00000000-0000-4000-8000-000000000001/troubleshooting'),null);
   assert.equal(dataCachePolicy('/api/maintenance-reference',new URLSearchParams('assetId=asset&source=asset-upload')),null);

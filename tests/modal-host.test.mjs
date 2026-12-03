@@ -297,7 +297,8 @@ test('temporary user passwords are masked and excluded from normal autocomplete'
 test('Engineering Dashboard screen-launch controls are real buttons that open desktop windows', () => {
   const dashboard = readFileSync(new URL('../src/app/engineering/page.tsx', import.meta.url), 'utf8');
   const launchers = dashboard.slice(dashboard.indexOf('const launchers'), dashboard.indexOf('function launch('));
-  const navigation = dashboard.slice(dashboard.indexOf('<nav aria-label={t("Open dashboard windows")}'), dashboard.indexOf('</nav>'));
+  const titleBar = readFileSync(new URL('../src/components/desktop/DashboardTitleBar.tsx', import.meta.url), 'utf8');
+  const navigation = titleBar.slice(titleBar.indexOf('<nav aria-label={t("Open dashboard windows")}'), titleBar.indexOf('</nav>'));
   const routes = [
     '/engineering/preventive-maintenance',
     '/engineering/purchasing',
@@ -316,7 +317,8 @@ test('Engineering Dashboard screen-launch controls are real buttons that open de
   }
   assert.match(dashboard, /function DashboardLauncherButton[\s\S]*?<button[\s\S]*?data-cmpri-desktop-launch=\{launcher\.key\}/);
   assert.match(dashboard, /availableLaunchers = launchers\.filter/);
-  assert.match(navigation, /<ApprovedDashboardMenus anchored[^>]*groups=\{visibleLauncherGroups\} onLaunch=\{launch\}/);
+  assert.match(dashboard, /menu=\{<ApprovedDashboardMenus anchored[^>]*groups=\{visibleLauncherGroups\} onLaunch=\{launch\}/);
+  assert.match(navigation, /\{menu\}/);
   assert.match(launchers, /hasCapability\(session, "(?:view_dashboard|submit|edit_tickets|manage_assets|manage_rooms|manage_users|review_feedback|view_profiles)"\)/);
   assert.doesNotMatch(navigation, /<a\b|data-cmpri-modal-trigger/);
   assert.match(dashboard, /onClick=\{event => onLaunch\(launcher, Date\.now\(\), event\.currentTarget\)\}/);

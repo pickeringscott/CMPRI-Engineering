@@ -566,6 +566,25 @@ test('GET allows safe readings while reporting unavailable activity, without cla
  const f=fixture({controlHistoryError:true});const result=await f.handlers.GET(f.request);
  assert.equal(result.status,200);assert.equal(result.body.daily_entries,null);assert.match(result.body.daily_entries_error,/activity could not be loaded/);
 });
+test('editor GET returns a usable saved day and role flags without waiting for the audit',async()=>{
+ for(const [role,canEditSaved] of [['system_admin',true],['technician',false]]) {
+  const f=fixture({role,existing:{id:'saved',revision:2,retest_submission:{id:'retest'}},readingHistoryError:true,controlHistoryError:true});
+  f.request.nextUrl.searchParams.set('view','editor');
+  const result=await f.handlers.GET(f.request);
+  assert.equal(result.status,200);
+  assert.equal(result.body.facility.id,facilityId);
+  assert.equal(result.body.log.revision,2);
+  assert.equal(result.body.can_edit,true);
+  assert.equal(result.body.can_edit_saved,canEditSaved);
+  assert.equal('daily_entries' in result.body,false);
+  assert.ok(f.calls.every(call=>call.table==='pool_daily_logs'));
+  assert.equal(f.writes.length,0);
+ }
+ const unauthorized=fixture({role:'Front Desk'});
+ unauthorized.request.nextUrl.searchParams.set('view','editor');
+ assert.equal((await unauthorized.handlers.GET(unauthorized.request)).status,403);
+ assert.equal(unauthorized.calls.length,0);
+});
 test('GET does not hide missing retest audit history',async()=>{
  const f=fixture({existing:{id:'saved',retest_submission:{id:'retest'}},readingHistoryError:true});
  const result=await f.handlers.GET(f.request);
