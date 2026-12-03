@@ -7,7 +7,7 @@ import type { FrontDeskGuide } from "@/lib/dashboard/front-desk-guides";
 import { modalThemeStyle } from "@/lib/ui/header-palette";
 import GuidePdfViewer from "./GuidePdfViewer";
 
-/** Reuse the in-app PDF viewer for both guide buttons and the existing dropdown. */
+/** Open a guide PDF from the dedicated dashboard tab. */
 export function useTroubleshootingGuideViewer() {
   const { t } = useUiLanguage();
   const [selected, setSelected] = useState<FrontDeskGuide | null>(null);

@@ -10,9 +10,6 @@
 [data-cmpri-desktop-weather-active] {
   --cmpri-weather-widget-size:min(225px,35vw,55dvh);
 }
-[data-cmpri-desktop-weather-active] .cmpri-desktop-pool-notice {
-  bottom:calc(max(12px,env(safe-area-inset-bottom,0px)) + 48px);
-}
 .seasonal-weather-estimate {
   position:fixed; z-index:2; bottom:max(12px,env(safe-area-inset-bottom));
   left:max(16px,env(safe-area-inset-left)); margin:0; color:#000;

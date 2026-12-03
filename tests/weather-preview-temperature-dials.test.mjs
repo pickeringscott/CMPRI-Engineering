@@ -220,6 +220,8 @@ test('KCMI observation renders before forecast; hourly cards share the palette a
     await new Promise((resolve) => setImmediate(resolve));
     const current = f.window.document.getElementById('liveTemperature');
     assert.equal(current.querySelector('.wv-temperature-value').textContent, '-10°');
+    const windChill = current.querySelector('.wv-temperature-value + .wv-dial-wind-chill');
+    assert.deepEqual(Array.from(windChill.children, (part) => part.textContent), ['WC:', '-21°F']);
     assert.equal(current.querySelectorAll('.wv-dial-segment').length, 0);
     assert.match(current.querySelector('.wv-temperature-dial').title, /Hourly forecast loading/);
     assert.match(f.window.document.getElementById('liveObservationTime').textContent, /2026-11-20 11:53 CST/);
@@ -248,6 +250,38 @@ test('KCMI observation renders before forecast; hourly cards share the palette a
     assert.equal(f.window.document.querySelector('#nwsHourlySource, #nwsExtendedSource, #nwsAccumulationSource, #liveFeedStatus'), null);
     assert.deepEqual(reads.sort(), ['alerts', 'forecast', 'history', 'observation']);
     assert.equal(f.window.nwsLiveView.getState().databaseCalls, 0);
+  } finally { f.close(); }
+});
+
+test('wind chill uses the reported observation, including zero, and disappears when unavailable', async () => {
+  const f = fixture();
+  try {
+    const properties = { timestamp: new Date(NOW).toISOString(), temperature: { value: 46, unitCode: 'wmoUnit:degF' },
+      heatIndex: { value: 49, unitCode: 'wmoUnit:degF' } };
+    f.window.fetch = async (input) => {
+      const part = new URL(input, f.window.location.href).searchParams.get('part');
+      return { ok: true, json: async () => ({ resources: part === 'observation' ? { observation: { status: 'live', data: { properties } } } : {} }) };
+    };
+    f.window.eval(viewSource);
+    await f.window.nwsLiveView.open();
+    const current = f.window.document.getElementById('liveTemperature');
+    assert.equal(current.querySelector('.wv-dial-wind-chill'), null);
+    assert.equal(current.querySelector('#liveFeelsLike').textContent, 'Feels Like 49°');
+
+    for (const [reading, expected] of [
+      [{ value: 42, unitCode: 'wmoUnit:degF' }, '42°F'],
+      [{ value: 0, unitCode: 'wmoUnit:degF' }, '0°F'],
+      [{ value: 0, unitCode: 'wmoUnit:degC' }, '32°F'],
+      [{ value: null, unitCode: 'wmoUnit:degF' }, null],
+      [{ value: 10, unitCode: 'wmoUnit:unknown' }, null],
+    ]) {
+      properties.windChill = reading;
+      await f.window.nwsLiveView.refresh();
+      const row = current.querySelector('.wv-temperature-value + .wv-dial-wind-chill');
+      if (expected === null) assert.equal(row, null);
+      else assert.deepEqual(Array.from(row.children, (part) => part.textContent), ['WC:', expected]);
+    }
+    assert.equal(current.querySelector('#liveFeelsLike').textContent, 'Feels Like 49°');
   } finally { f.close(); }
 });
 

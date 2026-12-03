@@ -33,15 +33,14 @@ async def install_extras(ctx):
  await ctx.route('**/api/**',extras)
 
 async def audit_guides(browser,width,results):
- # Quick Guides belong to management; engineering roles intentionally lack this menu.
  ctx=await browser.new_context(viewport={'width':width,'height':1000},is_mobile=width<640,has_touch=width<640)
- await install(ctx,'manager')
+ await install(ctx,'front_desk_manager',layouts={'front_desk_manager':GUIDE_LAYOUT})
  page=await ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  await page.goto(BASE+'/engineering');await page.locator('.cmpri-header-v23').wait_for(timeout=60000)
- select=page.get_by_role('combobox',name='Front Desk Quick Guides',exact=True)
+ await expect(page.get_by_role('combobox',name='Front Desk Quick Guides',exact=True)).to_have_count(0)
  for guide in ['enseo','dormakaba','guest-room']:
-  await select.select_option(guide)
-  viewer=page.locator('dialog[open]');await viewer.wait_for()
+  _,viewer=await open_dashboard_troubleshooting_guide(page,guide)
+  await viewer.wait_for()
   await viewer.locator('canvas').first.wait_for(timeout=30000)
   scan=await page.evaluate(SCAN,'dialog[open],dialog[open] *');findings=scan['findings']
   assert scan['stats']['elements']>0,'Guide scan counted no elements'

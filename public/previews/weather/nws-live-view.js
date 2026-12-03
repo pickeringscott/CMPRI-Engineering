@@ -321,13 +321,14 @@
     const day = fillTodayHistory(forecastDay || { ...observedDay, label: 'Today', segments: [], high: null, low: null, hourly: [], extended: [] });
     const wind = available ? quantity(p.windSpeed, 'wind') : null, gust = available ? quantity(p.windGust, 'wind') : null;
     const visibility = available ? quantity(p.visibility, 'visibility') : null;
-    const feels = available ? quantity(p.windChill, 'temperature') ?? quantity(p.heatIndex, 'temperature') : null;
+    const windChill = available ? quantity(p.windChill, 'temperature') : null;
+    const feels = windChill ?? (available ? quantity(p.heatIndex, 'temperature') : null);
     astronomyDecoration?.destroy(); astronomyDecoration = null;
     host.replaceChildren(visuals.temperatureDial(day, { current: true, observedTemperature: observed, observedDay,
       pending: hourly.pending, stale: hourly.status === 'stale' || resource('grid').status === 'stale',
       conditionText: available ? p.textDescription || 'Condition not reported' : observation.pending ? 'Awaiting observation' : 'Conditions unavailable',
       icon: available ? p.icon : null, windSpeed: wind === null ? null : round(wind) + ' MPH', windDirection: p?.windDirection?.value,
-      gustText: gust === null ? null : round(gust), visibility: visibility === null ? null : visibility > 0 && visibility < .1 ? '<0.1' : round(visibility, 1), feelsLike: feels }));
+      gustText: gust === null ? null : round(gust), visibility: visibility === null ? null : visibility > 0 && visibility < .1 ? '<0.1' : round(visibility, 1), windChill, feelsLike: feels }));
     decorateAstronomy();
     renderCurrentGraphs(timeline, observedDay);
   }

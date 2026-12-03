@@ -17,7 +17,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { getValidSession, signOutDevice } from "@/lib/supabase/client";
 import { enforceSessionPreference } from "@/lib/auth/session-preference";
 import { hasCapability, loadCmpriSession, type CmpriClientSession } from "@/lib/auth/client-session";
-import { usesChiefEngineerMobileLayout } from "@/lib/dashboard/chief-engineer-mobile";
 import { accountRoleDisplayName } from "@/lib/account-display";
 import {
   clearServerDashboardNotifications,
@@ -61,11 +60,9 @@ import WeatherPreviewWindow from "@/components/desktop/WeatherPreviewWindow";
 import { useWeatherManualAlertHosts } from "@/components/WeatherManualAlertProvider";
 import { armWeatherWarningSound } from "@/lib/weather-warning-sound";
 import DashboardNotificationBell from "@/components/DashboardNotificationBell";
-import TroubleshootingGuideDropdown from "@/components/TroubleshootingGuideDropdown";
 import { useTroubleshootingGuideViewer } from "@/components/useTroubleshootingGuideViewer";
 import WorkOrderListWindow, { isPendingApproval, type DesktopWorkOrder, type DesktopWorkOrderDraft } from "@/components/desktop/WorkOrderListWindow";
 import WorkOrderApprovalsWindow from "@/components/desktop/WorkOrderApprovalsWindow";
-import { canAccessTroubleshootingGuides } from "@/lib/room-ranker-access";
 import { likelyDuplicate } from "@/lib/work-order-duplicates";
 
 const NEW_ORDER_SOUND_PREF_KEY = "cmpri:new-order-sound:v1";
@@ -766,9 +763,7 @@ export default function EngineeringDashboardPage() {
   const canReadChiefOnlyModules = canReadChiefModules(session.user);
   const frontDeskLayout = roleKey(session.user.role) === "front_desk";
   const threeTabLayout = usesThreeTabDashboard(session.user.role);
-  const chiefEngineerMobileLayout = usesChiefEngineerMobileLayout(session.user);
   const isHousekeepingDashboard = roleKey(session.user.role) === "housekeeping";
-  const canOpenTroubleshootingGuides = canAccessTroubleshootingGuides(session.user);
   const showFrontDeskGuidesTab = showsFrontDeskGuidesTab(session.user.role);
   const awaitingApproval = orders.filter(isPendingApproval);
   const displayName = session.user.name?.trim() || t("Name not set");
@@ -967,14 +962,8 @@ export default function EngineeringDashboardPage() {
           {createWorkOrderLauncher && <DashboardLauncherButton launcher={createWorkOrderLauncher} open={openKeys.has(createWorkOrderLauncher.key)} onLaunch={launch} className="cmpri-header-create" />}
         </div>}
         menu={<ApprovedDashboardMenus anchored askEnabled={isRecognizedChiefEngineer(session.user)} restriction={frontDeskLayout ? "front_desk" : isHousekeepingDashboard ? "housekeeping" : null} groups={visibleLauncherGroups} onLaunch={launch} userId={session.user.id} hotelId={session.hotelId} />}
-      >
-        {frontDeskLayout && <div role="status" aria-live="polite" className="cmpri-desktop-pool-notice fixed bottom-4 right-4 z-50 max-w-[min(24rem,calc(100vw-2rem))]"><PoolStatus noticeOnly onOpen={event => openPoolStatus(event.currentTarget)}/></div>}
-      </DashboardTitleBar>
+      />
       {showFrontDeskGuidesTab && guideViewer}
-
-      <div className="flex shrink-0 flex-col items-start gap-0.5 px-0.5 empty:hidden">
-        {canOpenTroubleshootingGuides && (chiefEngineerMobileLayout ? <div className="hidden lg:contents"><TroubleshootingGuideDropdown /></div> : <TroubleshootingGuideDropdown />)}
-      </div>
 
       <div ref={setWeatherBulletinHost} data-weather-desktop-bulletin-host className="relative z-[200] w-full shrink-0" />
 

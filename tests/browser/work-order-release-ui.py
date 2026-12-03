@@ -4,6 +4,7 @@ import asyncio,json,time,os
 from pathlib import Path
 from urllib.parse import urlparse,parse_qs
 from playwright.async_api import async_playwright,expect
+from cmpri_fixture import GUIDE_ROLES, GUIDE_TAB, reveal_dashboard_launcher
 BASE=os.environ.get('CMPRI_TEST_BASE_URL','http://127.0.0.1:3116').rstrip('/')
 assert urlparse(BASE).hostname=='127.0.0.1', 'Use an isolated local Next server only'
 OUT=Path(os.environ.get('CMPRI_TEST_OUTPUT','/tmp/cmpri-release-ui'))
@@ -17,7 +18,7 @@ async def main():
    for width in [384,1360]:
     ctx=await browser.new_context(viewport={'width':width,'height':915},is_mobile=width<640,has_touch=width<640)
     sess={'access_token':'fixture-token','refresh_token':'fixture-refresh','expires_at':int(time.time())+7200,'expires_in':7200,'token_type':'bearer','user':{'id':'fixture-user','email':'fixture@example.invalid'}}
-    await ctx.add_init_script('sessionStorage.setItem("cmpri:auth:v1",'+json.dumps(json.dumps(sess))+');window.__guideUrls=[];window.open=(u)=>{window.__guideUrls.push(u);return null;};')
+    await ctx.add_init_script('sessionStorage.setItem("cmpri:auth:v1",'+json.dumps(json.dumps(sess))+');')
     own={'id':'own','created_by':'fixture-user','issue':'Own draft','location_id':'room-219','room':'Room 219','revision':1,'can_edit':True,'can_delete':True}
     other={'id':'other','created_by':'other-user','issue':'Other account draft','location_id':'room-219','room':'Room 219','revision':1,'can_edit':True,'can_delete':True}
     requests=[]
@@ -49,23 +50,12 @@ async def main():
      await expect(page.get_by_role('button',name='Approve & Submit Draft')).to_be_visible()
     await page.screenshot(path=str(OUT/f'release-form-{role}-{width}.png'),full_page=True)
     await page.goto(BASE+'/engineering')
-    await page.locator('[data-dashboard-title]').wait_for()
-    guides=page.get_by_role('combobox',name='Front Desk Quick Guides')
-    if await guides.count() and await guides.is_visible():
-     assert await guides.locator('option').count()==4
-     for slug in ['enseo','dormakaba','guest-room']:
-      await guides.select_option(slug)
-      dialog=page.get_by_role('dialog');await expect(dialog).to_be_visible()
-      assert await dialog.locator('[data-guide-pdf]').get_attribute('data-guide-pdf')==f'/guides/{slug}.pdf'
-      await dialog.locator('canvas').first.wait_for(timeout=30000)
-      await expect(dialog.get_by_role('alert')).to_have_count(0)
-      await dialog.get_by_role('button',name='Close guide').click()
-      await expect(guides).to_be_focused()
-     assert await page.evaluate('window.__guideUrls')==[]
-    if role=='chief_engineer' and width<640:assert not await guides.is_visible()
-    if role=='chief_engineer' and width<640:await page.locator('[data-chief-mobile-menus]').get_by_role('button',name='Work Orders',exact=False).click()
-    launch=page.get_by_role('menuitem' if role=='chief_engineer' and width<640 else 'button',name='Work Order List',exact=True)
+    await page.locator('.anchored-menu legend').first.wait_for(timeout=60000)
+    await expect(page.get_by_role('combobox',name='Front Desk Quick Guides')).to_have_count(0)
+    await expect(page.get_by_role('button',name=GUIDE_TAB,exact=True)).to_have_count(int(role in GUIDE_ROLES))
+    launch=page.locator('.anchored-menu [data-key="work-order-list"]')
     if await launch.count():
+     await reveal_dashboard_launcher(launch)
      await launch.click();await page.locator('[data-work-order-list-heading]').wait_for()
      kpi=page.locator('#work-order-kpi-filters');await expect(kpi.get_by_role('button')).to_have_count(8)
      for button in await kpi.get_by_role('button').all():

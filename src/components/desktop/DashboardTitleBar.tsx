@@ -14,11 +14,10 @@ type DashboardTitleBarProps = {
   utilities: ReactNode;
   menu: ReactNode;
   onOpenWeather?: MouseEventHandler<HTMLButtonElement>;
-  children?: ReactNode;
 };
 
 export default function DashboardTitleBar({
-  session, className, identity, utilities, menu, onOpenWeather, children,
+  session, className, identity, utilities, menu, onOpenWeather,
 }: DashboardTitleBarProps) {
   const { t } = useUiLanguage();
   const frontDesk = roleKey(session.user.role) === "front_desk";
@@ -63,7 +62,6 @@ export default function DashboardTitleBar({
           <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {children}
     </header>
   );
 }

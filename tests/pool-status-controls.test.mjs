@@ -17,7 +17,7 @@ const require=createRequire(import.meta.url);
 const source=readFileSync('src/components/desktop/PoolStatus.tsx','utf8');
 const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 
-function fixture({canReopen=true,manual=true,fail=false,confirm=true,language="en",controlOnly=false,noticeOnly=false,loadError="",loading=false}={}) {
+function fixture({canReopen=true,manual=true,fail=false,confirm=true,language="en",controlOnly=false,loadError="",loading=false}={}) {
  const requests=[],updated=[],prompts=[];
  const state={closed:true,manual_closed:manual,hours_closed:false,reason:'Maintenance',revision:3,notifications:[]};
  const exports={};
@@ -30,7 +30,7 @@ function fixture({canReopen=true,manual=true,fail=false,confirm=true,language="e
   throw Error(name);
  }});
  const container=document.createElement('div');document.body.appendChild(container);const root=createRoot(container);
- return {state,requests,updated,prompts,container,async render(){await React.act(async()=>root.render(React.createElement(exports.default,{canReopen,controlOnly,noticeOnly})))},async click(text){const button=[...container.querySelectorAll('button')].find(button=>button.textContent===text);assert.ok(button,text);await React.act(async()=>button.dispatchEvent(new dom.window.MouseEvent('click',{bubbles:true})))},async input(value){const input=container.querySelector('input');const setter=Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set;await React.act(async()=>{setter.call(input,value);input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));})},async submit(){await React.act(async()=>container.querySelector('form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})))},async dispose(){await React.act(async()=>root.unmount());container.remove()}};
+ return {state,requests,updated,prompts,container,async render(){await React.act(async()=>root.render(React.createElement(exports.default,{canReopen,controlOnly})))},async click(text){const button=[...container.querySelectorAll('button')].find(button=>button.textContent===text);assert.ok(button,text);await React.act(async()=>button.dispatchEvent(new dom.window.MouseEvent('click',{bubbles:true})))},async input(value){const input=container.querySelector('input');const setter=Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set;await React.act(async()=>{setter.call(input,value);input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));})},async submit(){await React.act(async()=>container.querySelector('form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})))},async dispose(){await React.act(async()=>root.unmount());container.remove()}};
 }
 
 test('authorized staff see only close and open; closing requires a reason',async()=>{
@@ -67,6 +67,7 @@ test('pool revision conflicts return once as HTTP 409 without retrying the actio
 
 test('Spanish header reports pool-specific closed, open and loading states', async () => {
  const f=fixture({language:'es',controlOnly:true});
+ f.state.notifications.push({id:'notice',reason:'Maintenance'});
  try {
   await f.render();assert.equal(f.container.textContent,'Piscina: CERRADA');
   f.state.closed=false;await f.render();assert.equal(f.container.textContent,'Piscina: ABIERTA');
@@ -90,10 +91,7 @@ test('Spanish pool actions localize confirmation and errors without changing sta
  } finally {await f.dispose()}
 });
 
-test('Spanish closure notices wrap the original reason and only known automatic explanations translate', async () => {
- const notice=fixture({language:'es',noticeOnly:true});
- notice.state.notifications.push({id:'notice',reason:'Maintenance'});
- try {await notice.render();assert.equal(notice.container.textContent,'Cierre de piscina: Maintenance');assert.equal(notice.container.querySelector('button').getAttribute('aria-label'),'Notificación de cierre de piscina: Maintenance');assert.equal(notice.requests.length,0)} finally {await notice.dispose()}
+test('Spanish pool status only translates known automatic explanations', async () => {
  const automatic=fixture({language:'es',manual:false});
  automatic.state.reason='AM pH 8.0 is outside 7.2–7.8\nKeep this explanation verbatim';
  try {await automatic.render();assert.match(automatic.container.textContent,/El pH AM, 8.0, está fuera del intervalo de 7.2–7.8/);assert.match(automatic.container.textContent,/Keep this explanation verbatim/)} finally {await automatic.dispose()}

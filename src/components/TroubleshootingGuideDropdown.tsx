@@ -1,8 +1,7 @@
 "use client";
-import { useUiLanguage } from "@/components/UiLanguageProvider";
 
-import { FRONT_DESK_GUIDES, type FrontDeskGuide } from "@/lib/dashboard/front-desk-guides";
-import { useTroubleshootingGuideViewer } from "./useTroubleshootingGuideViewer";
+import { useUiLanguage } from "@/components/UiLanguageProvider";
+import type { FrontDeskGuide } from "@/lib/dashboard/front-desk-guides";
 import styles from "./TroubleshootingGuideDropdown.module.css";
 
 type GuideId = FrontDeskGuide["id"];
@@ -639,27 +638,4 @@ export function GuideContent({ guide }: { guide: GuideId }) {
   if (guide === "enseo") return <EnseoGuide />;
   if (guide === "dormakaba") return <DormakabaGuide />;
   return <GuestRoomGuide />;
-}
-
-export default function TroubleshootingGuideDropdown() {
-  const { t } = useUiLanguage();
-  const { openGuide, guideViewer } = useTroubleshootingGuideViewer();
-  return (
-    <>
-      <select
-        aria-label={t("Front Desk Quick Guides")}
-        defaultValue=""
-        onChange={(event) => {
-          const option = FRONT_DESK_GUIDES.find((guide) => guide.id === event.currentTarget.value);
-          if (option) openGuide(option, event.currentTarget);
-          event.currentTarget.value = "";
-        }}
-        className="min-h-9 max-w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs text-slate-100"
-      >
-        <option value="" disabled>{t("Front Desk Quick Guides")}</option>
-        {FRONT_DESK_GUIDES.map((option) => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
-      </select>
-      {guideViewer}
-    </>
-  );
 }

@@ -128,7 +128,7 @@ test('Engineering and Technician use the compact shared title bar with the exist
   const technician = readFileSync(new URL('../src/app/technician/page.tsx', import.meta.url), 'utf8');
   const styles = readFileSync(new URL('../src/app/dashboard-title-bar.css', import.meta.url), 'utf8');
   const workOrders = readFileSync(new URL('../src/app/work-orders/page.tsx', import.meta.url), 'utf8');
-  const engineeringHeader = engineering.match(/<DashboardTitleBar\b[\s\S]+?<\/DashboardTitleBar>/)?.[0];
+  const engineeringHeader = engineering.match(/<DashboardTitleBar\b[\s\S]+?menu=\{<ApprovedDashboardMenus[^\n]+\/>\}\s*\/>/)?.[0];
   assert.ok(engineeringHeader, 'visible Engineering dashboard renders the shared title bar');
   assert.match(technician, /<DashboardTitleBar\b[\s\S]*?className="cmpri-dashboard-titlebar sticky top-0/);
   assert.match(engineeringHeader, /\{t\("CMPRI"\)\}/);

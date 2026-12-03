@@ -109,8 +109,14 @@ test("creation guidance keeps its single source link above steps without Copy or
   assert.doesNotMatch(guide, /CopyButton|#page=|Manual p\.|Open Manual|Clear check/);
 });
 
-test("native guide dropdown opens exactly the three local PDF exports", () => {
-  assert.match(component, /<select[\s\S]*aria-label=\{t\("Front Desk Quick Guides"\)\}/);
+test("dashboards use only the dedicated tab for the three local guide PDFs", () => {
+  for (const page of ["engineering", "technician", "front-desk"]) {
+    const dashboard = readFileSync(new URL(`../src/app/${page}/page.tsx`, import.meta.url), "utf8");
+    assert.doesNotMatch(dashboard, /TroubleshootingGuideDropdown|Front Desk Quick Guides|canAccessTroubleshootingGuides/);
+    if (page !== "front-desk") assert.match(dashboard, /showFrontDeskGuidesTab && guideViewer/);
+  }
+  assert.doesNotMatch(component, /<select\b/);
+  assert.match(component, /export function GuideContent/);
   assert.doesNotMatch(component + viewer, /window.open/);
   assert.match(viewer, /dialogRef.current.showModal\(\)/);
   assert.doesNotMatch(viewer, /Back to guides/); // One dismiss control in the viewer header.
