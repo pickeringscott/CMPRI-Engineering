@@ -11,11 +11,6 @@ const defaults = Object.freeze({
     tornado: false,
     boards: false,
 });
-const liveTests = Object.freeze({
-    sunPosition: null,
-    moonPosition: null,
-    moonPhase: null,
-});
 const weatherValues = ['intensity', 'mix', 'snow', 'clouds', 'fog', 'lightning'];
 const kinds = new Set(['clear', 'mix', 'rain', 'snow', 'freezingRain', 'sleet', 'hail', 'thunderstorm', 'fog']);
 const centralTime = new Intl.DateTimeFormat('en-US', {
@@ -90,7 +85,6 @@ export function createWeatherControls(options) {
     let current = weatherState(options.getCurrent?.());
     let editing = false;
     let changes = {};
-    let tests = { ...liveTests };
     let pending = false;
     let closing = false;
 
@@ -109,7 +103,6 @@ export function createWeatherControls(options) {
     modal.id = 'seasonal-weather-editor';
     modal.className = 'cmpri-wx-dialog';
     modal.setAttribute('aria-modal','false');
-    if (options.enableTesting) modal.dataset.testing = 'true';
     modal.setAttribute('aria-labelledby', 'cmpri-wx-title');
     modal.innerHTML = `
       <header class="cmpri-wx-titlebar">
@@ -142,12 +135,6 @@ export function createWeatherControls(options) {
         <button type="button" class="cmpri-wx-remove" data-action="remove">Remove</button>
       </div>
       <p class="cmpri-wx-notice" role="status"></p>
-      ${options.enableTesting ? `<fieldset class="cmpri-wx-test" aria-label="Testing only">
-        <h3>Testing only</h3>
-        ${rangeMarkup('sunPosition', 'Sun position')}
-        ${rangeMarkup('moonPosition', 'Moon position')}
-        ${rangeMarkup('moonPhase', 'Moon phase')}
-      </fieldset>` : ''}
       </div></div>
       ${['n','s','w','e','nw','ne','sw','se'].map(edge =>
         `<div class="cmpri-wx-resize" data-resize="${edge}" aria-hidden="true"></div>`).join('')}`;
@@ -241,7 +228,7 @@ export function createWeatherControls(options) {
             freezingRain: 'Freezing rain', sleet: 'Sleet', hail: 'Hail',
             mix: 'Mixed precipitation',
         }[current.kind] : null;
-        const text = value === null ? 'Live' : name === 'mix' ? actualType || precipitationLabel(percent) : percent + '%';
+        const text = name === 'mix' ? actualType || precipitationLabel(percent) : percent + '%';
         output.textContent = text;
         slider.setAttribute('aria-valuetext', text);
     }
@@ -253,25 +240,12 @@ export function createWeatherControls(options) {
             describeControl(field, active[field]);
         }
         for (const field of ['tornado', 'boards']) fields.get(field).checked = active[field];
-        for (const key of options.enableTesting ? Object.keys(liveTests) : []) {
-            const value = tests[key];
-            const slider = fields.get(key);
-            slider.value = value === null ? (key === 'moonPhase' ? 50 : 25) : value * 100;
-            describeControl(key, value);
-        }
-    }
-
-    function resetTesting() {
-        const active = Object.keys(liveTests).some(key => tests[key] !== liveTests[key]);
-        tests = {...liveTests};
-        if (active) options.onTestChange?.({...tests});
     }
 
     function discard() {
         if (Object.keys(changes).length) options.onDraftChange?.(null);
         editing = false;
         changes = {};
-        resetTesting();
         expiration.value = '';
         initialExpiration = '';
         initialExpirationAt = null;
@@ -405,12 +379,6 @@ export function createWeatherControls(options) {
         const name = input.dataset.field;
         if (!editing || pending || !name || name === 'expiration') return;
         const value = input.type === 'checkbox' ? input.checked : Number(input.value) / 100;
-        if (name in tests) {
-            tests[name] = value;
-            describeControl(name, value);
-            options.onTestChange?.({...tests});
-            return;
-        }
         changes[name] = value;
         if (weatherValues.includes(name)) describeControl(name, value);
         options.onDraftChange?.({...changes});

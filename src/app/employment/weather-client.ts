@@ -7,7 +7,6 @@ if (scene) {
   try {
     const dispose = mountDesktopWeather(scene, {
       canEdit: false,
-      enableTesting: false,
       subscribeWeather: subscribeLiveWeather,
       subscribePublishedWeather,
       onOfficialAlert(event: string) {

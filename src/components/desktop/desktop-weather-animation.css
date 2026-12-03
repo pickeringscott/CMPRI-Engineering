@@ -58,7 +58,6 @@
   box-shadow:0 0 0 1px rgba(251,191,36,.15),0 14px 35px #0008;
   color-scheme:dark; font:11px/1.3 system-ui,sans-serif;
 }
-.cmpri-wx-dialog[data-testing="true"] { height:min(330px,calc(100dvh - 74px)); }
 .cmpri-wx-dialog[open] { display:flex; flex-direction:column; }
 .cmpri-wx-dialog[data-active="true"] { z-index:100; }
 .cmpri-wx-dialog[inert] { pointer-events:none; }
@@ -160,8 +159,6 @@
 .cmpri-wx-expiration input::selection { background:#f6cd79; color:#171411; }
 .cmpri-wx-notice { color:#ffb0b4; margin:5px 0 0; font-size:10px; }
 .cmpri-wx-notice:empty { display:none; }
-.cmpri-wx-test { display:grid; gap:4px; border:0; border-top:1px solid #4d4d4d; padding:6px 0 0; margin:9px 0 0; }
-.cmpri-wx-test h3 { font:600 10px/1.2 system-ui,sans-serif; color:#ddd; margin:0; }
 .cmpri-wx-resize { position:absolute; z-index:1; touch-action:none; }
 .cmpri-wx-resize[data-resize="n"], .cmpri-wx-resize[data-resize="s"] { left:9px; right:9px; height:5px; cursor:ns-resize; }
 .cmpri-wx-resize[data-resize="w"], .cmpri-wx-resize[data-resize="e"] { top:9px; bottom:9px; width:4px; cursor:ew-resize; }

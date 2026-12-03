@@ -35,7 +35,6 @@ export default function DesktopWeatherAnimation({ session }: { session: CmpriCli
       disconnect = register(root, {
         hotelId,
         canEdit,
-        enableTesting: process.env.NEXT_PUBLIC_CMPRI_PREVIEW === "1",
         createControls,
         publishWeather: canEdit ? publishWeatherOverride : undefined,
         removeWeather: canEdit ? removeWeatherOverride : undefined,

@@ -1,11 +1,12 @@
 import {
-  clear, normalize, editWeather, clamp, ease, createTrack, liquidMeltsSnow,
+  clear, normalize, editWeather, ease, createTrack, liquidMeltsSnow,
   releaseSnow, updateTrack, sanitizeRecord, trackForRecord,
 } from './state.js';
 import { AstronomicalSky } from './sky.js';
 import { WeatherEffects } from './effects.js';
 import { drawSurfaces } from './surfaces.js';
 import { mountRoofLights } from './lights.js';
+import { mountSantaWindow } from './santa-window.js';
 import { receiveWeatherResources } from './live-resources.js';
 
 /**
@@ -13,7 +14,6 @@ import { receiveWeatherResources } from './live-resources.js';
  *   userId?: string,
  *   hotelId?: string,
  *   canEdit?: boolean,
- *   enableTesting?: boolean,
  *   createControls?: typeof import('./controls.js').createWeatherControls,
  *   getWidgetCanvas?: () => HTMLCanvasElement | null,
  *   publishWeather?: typeof import('../weather/weather-publication-client').publishWeatherOverride,
@@ -47,6 +47,7 @@ export function mountDesktopWeather(root, {
   const stage = element('seasonal-stage');
   const scene = element('seasonal-scene');
   const listeners = new AbortController();
+  const placeSantaWindow = mountSantaWindow(root,stage,listeners.signal);
   const photo = element('seasonal-photo');
   const publicEstimate = element('cmpri-public-weather-estimate');
   scene.removeAttribute('data-weather-ready');
@@ -58,8 +59,6 @@ export function mountDesktopWeather(root, {
   const effects = new WeatherEffects();
   // Drafts stay in this mount. Only the confirmed server publication is shared.
   const surfaceKey = 'cmpri:desktop-weather:surface:v2:champaign';
-  const testDefaults = {sunPosition:null, moonPosition:null, moonPhase:null};
-  let tests = {...testDefaults};
   let live = clear;
   let lastReportedDepthAt = null;
   let haveObservation = false;
@@ -150,6 +149,7 @@ export function mountDesktopWeather(root, {
     const magnification = Math.max(scene.clientWidth/width,scene.clientHeight/height) || 1;
     stage.style.setProperty('--stage-scale',String(magnification));
     stage.setAttribute('data-weather-layout','');
+    placeSantaWindow();
     const viewWidth = scene.clientWidth/magnification;
     const viewHeight = scene.clientHeight/magnification;
     astronomy.setViewport({
@@ -195,7 +195,6 @@ export function mountDesktopWeather(root, {
 
   function resetControls() {
     draft = null;
-    tests = {...testDefaults};
     controls?.setCurrent(currentControls());
     updateStatus();
   }
@@ -498,11 +497,7 @@ export function mountDesktopWeather(root, {
     visual.ice = ease(visual.ice,cover.ice,surfaceSeconds,1.5);
 
     elapsed += dt*(motion.matches ? .48 : 1);
-    const skyTests = removingTrack ? testDefaults : tests;
-    const astro = astronomy.draw(sky,{
-      now:new Date(), clouds:visual.clouds,
-      sunPosition:skyTests.sunPosition, moonPosition:skyTests.moonPosition, moonPhase:skyTests.moonPhase,
-    },elapsed);
+    const astro = astronomy.draw(sky,{now:new Date(),clouds:visual.clouds},elapsed);
     const daylight = astro?.daylight ?? 0;
     effects.drawCloudCover(sky,visual.clouds,elapsed,daylight);
     const photoLight = Math.round((1-visual.clouds*(.10+daylight*.18))*250)/250;
@@ -587,7 +582,7 @@ export function mountDesktopWeather(root, {
   }
 
   /** @param {HTMLElement} desktopRoot @param {DesktopOptions} options */
-  function attachDesktop(desktopRoot, {canEdit = false, enableTesting = false, createControls,
+  function attachDesktop(desktopRoot, {canEdit = false, createControls,
     publishWeather, removeWeather, getWidgetCanvas}) {
     detachDesktop?.();
     if (disposed) return () => {};
@@ -616,21 +611,12 @@ export function mountDesktopWeather(root, {
     const icons = find('seasonal-weather-icons');
     if (canEdit && icons && createControls) {
       controls = createControls({
-        mount:desktopRoot, iconMount:icons, enableTesting, getCurrent:currentControls,
+        mount:desktopRoot, iconMount:icons, getCurrent:currentControls,
         onDraftChange:changes => {
           if (desktop === attachment) onDraftChange(changes);
         },
         onPublish:(changes,expiresAt) => desktop === attachment && onPublish(changes,expiresAt),
         onRemove:() => desktop === attachment && onRemove(),
-        onTestChange:next => {
-          if (desktop !== attachment) return;
-          tests = {
-            sunPosition:next.sunPosition == null ? null : clamp(next.sunPosition),
-            moonPosition:next.moonPosition == null ? null : clamp(next.moonPosition),
-            moonPhase:next.moonPhase == null ? null : clamp(next.moonPhase),
-          };
-          wakeWeather();
-        },
       });
     }
     updatePlaybackButton();

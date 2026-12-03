@@ -50,3 +50,31 @@
   88% { animation-timing-function: ease-in-out; }
   97% { opacity: .12; }
 }
+
+#seasonal-santa-window {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+#seasonal-santa-portrait {
+  position: fixed;
+  inset: auto;
+  z-index: 1000;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  object-fit: contain;
+  user-select: none;
+}
+
+#seasonal-santa-portrait[hidden] { display: none; }

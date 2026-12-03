@@ -85,7 +85,6 @@ function celestialPosition(body, now, siderealHours) {
     altitude: horizontal.altitude,
     azimuth: horizontal.azimuth,
     hourAngle,
-    highest: 90 - Math.abs(latitude - equatorial.dec),
     apparentRise,
     fraction: .5 + hourAngle / (2 * riseSpan),
   };
@@ -347,14 +346,12 @@ export class AstronomicalSky {
     return path;
   }
 
-  project(position, override, pathFraction = null, nominalRadius = 28*this.scale) {
-    const manual = Number.isFinite(override);
+  project(position, pathFraction = null, nominalRadius = 28*this.scale) {
     const timed = Number.isFinite(pathFraction);
-    const fraction = manual ? clamp(override) : timed ? pathFraction : position.fraction;
+    const fraction = timed ? pathFraction : position.fraction;
     const progress = clamp(fraction);
-    const arc = Math.sin(progress*Math.PI);
-    const altitude = manual ? position.apparentRise+arc*(position.highest-position.apparentRise) : position.altitude;
-    const aboveHorizon = timed && !manual ? fraction >= 0 && fraction <= 1 :
+    const altitude = position.altitude;
+    const aboveHorizon = timed ? fraction >= 0 && fraction <= 1 :
       altitude >= position.apparentRise-1e-5 && fraction >= -.012 && fraction <= 1.012;
     const path = this.skyPath(28*this.scale);
     if (!path) return {...position,altitude,fraction,x:this.width/2,y:this.viewport.top,visible:false,opacity:0};
@@ -419,13 +416,13 @@ export class AstronomicalSky {
       radius:drawRadius,opacity,visible:aboveHorizon && opacity > .001};
   }
 
-  draw(ctx, {now, clouds = 0, sunPosition, moonPosition, moonPhase} = {}, elapsedSeconds = 0) {
+  draw(ctx, {now, clouds = 0} = {}, elapsedSeconds = 0) {
     const date = getDate(now);
     const cloudCover = Number.isFinite(clouds) ? clamp(clouds) : 0;
     const observed = this.observation(date);
-    const sun = this.project(observed.sun,sunPosition,this.solarPath(date),this.scale*28);
-    const moon = this.project(observed.moon,moonPosition,null,this.scale*24);
-    const phase = Number.isFinite(moonPhase) ? clamp(moonPhase) : observed.moonPhase;
+    const sun = this.project(observed.sun,this.solarPath(date),this.scale*28);
+    const moon = this.project(observed.moon,null,this.scale*24);
+    const phase = observed.moonPhase;
     const light = smooth(-9.5, 13, sun.altitude);
     const phaseAngle = phase * Math.PI * 2;
     const illuminated = (1 - Math.cos(phaseAngle)) * .5;
@@ -445,10 +442,8 @@ export class AstronomicalSky {
     const moonVisible = moon.visible && illuminated > .008 && directLight > .001;
     // Render the Moon first so a crossing keeps the Sun in front.
     if (moonVisible) {
-      const angle = Number.isFinite(sunPosition) || Number.isFinite(moonPosition) ?
-        Math.atan2(sun.y-moon.y,sun.x-moon.x) : moonLightAngle(observed.sun,observed.moon);
-      const side = Number.isFinite(moonPhase) && phase > .5 ? -1 : 1;
-      this.drawMoon(ctx,moon,moon.radius,phaseAngle,angle,illuminated,light,directLight*moon.opacity,side);
+      const angle = moonLightAngle(observed.sun,observed.moon);
+      this.drawMoon(ctx,moon,moon.radius,phaseAngle,angle,illuminated,light,directLight*moon.opacity);
     }
     if (sunVisible) this.drawSun(ctx,sun,sun.radius,directLight*sun.opacity);
     ctx.restore();
@@ -523,7 +518,7 @@ export class AstronomicalSky {
     ctx.restore();
   }
 
-  drawMoon(ctx,moon,radius,phaseAngle,angle,illuminated,daylight,attenuation,side) {
+  drawMoon(ctx,moon,radius,phaseAngle,angle,illuminated,daylight,attenuation) {
     const contrast = attenuation * (1 - daylight * .64);
     const warm = 1 - smooth(3, 17, moon.altitude);
     const x = moon.x;
@@ -547,10 +542,10 @@ export class AstronomicalSky {
 
     // The terminator is the projection of a half-illuminated sphere.
     ctx.beginPath();
-    ctx.arc(0,0,radius,-Math.PI/2,Math.PI/2,side < 0);
+    ctx.arc(0,0,radius,-Math.PI/2,Math.PI/2);
     for (let index = 36; index >= 0; index--) {
       const polar = -Math.PI / 2 + Math.PI * index / 36;
-      ctx.lineTo(side*Math.cos(polar)*Math.cos(phaseAngle)*radius,Math.sin(polar)*radius);
+      ctx.lineTo(Math.cos(polar)*Math.cos(phaseAngle)*radius,Math.sin(polar)*radius);
     }
     ctx.closePath();
     ctx.clip();
