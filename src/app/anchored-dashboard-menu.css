@@ -159,6 +159,22 @@ header.cmpri-dashboard-titlebar:has(> .cmpri-dashboard-menu-rail > [data-weather
   top: calc(-16px - var(--cmpri-active-weather-ticker-depth, 0px));
 }
 
+/* The sole mobile panel fits the visible rail while its title stays in the tab strip. */
+.cmpri-dashboard-menu-rail .cmpri-header-v23.anchored-menu .preview .header .anchored-groups[data-single-tab]
+  > fieldset.group:not(.collapsed, [data-ask-launcher-tab]) {
+  left: var(--cmpri-mobile-row-left, 2px) !important;
+  border-color: #334155aa;
+}
+
+.cmpri-header-v23.anchored-menu .preview .header .anchored-groups[data-single-tab]
+  > fieldset.group:not(.collapsed) > :is(legend, .tab-resize-edge) {
+  transform: translateX(var(--cmpri-mobile-title-shift, 0px));
+}
+
+.cmpri-header-v23.anchored-menu .anchored-groups[data-single-tab] > fieldset.group > .group-outline {
+  display: none;
+}
+
 .cmpri-header-v23.anchored-menu .preview .header fieldset.group.collapsed {
   height: 0 !important;
 }

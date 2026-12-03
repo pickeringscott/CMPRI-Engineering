@@ -16,7 +16,10 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   const presentationLabels = [];
   const PRESS_MS = 320, SLIDE_MS = 240, MOUSE_DRAG_PX = 12, TOUCH_DRAG_PX = 8;
   const TAB_INSET = 15, TAB_GAP = 5, TAB_HEIGHT = 14;
+  const MOBILE_ROW_INSET = 2, MOBILE_ROW_CLEARANCE = 12;
+  const desktop = matchMedia('(min-width: 701px)');
   let observer, suppressedClick, cancelGesture, active = null, zIndex = 1, suppressRailClickUntil = 0;
+  let desktopTabs;
   const ghosts = new Set(), cleanups = [], itemWidths = new WeakMap();
   root.replaceChildren();
   const preview = document.createElement('div');
@@ -56,14 +59,21 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   const fields = () => Array.from(bar.children).filter(field => !field.hasAttribute('data-ask-launcher-tab'));
   const isOpen = field => !field.classList.contains('collapsed');
   const displayedX = field => Number.parseFloat(field.style.left) || 0;
+  const setExpanded = (field, open) => {
+    field.classList.toggle('collapsed', !open);
+    field.querySelector('legend').setAttribute('aria-expanded', String(open));
+    if (!open) field.openingX = undefined;
+  };
+  // Keep the mobile selection through local remounts without saving it as the desktop layout.
+  const rememberMobileTab = () => { root.dataset.mobileOpenTab = active ? label(active) : ''; };
   const emit = () => onSave({
     groups: fields().map(label),
     buttons: Object.fromEntries(fields().map(g => [label(g), [...g.querySelectorAll('.buttons>.action')].map(b => b.dataset.layoutKey)])),
     widths: Object.fromEntries(fields().filter(g => Number.isFinite(g.requestedWidth)).map(g => [label(g), g.requestedWidth])),
     tabWidths: Object.fromEntries(fields().filter(g => Number.isFinite(g.requestedTabWidth)).map(g => [label(g), g.requestedTabWidth])),
-    collapsed: fields().filter(g => !isOpen(g)).map(label),
+    collapsed: fields().filter(g => desktopTabs ? !desktopTabs.open.has(g) : !isOpen(g)).map(label),
     positions: Object.fromEntries(fields().filter(g => Number.isFinite(g.requestedX)).map(g => [label(g), g.requestedX])),
-    active: active ? label(active) : null,
+    active: (desktopTabs ? desktopTabs.active : active)?.dataset.layoutLabel ?? null,
   });
   const setActive = field => {
     if (active === field)
@@ -83,8 +93,18 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     railScroll.hidden = maximum === 0;
     railScroll.value = String(root.scrollLeft);
   };
+  const alignMobileRow = field => {
+    if (!desktopTabs || !field) return;
+    const captionLeft = displayedX(field);
+    const first = root.scrollLeft + MOBILE_ROW_INSET;
+    const last = first + viewportWidth() - normalRowWidth(field);
+    const left = Math.max(first, Math.min(captionLeft, last));
+    field.style.setProperty('--cmpri-mobile-row-left', `${left}px`);
+    field.style.setProperty('--cmpri-mobile-title-shift', `${captionLeft - left}px`);
+  };
   const stageHeight = () => {
     const open = fields().filter(isOpen);
+    alignMobileRow(open[0]);
     const height = open.length ? Math.max(...open.map(field => field.offsetTop + field.offsetHeight + (field.querySelector('.group-scroll').hidden ? 1 : 13))) : TAB_HEIGHT + 2;
     bar.style.height = height + 'px';
     syncRailScroll();
@@ -337,12 +357,12 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
         // cancellation or a drop elsewhere.
         for (const field of fields()) {
           if (!initialOpen.has(field) && field !== droppedOn) {
-            field.classList.add('collapsed');
-            field.querySelector('legend').setAttribute('aria-expanded', 'false');
+            setExpanded(field, false);
             field.openingX = initialSlots.get(field);
           }
         }
         if (!next) {
+          if (desktopTabs) for (const field of initialOpen) setExpanded(field, true);
           setActive(initialActive);
           for (const [field, layer] of initialLayers) field.style.zIndex = layer;
           for (const [field, position] of initialSlots) field.openingX = position;
@@ -369,6 +389,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       }
       if (droppedOn) {
         if (openField(droppedOn)) changed ||= initialActive !== droppedOn || !initialOpen.has(droppedOn);
+        if (desktopTabs) rememberMobileTab();
         droppedOn.querySelector('legend').focus({ preventScroll: true });
       }
       if (changed)
@@ -400,7 +421,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     field.minimumWidth = Math.max(field.tabWidth + 26, Math.ceil(Math.max(0, ...widths)) + 6);
     field.fittedWidth = Math.max(field.minimumWidth, Math.ceil(widths.reduce((sum, w) => sum + w, 0) + Math.max(0, widths.length - 1) * (parseFloat(getComputedStyle(buttons).columnGap) || 0) + 14));
   }
-  const viewportWidth = () => Math.max(1, root.clientWidth - 3);
+  const viewportWidth = () => Math.max(1, root.clientWidth - (desktopTabs ? MOBILE_ROW_CLEARANCE : 3));
   const widthLimit = field => Math.min(field.fittedWidth, viewportWidth());
   const minimumRowWidth = field => Math.min(field.minimumWidth, widthLimit(field));
   const normalRowWidth = field => Math.min(widthLimit(field), Math.max(minimumRowWidth(field), field.requestedWidth || field.fittedWidth));
@@ -493,6 +514,15 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     return edge;
   }
   function openField(field, notify = true) {
+    if (desktopTabs) {
+      if (!isOpen(field)) {
+        for (const current of fields().filter(isOpen)) setExpanded(current, false);
+        setExpanded(field, true);
+        renderPositions();
+      }
+      setActive(field);
+      return true;
+    }
     if (!isOpen(field)) {
       // Measure the prospective open outline without moving the currently painted tabs.
       const { width, minWidth } = field.style;
@@ -516,9 +546,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   }
   function activate(field) {
     if (isOpen(field)) {
-      field.classList.add('collapsed');
-      field.openingX = undefined;
-      field.querySelector('legend').setAttribute('aria-expanded', 'false');
+      setExpanded(field, false);
       if (active === field) {
         const remaining = fields().filter(isOpen).sort((a, b) => Number(b.style.zIndex) - Number(a.style.zIndex));
         setActive(remaining[0] || null);
@@ -526,7 +554,8 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       place(Boolean(cancelGesture));
     }
     else if (!openField(field)) return;
-    emit();
+    if (desktopTabs) rememberMobileTab();
+    else emit();
   }
   function startTabDrag(event, field, title) {
     if (event.button !== 0 || event.isPrimary === false || cancelGesture)
@@ -768,6 +797,38 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   const preferred = fields().find(field => isOpen(field) && label(field) === layout.active);
   if (preferred || layout.active === null)
     setActive(preferred || null);
+  function syncViewport() {
+    cancelGesture?.();
+    if (!desktop.matches) {
+      const open = fields().filter(isOpen);
+      const savedMobileTab = root.dataset.mobileOpenTab;
+      const current = savedMobileTab === '' ? null : fields().find(field => label(field) === savedMobileTab)
+        ?? (active && isOpen(active) ? active : open[0]);
+      desktopTabs = {
+        open: new Set(open), active,
+        slots: new Map(fields().map(field => [field, { x: field.openingX, requested: field.requestedX }])),
+      };
+      bar.dataset.singleTab = '';
+      capacityNotice.textContent = '';
+      for (const field of fields()) {
+        setExpanded(field, field === current);
+        field.openingX = undefined;
+      }
+      setActive(current || null);
+    } else if (desktopTabs) {
+      for (const field of fields()) {
+        setExpanded(field, desktopTabs.open.has(field));
+        const slot = desktopTabs.slots.get(field);
+        field.openingX = slot.requested === field.requestedX ? slot.x : undefined;
+      }
+      setActive(desktopTabs.active);
+      desktopTabs = undefined;
+      delete bar.dataset.singleTab;
+    }
+    place();
+  }
+  desktop.addEventListener('change', syncViewport);
+  cleanups.push(() => desktop.removeEventListener('change', syncViewport));
   observer = new ResizeObserver(() => {
     for (const field of fields()) {
       const title = field.querySelector('legend'), previous = title.style.width;
@@ -785,8 +846,13 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     ?.querySelector(':scope > [data-weather-desktop-bulletin-host]');
   const bulletinObserver = bulletinHost ? new MutationObserver(() => { if (!cancelGesture) place(); }) : null;
   bulletinObserver?.observe(bulletinHost, { childList: true });
-  place();
-  const adjustToScroll = () => { if (cancelGesture) syncRailScroll(); else stageHeight(); };
+  syncViewport();
+  const adjustToScroll = () => {
+    if (cancelGesture) {
+      alignMobileRow(fields().find(isOpen));
+      syncRailScroll();
+    } else stageHeight();
+  };
   root.addEventListener('scroll', adjustToScroll, { passive: true });
   root.addEventListener('cmpri-menu-placement', adjustToScroll);
   cleanups.push(() => root.removeEventListener('scroll', adjustToScroll),

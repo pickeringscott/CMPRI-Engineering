@@ -8,6 +8,7 @@ test('anchored menus retain canonical layout, moved controls and active state ac
   const dom = new JSDOM('<div id="menus"></div>');
   const globals = { window: dom.window, document: dom.window.document,
     ResizeObserver: class { observe() {} disconnect() {} },
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: callback => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout };
   const prior = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));

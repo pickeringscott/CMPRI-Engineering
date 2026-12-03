@@ -11,7 +11,7 @@ const translations = { "Daily Work": "Trabajo diario", "Rooms & Reports": "Habit
 const plain = value => JSON.parse(JSON.stringify(value));
 
 /** Actual native/Ask modules with CSS-pixel geometry for their existing rail styles. */
-function fixture({ width = 996, positions = saved, ask = true, insetNoise = 0, collapsed = names, tabWidths = {}, canDrop } = {}) {
+function fixture({ width = 996, positions = saved, ask = true, insetNoise = 0, collapsed = names, tabWidths = {}, active = null, canDrop } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><header class="cmpri-dashboard-titlebar"><div class="cmpri-header-shelf"></div><nav class="cmpri-dashboard-menu-rail"><div class="cmpri-header-v23 anchored-menu"></div></nav></header></body></html>', { url: "https://cmpri.invalid/engineering" });
   const { window } = dom, { document } = window;
   const root = document.querySelector('.anchored-menu'), rail = document.querySelector('nav');
@@ -111,7 +111,7 @@ function fixture({ width = 996, positions = saved, ask = true, insetNoise = 0, c
   const { mountAnchoredMenus } = loadTs('src/lib/ui/anchored-dashboard-menus.js', dependency, globals);
   const { mountAskDashboardLauncher } = loadTs('src/lib/ui/ask-dashboard-launcher.js', dependency, globals);
   const groups = names.map(label => ({ label, items: [1, 2, 3].map(index => ({ key: label + index, label: 'Action ' + index })) }));
-  const unmount = mountAnchoredMenus(root, groups, action => launches.push(action.key), { groups: names, buttons: {}, widths: {}, tabWidths, collapsed, positions: { ...positions }, active: null }, layout => saves.push(plain(layout)), { canDrop });
+  const unmount = mountAnchoredMenus(root, groups, action => launches.push(action.key), { groups: names, buttons: {}, widths: {}, tabWidths, collapsed, positions: { ...positions }, active }, layout => saves.push(plain(layout)), { canDrop });
   window.localStorage.setItem('cmpri:ask-tab-offset:fixture', '664');
   let launcher = ask ? mountAskDashboardLauncher(root, 'fixture', value => value) : undefined;
   const field = name => [...root.querySelectorAll('fieldset.group')].find(node => node.dataset.layoutLabel === name);
@@ -219,7 +219,7 @@ test('a clear tab opens in place, and a blocked tab moves right at full width wi
 });
 
 test('an opening that cannot fit leaves every position and width unchanged and fades the capacity notice', () => {
-  const h = fixture({ width: 520, ask: false });
+  const h = fixture({ width: 720, ask: false, positions: { ...saved, 'Rooms & Reports': 302 } });
   try {
     h.open('Daily Work');
     const daily = h.field('Daily Work');
@@ -248,7 +248,8 @@ test('an opening that cannot fit leaves every position and width unchanged and f
 });
 
 test('a panel can use the last visible pixels without extending the title rail', () => {
-  const h = fixture({ width: 522, ask: false, positions: { ...saved, 'Daily Work': 51 } });
+  const positions = { ...saved, 'Daily Work': 251, 'Rooms & Reports': 26, 'Assets & Inventory': 400, 'Safety & Logs': 588 };
+  const h = fixture({ width: 722, ask: false, positions });
   try {
     const field = h.field('Daily Work');
     const start = field.style.left;
@@ -258,6 +259,34 @@ test('a panel can use the last visible pixels without extending the title rail',
     assert.equal(field.style.left, start);
     assert.equal(field.getBoundingClientRect().right, h.root.clientWidth - 1);
     assert.deepEqual([h.root.scrollLeft, h.root.scrollWidth], before);
+  } finally { h.close(); }
+});
+
+test('phone selection opens one tab, including the end of the rail, without saving over desktop tabs', async () => {
+  const closed = names.slice(2);
+  const h = fixture({ width: 390, collapsed: closed, active: 'Rooms & Reports' });
+  try {
+    const expanded = () => names.filter(name => h.field(name).querySelector('legend').getAttribute('aria-expanded') === 'true');
+    assert.deepEqual(expanded(), ['Rooms & Reports']);
+    h.open('Account');
+    assert.deepEqual(expanded(), ['Account']);
+    assert.equal(h.field('Account').style.getPropertyValue('--cmpri-mobile-row-left'), '2px');
+    assert.ok(Number.parseFloat(h.field('Account').style.width) < h.root.clientWidth);
+    assert.equal(h.root.scrollLeft, 0);
+    assert.equal(h.document.querySelector('.cmpri-menu-capacity-notice').textContent, '');
+    h.key(h.field('Safety & Logs').querySelector('legend'), 'Enter');
+    assert.deepEqual(expanded(), ['Safety & Logs']);
+    assert.equal(h.saves.length, 0);
+    h.key(h.field('Safety & Logs').querySelector('.tab-resize-edge'), 'ArrowRight');
+    assert.deepEqual(h.saves.at(-1).collapsed, closed);
+    assert.equal(h.saves.at(-1).active, 'Rooms & Reports');
+    h.resize(996); await h.flush();
+    assert.deepEqual(expanded(), ['Daily Work', 'Rooms & Reports']);
+    h.resize(390); await h.flush();
+    assert.deepEqual(expanded(), ['Safety & Logs']);
+    h.open('Safety & Logs');
+    assert.deepEqual(expanded(), []);
+    assert.equal(h.saves.length, 1);
   } finally { h.close(); }
 });
 
@@ -362,8 +391,8 @@ test('button hover opens and focuses its destination and previews the exact inse
   } finally { h.close(); }
 });
 
-test('canceling a cross-tab preview restores the source, opened tabs and active tab without a save', async () => {
-  const h = fixture();
+for (const width of [996, 390]) test(`canceling a cross-tab preview at ${width}px restores the source tab without a save`, async () => {
+  const h = fixture({ width });
   try {
     h.open('Daily Work');
     const origin = h.field('Daily Work'), destination = h.field('Rooms & Reports');
@@ -377,9 +406,11 @@ test('canceling a cross-tab preview restores the source, opened tabs and active 
     h.event(h.document, 'pointermove', tab.left + 10, tab.top + 7, 'touch');
     assert.equal(button.closest('fieldset'), destination);
     assert.equal(title.getAttribute('aria-current'), 'true');
+    assert.equal(origin.querySelector('legend').getAttribute('aria-expanded'), String(width >= 701));
     h.key(h.document, 'Escape');
     assert.deepEqual([...origin.querySelector('.buttons').children], before);
     assert.equal(title.getAttribute('aria-expanded'), 'false');
+    assert.equal(origin.querySelector('legend').getAttribute('aria-expanded'), 'true');
     assert.equal(origin.querySelector('legend').getAttribute('aria-current'), 'true');
     assert.equal(h.document.querySelector('.moving-copy'), null);
     assert.equal(h.document.querySelector('.landing-copy'), null);

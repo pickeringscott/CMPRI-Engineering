@@ -55,11 +55,15 @@ async def check_header_rail(page):
     assert bounds["rail"]["top"] >= max(bounds["role"]["bottom"], bounds["pool"]["bottom"]) - 1, bounds
     assert bounds["pool"]["left"] > bounds["role"]["left"], bounds
     if bounds["create"]:
-        assert bounds["create"]["top"] >= bounds["pool"]["bottom"] - 1, bounds
         assert bounds["rail"]["top"] >= bounds["create"]["bottom"] - 1, bounds
-        pool_center = (bounds["pool"]["left"] + bounds["pool"]["right"]) / 2
-        create_center = (bounds["create"]["left"] + bounds["create"]["right"]) / 2
-        assert abs(pool_center - create_center) <= 1, bounds
+        if page.viewport_size["width"] < 701:
+            assert abs(bounds["create"]["top"] - bounds["pool"]["top"]) <= 1, bounds
+            assert bounds["create"]["left"] >= bounds["pool"]["right"] - 1, bounds
+        else:
+            assert bounds["create"]["top"] >= bounds["pool"]["bottom"] - 1, bounds
+            pool_center = (bounds["pool"]["left"] + bounds["pool"]["right"]) / 2
+            create_center = (bounds["create"]["left"] + bounds["create"]["right"]) / 2
+            assert abs(pool_center - create_center) <= 1, bounds
 
 
 async def check_menu_overlay(page, touch):
@@ -176,7 +180,7 @@ async def inspect_role(browser, role, width):
             buttons = await row.locator(".buttons").bounding_box()
             assert abs(button["x"] + button["width"] / 2 - buttons["x"] - buttons["width"] / 2) < 1
         assert await title.bounding_box() == before
-        await expect(safety).to_have_attribute("aria-expanded", "true")
+        await expect(safety).to_have_attribute("aria-expanded", "false" if width < 701 else "true")
         await expect(group(page, "Safety & Logs").locator(".buttons")).to_have_css("filter", "none")
     assert not errors, errors
     await context.close()
@@ -347,8 +351,12 @@ async def check_open_rows_and_scroll(browser, width):
     await (rooms_tab.tap() if touch else rooms_tab.click())
     await expect(daily.locator(".buttons")).to_have_css("filter", "none")
     if touch:
+        await expect(rooms_tab).to_have_attribute("aria-expanded", "true")
+        await expect(daily_tab).to_have_attribute("aria-expanded", "false")
+        await expect(page.locator('.cmpri-menu-capacity-notice')).to_be_empty()
+        await daily_tab.tap()
         await expect(rooms_tab).to_have_attribute("aria-expanded", "false")
-        await expect(page.locator('.cmpri-menu-capacity-notice')).to_have_text("Close another tab")
+        await expect(daily_tab).to_have_attribute("aria-expanded", "true")
     else:
         await expect(rooms).to_have_attribute("data-active", "true")
         daily_box, rooms_box = await daily.bounding_box(), await rooms.bounding_box()
@@ -511,6 +519,7 @@ async def check_mobile_window_clearance(browser):
     await create.tap()
     window = page.locator('[data-cmpri-desktop-window="/work-orders"]')
     await expect(window).to_be_visible()
+    await window.evaluate("node => Promise.allSettled(node.getAnimations().map(animation => animation.finished))")
     before = await window.bounding_box()
     safety = group(page, "Safety & Logs").locator("legend")
     await safety.tap()

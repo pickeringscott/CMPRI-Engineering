@@ -45,6 +45,7 @@ export function resolveTitleTabIntervals(tabs, gap = GAP) {
 }
 
 function measureTitleTabs(bar) {
+  const singleTab = bar.hasAttribute('data-single-tab');
   return [...bar.children].flatMap(field => {
     const title = field.querySelector(':scope > legend');
     const ask = field.hasAttribute('data-ask-launcher-tab');
@@ -69,7 +70,7 @@ function measureTitleTabs(bar) {
     }
     left = round(left);
     right = round(right);
-    const rowWidth = field.classList.contains('collapsed') ? 0 : Number.parseFloat(field.style.width);
+    const rowWidth = singleTab || field.classList.contains('collapsed') ? 0 : Number.parseFloat(field.style.width);
     const content = ask ? field.askRow : rowWidth > 0 ? { left: 0, width: rowWidth + 1 } : undefined;
     const row = content ? { left: content.left - left, width: content.width } : undefined;
     const preferred = round(field.openingX ?? field.positionX ?? 0);
