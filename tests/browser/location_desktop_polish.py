@@ -21,20 +21,12 @@ async def main():
    page=await ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
    await page.goto(BASE+'/engineering');await page.locator('.cmpri-header-v23 legend').first.wait_for(timeout=60000)
    await page.wait_for_timeout(600)
-   background=page.locator('iframe[title^="Thanksgiving"]')
+   archived=page.locator('iframe[src*="/backgrounds/thanksgiving-animated/"], iframe[src*="/backgrounds/illinois-iowa/"]')
+   async def stable():
+    await expect(archived).to_have_count(0)
+   await stable()
    if width>=768:
-    await background.wait_for();bg=await (await background.element_handle()).content_frame()
-    await bg.locator('#scene').wait_for()
-    origin=await bg.evaluate('performance.timeOrigin')
-    initial=await background.bounding_box()
-    artwork=await bg.locator('#turkey,#orange,#pale').evaluate_all('es=>es.map(e=>e.style.cssText)')
-    async def stable():
-     assert await background.bounding_box()==initial,(initial,await background.bounding_box())
-     assert await bg.locator('#turkey,#orange,#pale').evaluate_all('es=>es.map(e=>e.style.cssText)')==artwork
-     g=await bg.locator('#greeting').bounding_box();header=await page.locator('.cmpri-desktop-topbar').bounding_box()
-     assert g['y']>=header['y']+header['height']+19
-     assert await bg.evaluate('performance.timeOrigin')==origin
-    # Header resizing and group reordering must not rescale the artwork.
+    # Header reordering must leave the retired artwork inactive.
     ops=page.locator('fieldset').filter(has=page.locator('legend',has_text='Operations'))
     await ops.locator('legend').click();await stable();await ops.locator('legend').click();await stable()
     title=page.locator('fieldset').filter(has=page.locator('legend',has_text='Admin')).locator('legend')
@@ -45,7 +37,6 @@ async def main():
     await page.get_by_role('button',name='Manage Locations',exact=True).click()
     shell=page.locator('[data-cmpri-desktop-window="/management/rooms"]');await shell.wait_for()
    else:
-    assert await background.count()==1
     await page.evaluate("window.dispatchEvent(new CustomEvent('cmpri-open-modal',{detail:{href:'/management/rooms',title:'Manage Locations'}}))")
     shell=page.locator('.cmpri-modal-shell').last;await shell.wait_for()
    frame=await (await shell.locator('iframe').element_handle()).content_frame()
@@ -84,7 +75,7 @@ async def main():
    await expect(dialog.get_by_role('combobox',name='Location Type',exact=True)).to_have_value('Public Area')
    await dialog.get_by_role('button',name='Cancel',exact=True).click()
    if width>=768:
-    # Moving, resizing and closing a real desktop window preserves the same background document.
+    # Moving, resizing and closing a real desktop window keeps retired artwork inactive.
     bar=shell.locator('.cmpri-desktop-titlebar');box=await bar.bounding_box()
     await page.mouse.move(box['x']+120,box['y']+14);await page.mouse.down();await page.mouse.move(box['x']+160,box['y']+34,steps=8);await page.mouse.up();await stable()
     edge=shell.locator('.cmpri-desktop-resize-e');box=await edge.bounding_box();before=await shell.bounding_box()
@@ -93,7 +84,7 @@ async def main():
    await shell.get_by_role('button',name='Close Manage Locations',exact=True).click();await expect(shell).to_have_count(0)
    if width>=768:await stable()
    assert not errors,errors
-   results.append({'width':width,'dropdownSaveAndReopen':True,'themedPanels':True,'adjacentPillActions':True,'scrollbarAndBackgroundStable':width>=768})
+   results.append({'width':width,'dropdownSaveAndReopen':True,'themedPanels':True,'adjacentPillActions':True,'scrollbarAndArchivedArtworkInactive':width>=768})
    print(json.dumps(results[-1]),flush=True);await ctx.close()
   await browser.close()
  OUT.joinpath('location-desktop-polish.json').write_text(json.dumps(results,indent=2))

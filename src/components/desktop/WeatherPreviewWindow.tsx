@@ -9,6 +9,7 @@ import { useTimeFormat } from "@/components/TimeFormatProvider";
 import { useWeatherManualAlert } from "@/components/WeatherManualAlertProvider";
 import type { DesktopBounds, WindowRect } from "@/lib/ui/desktop-windows";
 import { timeFormatOptions } from "@/lib/ui/time-format";
+import { refreshLiveWeather, replayLiveWeather, subscribeLiveWeather, type LiveWeatherEnvelope, type LiveWeatherPart } from "@/lib/weather/live-weather-store";
 import { parseWeatherManualAlert } from "@/lib/weather/manual-alert";
 import { armWeatherWarningSound, playWeatherWarningSound, stopWeatherWarningSound } from "@/lib/weather-warning-sound";
 import styles from "./weather-preview-window.module.css";
@@ -112,6 +113,9 @@ export default function WeatherPreviewWindow(props: Props) {
   const send = useCallback((type: string, extra: Record<string, unknown> = {}) => {
     frameRef.current?.contentWindow?.postMessage({ type, modalToken: token, ...extra }, window.location.origin);
   }, [token]);
+  const sendLiveWeather = useCallback((part: LiveWeatherPart, payload: LiveWeatherEnvelope) => {
+    if (visibleRef.current) send("cmpri-weather-live-resource", { part, payload });
+  }, [send]);
   const sendEditorState = useCallback(() => {
     const { alert, official, preview } = manualActions.current;
     send("cmpri-weather-manual-alert-access", { allowed: manualAccess.current, official,
@@ -178,6 +182,10 @@ export default function WeatherPreviewWindow(props: Props) {
     visibleRef.current = props.visible;
     send("cmpri-weather-view-state", { visible: props.visible });
   }, [props.visible, send]);
+
+  useEffect(() => {
+    if (props.visible && token) return subscribeLiveWeather(sendLiveWeather);
+  }, [props.visible, token, sendLiveWeather]);
 
   useEffect(() => {
     if (!props.visible || !process.env.NEXT_PUBLIC_CMPRI_WEATHER_RELEASE) return;
@@ -251,9 +259,12 @@ export default function WeatherPreviewWindow(props: Props) {
       if (!data || !frame || !token || event.origin !== window.location.origin || event.source !== frame.contentWindow || data.modalToken !== token) return;
       if (data.type === "cmpri-weather-view-ready") {
         send("cmpri-weather-view-state", { visible: visibleRef.current });
+        if (visibleRef.current) replayLiveWeather(sendLiveWeather);
         return;
       }
-      if (data.type === "cmpri-weather-manual-alert-request-access") {
+      if (data.type === "cmpri-weather-live-refresh" && visibleRef.current) {
+        refreshLiveWeather();
+      } else if (data.type === "cmpri-weather-manual-alert-request-access") {
         sendEditorState();
       } else if (data.type === "cmpri-weather-manual-alert-submit") {
         void submitManual(data.mode, data.payload);
@@ -282,7 +293,7 @@ export default function WeatherPreviewWindow(props: Props) {
     window.addEventListener("message", receive);
     send("cmpri-weather-safety-request-state");
     return () => { window.removeEventListener("message", receive); frameCleanup.current?.(); stopWeatherWarningSound(); };
-  }, [token, send, sendEditorState, openDetails, closeDetails, playWarning]);
+  }, [token, send, sendEditorState, openDetails, closeDetails, playWarning, sendLiveWeather]);
 
   useEffect(() => {
     const dialog = dialogRef.current;

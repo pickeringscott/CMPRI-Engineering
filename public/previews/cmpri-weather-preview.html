@@ -4,9 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://mapservices.weather.noaa.gov; connect-src 'self' https://mapservices.weather.noaa.gov https://api.weather.gov; frame-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-Ta0qfM2kWUof1ad069BgWBr7VnHGHvMwT/g4U/M1n9g='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://mapservices.weather.noaa.gov; connect-src 'self' https://mapservices.weather.noaa.gov https://api.weather.gov; frame-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex,nofollow">
 <title>CMPRI Engineering · Weather Branch Preview</title>
+<!-- Apply the embedded layout before the standalone landing page can paint. -->
+<script>
+  (() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("embedded") === "1" && window.parent !== window) {
+      document.documentElement.classList.add("cmpri-weather-embedded");
+    }
+  })();
+</script>
 <link rel="stylesheet" href="weather/weather-preview.css">
 <link rel="stylesheet" href="weather/weather-visuals.css">
 <link rel="stylesheet" href="weather/weather-graphs.css">

@@ -40,15 +40,9 @@ const nextConfig: NextConfig = {
 		return [
 			...(WEATHER_RELEASE ? [{ source: "/previews/cmpri-weather-preview.html", headers: [{ key: "X-CMPRI-Weather-Release", value: WEATHER_RELEASE }] }] : []),
 			{ source: "/sw.js", headers: revalidate },
+			{ source: "/backgrounds/desktop-weather/:art(hotel\\.png|roof-lights\\.svg)", headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }] },
 			// Assets are generated from pinned packages and the URL changes with their versions.
 			{ source: "/local-ocr/tesseract-7.0.0-core-7.0.0-eng-1.0.0-pdf-6.3.289-app-v1/:path*", headers: immutable },
-			{ source: "/backgrounds/thanksgiving-animated/cache-worker.js", headers: revalidate },
-			{ source: "/backgrounds/thanksgiving-animated/index.html", headers: revalidate },
-			{ source: "/backgrounds/thanksgiving-animated/:asset((?:index|scene|leaves)\\.[a-f0-9]{16}\\.(?:html|css|js))", headers: immutable },
-			{ source: "/backgrounds/thanksgiving-animated/assets/:asset([a-z-]+\\.[a-f0-9]{16}\\.(?:png|webp))", headers: immutable },
-			{ source: "/backgrounds/illinois-iowa/cache-worker.js", headers: revalidate },
-			{ source: "/backgrounds/illinois-iowa/index.html", headers: revalidate },
-			{ source: "/backgrounds/illinois-iowa/:asset(index\\.[a-f0-9]{16}\\.html)", headers: immutable },
 		];
 	},
 	async redirects() {

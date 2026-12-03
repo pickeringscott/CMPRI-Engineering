@@ -13,6 +13,7 @@ import { dispatchWebPushNotifications } from "@/lib/notifications/web-push";
 import { poolChemicalUses } from "@/lib/pool-chemicals";
 
 type DatabaseError = { code?: string; message?: string; details?: string | null; hint?: string | null } | null;
+const privateReadHeaders = { "Cache-Control": "private, no-store" };
 
 function saveFailure(error: DatabaseError) {
   const code = error?.code ?? "";
@@ -59,7 +60,7 @@ export async function GET(request: NextRequest) {
       .order("log_date", { ascending: false })
       .range(from, to));
     if (historyError) return NextResponse.json({ error: "The complete pool log could not be loaded." }, { status: 503 });
-    return NextResponse.json({ facility, facilities, history }, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json({ facility, facilities, history }, { headers: privateReadHeaders });
   }
 
   const date = request.nextUrl.searchParams.get("date");
@@ -71,6 +72,22 @@ export async function GET(request: NextRequest) {
     .eq("log_date", date)
     .maybeSingle();
   if (logError) return NextResponse.json({ error: "The daily log could not be loaded. No changes were made." }, { status: 503 });
+
+  const day = {
+    facility,
+    facilities,
+    log,
+    date,
+    status: poolLogStatus(log),
+    can_edit: allows(auth.principal, "operate_pool_log"),
+    can_edit_saved: roleCanEditSavedPoolLog(auth.profile.role),
+    operator: auth.profile.full_name || "",
+  };
+  // The editor can use the verified current record before audit rows and actor names are loaded.
+  if (request.nextUrl.searchParams.get("view") === "editor") {
+    return NextResponse.json(day, { headers: privateReadHeaders });
+  }
+
   let activity: Awaited<ReturnType<typeof loadPoolDailyEntries>>;
   let activityError = "";
   try {
@@ -100,18 +117,11 @@ export async function GET(request: NextRequest) {
     }
   }
   return NextResponse.json({
-    facility,
-    facilities,
-    log,
+    ...day,
     retests,
     daily_entries: activityError ? null : activity.entries,
     ...(activityError ? { daily_entries_error: activityError } : {}),
-    date,
-    status: poolLogStatus(log),
-    can_edit: allows(auth.principal, "operate_pool_log"),
-    can_edit_saved: roleCanEditSavedPoolLog(auth.profile.role),
-    operator: auth.profile.full_name || "",
-  }, { headers: { "Cache-Control": "private, no-store" } });
+  }, { headers: privateReadHeaders });
 }
 
 export async function POST(request: NextRequest) {

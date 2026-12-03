@@ -6,10 +6,6 @@
   max-width: 100%;
 }
 
-.cmpri-desktop-topbar.cmpri-dashboard-titlebar .cmpri-header-create {
-  color: var(--cmpri-palette-white);
-}
-
 :where(.cmpri-desktop-root, .cmpri-dashboard-titlebar) {
   /* Longest overlay: a 26px row, its 13px slider allowance, and a 9px rail slider. */
   --cmpri-menu-open-row-depth: 48px;
@@ -56,6 +52,31 @@ header.cmpri-dashboard-titlebar:has(~ [data-weather-desktop-bulletin-host] [data
   inset: 0 0 auto;
   z-index: 2;
   pointer-events: none;
+}
+
+.cmpri-dashboard-menu-overlay > .cmpri-menu-capacity-notice {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 6px;
+  margin-block-start: 4px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  color: var(--cmpri-palette-gold-light);
+  background: var(--cmpri-palette-desktop-tone-16);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.cmpri-dashboard-menu-overlay > .cmpri-menu-capacity-notice:not(:empty) {
+  animation: cmpri-menu-capacity-fade 1800ms ease both;
+}
+
+@keyframes cmpri-menu-capacity-fade {
+  0%, 100% { opacity: 0; }
+  12%, 72% { opacity: 1; }
 }
 
 /* Keep the advisory heading on the tab line and its expiry below it. The
@@ -138,6 +159,22 @@ header.cmpri-dashboard-titlebar:has(> .cmpri-dashboard-menu-rail > [data-weather
   top: calc(-16px - var(--cmpri-active-weather-ticker-depth, 0px));
 }
 
+/* The sole mobile panel fits the visible rail while its title stays in the tab strip. */
+.cmpri-dashboard-menu-rail .cmpri-header-v23.anchored-menu .preview .header .anchored-groups[data-single-tab]
+  > fieldset.group:not(.collapsed, [data-ask-launcher-tab]) {
+  left: var(--cmpri-mobile-row-left, 2px) !important;
+  border-color: #334155aa;
+}
+
+.cmpri-header-v23.anchored-menu .preview .header .anchored-groups[data-single-tab]
+  > fieldset.group:not(.collapsed) > :is(legend, .tab-resize-edge) {
+  transform: translateX(var(--cmpri-mobile-title-shift, 0px));
+}
+
+.cmpri-header-v23.anchored-menu .anchored-groups[data-single-tab] > fieldset.group > .group-outline {
+  display: none;
+}
+
 .cmpri-header-v23.anchored-menu .preview .header fieldset.group.collapsed {
   height: 0 !important;
 }
@@ -147,8 +184,15 @@ header.cmpri-dashboard-titlebar:has(> .cmpri-dashboard-menu-rail > [data-weather
   position: absolute;
   top: -16px;
   left: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: max-content;
   height: 15px;
   line-height: 14px;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: clip;
   border-radius: 5px 5px 0 0;
   pointer-events: auto;
   touch-action: pan-y;
@@ -176,17 +220,6 @@ header.cmpri-dashboard-titlebar:has(> .cmpri-dashboard-menu-rail > [data-weather
 
 .cmpri-header-v23.anchored-menu fieldset.group[data-centered] .buttons {
   justify-content: center;
-}
-
-.cmpri-header-v23.anchored-menu fieldset.group:not(.collapsed):not([data-active]) .buttons {
-  filter: blur(1.75px);
-  cursor: pointer;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .cmpri-header-v23.anchored-menu .preview .header fieldset.group .buttons {
-    transition: filter 180ms ease-out;
-  }
 }
 
 .cmpri-header-v23.anchored-menu fieldset.group[data-button-drop] > legend {

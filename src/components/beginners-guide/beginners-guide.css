@@ -13,16 +13,11 @@
 .cmpri-guide-launchers {
   position: fixed;
   z-index: 30;
-  bottom: calc(max(.75rem, env(safe-area-inset-bottom)) + var(--guide-score-clearance, 0px));
+  bottom: max(.75rem, env(safe-area-inset-bottom));
   left: max(.75rem, env(safe-area-inset-left));
   display: flex;
   align-items: center;
   gap: .375rem;
-}
-
-.cmpri-guide-launchers > .cmpri-animation-control {
-  position: static;
-  flex: 0 0 auto;
 }
 
 .cmpri-guide-launcher {
@@ -37,7 +32,7 @@
 .cmpri-guide-launcher:hover { background: var(--guide-raised); }
 
 /* The wallpaper player starts at 20% of the desktop width. Keep the
-   stationary guide and animation buttons in the space to its left. */
+   stationary guide button in the space to its left. */
 body:has([data-cmpri-weather-wallpaper]) .cmpri-guide-launchers {
   max-inline-size: calc(20vw - max(.75rem, env(safe-area-inset-left)) - .375rem);
   flex-wrap: wrap;

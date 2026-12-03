@@ -4,20 +4,20 @@ import { useUiLanguage } from "@/components/UiLanguageProvider";
 import { translateNotificationMessage } from "@/lib/i18n/notification-text";
 
 import { subscribeResources } from "@/lib/events/browser";
-import { HOTEL_ID } from "@/lib/constants";
 import PoolStatus from "@/components/desktop/PoolStatus";
-import WeatherUtilities from "@/components/desktop/WeatherUtilities";
+import DesktopWeatherAnimation from "@/components/desktop/DesktopWeatherAnimation";
+import DashboardTitleBar from "@/components/desktop/DashboardTitleBar";
 import { useWeatherManualAlertHosts } from "@/components/WeatherManualAlertProvider";
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isRecognizedChiefEngineer, profileCanUseHoursTracker } from "@/lib/server/roles";
-import { useRouter } from "next/navigation";
 import { getValidSession } from "@/lib/supabase/client";
 import { signOutDevice } from "@/lib/supabase/client";
 import { hasCapability, type CmpriClientSession } from "@/lib/auth/client-session";
 import { canOpenEnseo, canOpenGss, canOpenRoomOperations, canOpenWeather } from "@/lib/dashboard/menu-access";
 import { dashboardMenuGroups, WEATHER_MENU_PATH } from "@/lib/dashboard/menu-groups";
+import { FRONT_DESK_GUIDES, frontDeskGuideForPath, showsFrontDeskGuidesTab } from "@/lib/dashboard/front-desk-guides";
 import { canUseWinterPreparedness } from "@/lib/winter-preparedness-access";
 import { armWeatherWarningSound } from "@/lib/weather-warning-sound";
 import { newlyAvailableTechnicianWork } from "@/lib/dashboard/technician-work-notifications";
@@ -30,6 +30,7 @@ import {
 import WorkOrderNotificationBanner from "@/components/WorkOrderNotificationBanner";
 import DashboardNotificationBell from "@/components/DashboardNotificationBell";
 import ApprovedDashboardMenus from "@/components/desktop/ApprovedDashboardMenus";
+import { useTroubleshootingGuideViewer } from "@/components/useTroubleshootingGuideViewer";
 
 const SOUND_PREF_KEY = "cmpri:technician-work-sound:v1";
 const WORK_ORDER_LIST_PATH = "/work-order-list";
@@ -57,7 +58,7 @@ function readSoundPreference() {
 
 export default function TechnicianDashboard() {
   const { t, tt, locale } = useUiLanguage();
-  const router = useRouter();
+  const { openGuide, guideViewer } = useTroubleshootingGuideViewer();
   const [orders, setOrders] = useState<AssignedWorkOrder[]>([]);
   const [newWorkQueue, setNewWorkQueue] = useState<AssignedWorkOrder[]>([]);
   const [menuSession, setMenuSession] = useState<CmpriClientSession | null>(null);
@@ -119,9 +120,7 @@ export default function TechnicianDashboard() {
   }, [playAlertTone]);
 
   async function signOut() {
-    window.dispatchEvent(new Event("cmpri-workspace-sign-out"));
-    await signOutDevice();
-    router.replace("/");
+    await signOutDevice(true);
   }
 
   const loadAssignedWork = useCallback(async () => {
@@ -249,6 +248,7 @@ export default function TechnicianDashboard() {
   }
 
   const canViewWorkOrders = hasCapability(menuSession, "view_work_orders");
+  const showFrontDeskGuidesTab = !!account && showsFrontDeskGuidesTab(account.role);
   const menuActions = account ? [
     ...(canViewWorkOrders ? [{key:"work-order-list", label:"Work Order List"}] : []),
     {key:"/technician", label:"Technician Dashboard"},
@@ -263,14 +263,17 @@ export default function TechnicianDashboard() {
     ...(canUseWinterPreparedness(account) ? [{key:"/engineering/winter-preparedness", label:"Winter Preparedness 2026"}] : []),
     ...(process.env.NEXT_PUBLIC_CMPRI_WEATHER_PREVIEW === "1" && canOpenWeather(account) ? [{key:WEATHER_MENU_PATH, label:"Weather"}] : []),
     ...(profileCanUseHoursTracker(account) ? [{key:"/engineering/hours-tracker", label:"Hours Tracker"}] : []),
+    ...(showFrontDeskGuidesTab ? FRONT_DESK_GUIDES : []),
     {key:"sign-out", label:"Sign Out"},
   ] : [];
   const weatherAction = menuActions.find(action => action.key === WEATHER_MENU_PATH);
-  function openDashboardWeather(event: React.MouseEvent<HTMLButtonElement>) {
-    if (weatherAction) launchMenuAction(weatherAction, Date.now(), event.currentTarget);
-  }
 
-  function launchMenuAction(action: { key: string; label: string }, clickedAt: number, opener?: HTMLElement) {
+  function launchMenuAction(action: { key: string; label: string }, clickedAt: number | undefined, opener?: HTMLElement) {
+    const guide = frontDeskGuideForPath(action.key);
+    if (guide && showFrontDeskGuidesTab) {
+      openGuide(guide, opener);
+      return;
+    }
     if (action.key === "sign-out") {
       void signOut();
       return;
@@ -291,8 +294,9 @@ export default function TechnicianDashboard() {
   }
 
   return (
-    <main className="min-h-[100svh] bg-slate-950 text-white has-[[data-cmpri-weather-wallpaper]]:isolate">
-      <div ref={setWeatherWallpaperHost} className="pointer-events-none fixed inset-0 -z-10" />
+    <main data-cmpri-technician-desktop className="min-h-[100svh] bg-slate-950 text-white has-[[data-cmpri-weather-wallpaper]]:isolate">
+      {menuSession && <DesktopWeatherAnimation session={menuSession} />}
+      <div ref={setWeatherWallpaperHost} className="cmpri-technician-weather-radar pointer-events-none fixed inset-0 -z-10" />
       {account && typeof window !== "undefined" && window.parent === window
         && new URLSearchParams(window.location.search).get("embedded") !== "1" && (
           <BeginnerGuide key={account.id + ":" + account.role} user={{
@@ -300,24 +304,27 @@ export default function TechnicianDashboard() {
             name: account.name?.trim() || "",
           }} />
         )}
-      <div className="mx-auto w-full px-1 pt-[8pt] pb-2 sm:px-2 lg:w-[66vw]">
-        <header className="cmpri-dashboard-titlebar sticky top-0 flex flex-col gap-2 border-b border-slate-800 bg-slate-950/95 pt-2">
-          <div className="cmpri-header-shelf">
-            <div className="cmpri-header-identity">
-              <h1 data-cmpri-menu-title="" className="flex items-center gap-1 text-[14pt] font-bold leading-none tracking-tight text-amber-300">{t("CMPRI Engineering ")}<DashboardNotificationBell count={unreadCount} label={t("{count} unread notifications", { count: unreadCount })} title={tt("Open notifications")} onClick={()=>void toggleInbox()}/></h1>
-              <p data-dashboard-name className="mt-1 text-sm font-semibold">{account?.name?.trim() || t("Maintenance Technician")}</p>
-              <p data-dashboard-role className="text-xs text-sky-200/90">{t("Maintenance Technician")}</p>
-            </div>
-            <WeatherUtilities onOpen={weatherAction ? openDashboardWeather : undefined}>
-              <div className="cmpri-header-utilities"><PoolStatus controlOnly onOpen={event=>window.dispatchEvent(new CustomEvent('cmpri-open-modal',{detail:{href:'/pool',title:'Pool',opener:event.currentTarget}}))}/><button type="button" className="cmpri-header-create" onClick={event=>window.dispatchEvent(new CustomEvent('cmpri-open-modal',{detail:{href:'/work-orders',title:'Create Work Order',opener:event.currentTarget}}))}>{t("+ Work Order")}</button></div>
-            </WeatherUtilities>
-          </div>
-          <nav aria-label={t("Open dashboard windows")} className="cmpri-dashboard-menu-rail w-full min-w-0">
-            <ApprovedDashboardMenus anchored askEnabled={!!account && isRecognizedChiefEngineer(account)} userId={account?.id || ""} hotelId={menuSession?.hotelId || HOTEL_ID} groups={dashboardMenuGroups("technician", menuActions)} onLaunch={launchMenuAction} />
-            <div data-weather-advisory-heading-host />
-          </nav>
-        </header>
-        <div ref={setWeatherBulletinHost} data-weather-desktop-bulletin-host className="relative z-20 w-full" />
+      {menuSession && account && <DashboardTitleBar
+        key={`${menuSession.hotelId}:${account.id}:${account.role}`} session={menuSession}
+        className="cmpri-dashboard-titlebar sticky top-0 bg-slate-950/95"
+        onOpenWeather={weatherAction ? event => launchMenuAction(weatherAction, undefined, event.currentTarget) : undefined}
+        identity={<>
+          <h1 data-cmpri-menu-title="" className="flex items-center gap-1 font-bold tracking-tight text-amber-300">
+            {t("CMPRI Engineering ")}
+            <DashboardNotificationBell count={unreadCount} label={t("{count} unread notifications", { count: unreadCount })} title={tt("Open notifications")} onClick={() => void toggleInbox()} />
+          </h1>
+          <p data-dashboard-name className="truncate font-semibold">{account.name?.trim() || t("Maintenance Technician")}</p>
+          <p data-dashboard-role className="text-sky-200/90">{t("Maintenance Technician")}</p>
+        </>}
+        utilities={<div className="cmpri-header-utilities">
+          <PoolStatus controlOnly onOpen={event => window.dispatchEvent(new CustomEvent("cmpri-open-modal", { detail: { href: "/pool", title: "Pool", opener: event.currentTarget } }))} />
+          <button type="button" className="cmpri-header-create" onClick={event => window.dispatchEvent(new CustomEvent("cmpri-open-modal", { detail: { href: "/work-orders", title: "Create Work Order", opener: event.currentTarget } }))}>{t("+ Work Order")}</button>
+        </div>}
+        menu={<ApprovedDashboardMenus anchored askEnabled={isRecognizedChiefEngineer(account)} userId={account.id} hotelId={menuSession.hotelId} groups={dashboardMenuGroups("technician", menuActions)} onLaunch={launchMenuAction} />}
+      />}
+      {showFrontDeskGuidesTab && guideViewer}
+      <div ref={setWeatherBulletinHost} data-weather-desktop-bulletin-host className="relative z-20 mx-auto w-full px-1 sm:px-2 lg:w-[66vw]" />
+      <div className="relative mx-auto w-full px-1 pb-2 sm:px-2 lg:w-[66vw]">
         <div data-cmpri-technician-window-anchor data-can-view-work-orders={canViewWorkOrders} />
 
         {message && <p role="status" className="mt-4 rounded-lg border border-red-500/40 bg-red-950/30 p-3 text-sm text-red-100">{t(message)}</p>}

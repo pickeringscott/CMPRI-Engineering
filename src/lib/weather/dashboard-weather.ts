@@ -19,6 +19,8 @@ export type DashboardWeather = {
   forecastTime: string | null;
   moonAngle: number | null;
 };
+type Amount = { value: number; unitCode: string };
+export type HourlyPrecipitation = Partial<Record<"precipitation" | "rain" | "snow", Amount>>;
 
 function object(value: unknown): Json | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Json : null;
@@ -71,6 +73,40 @@ function gridIntervals(value: unknown) {
       + Number(units[3] || 0) * 60 + Number(units[4] || 0)) * 1000 : time(duration);
     return start < end ? [{ start, end, value: row.value, code }] : [];
   });
+}
+
+/** Reuse only amounts explicitly valid for this hour in the existing NWS forecast. */
+export function hourlyPrecipitationAmounts(hourly: Product, grid: Product, now: Date): HourlyPrecipitation {
+  const at = now.getTime();
+  const hour = 3_600_000;
+  const hourlyProperties = hourly.status === "live" ? object(hourly.data?.properties) : null;
+  const gridProperties = grid.status === "live" ? object(grid.data?.properties) : null;
+  const period = (Array.isArray(hourlyProperties?.periods) ? hourlyProperties.periods : []).map(object).find(value => {
+    const from = time(value?.startTime), to = time(value?.endTime);
+    return from <= at && at < to && to - from === hour;
+  });
+  const fields = {
+    precipitation: ["quantitativePrecipitation", "precipitationAmount"],
+    rain: ["rainfallAmount"],
+    snow: ["snowfallAmount"],
+  } as const;
+  const amounts: HourlyPrecipitation = {};
+  function amount(value: unknown, unitCode: string | undefined): Amount | undefined {
+    const depth = number(value);
+    if (depth === null || depth < 0 || !unitCode || !["mm", "cm", "m", "in", "inch", "[in_i]"].includes(unitCode)) return;
+    return { value: depth, unitCode };
+  }
+  for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
+    for (const field of fields[key]) {
+      const quantity = object(period?.[field]);
+      const current = gridIntervals(gridProperties?.[field]).find(row => row.start <= at && at < row.end && row.end - row.start === hour);
+      const sample = amount(quantity?.value, unit(quantity)) ?? amount(current?.value, current?.code);
+      if (!sample) continue;
+      amounts[key] = sample;
+      break;
+    }
+  }
+  return amounts;
 }
 
 export function dashboardWeather(observation: Product, hourly: Product, grid: Product, now: Date,

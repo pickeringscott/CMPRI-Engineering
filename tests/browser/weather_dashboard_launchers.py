@@ -165,6 +165,10 @@ async def verify_close_with_pending_loads(browser, path, role):
         close = modal.get_by_role("button", name="Close Weather", exact=True)
         iframe = modal.locator("iframe")
         frame = await (await iframe.element_handle()).content_frame()
+        # The standalone promo never appears in an embedded Weather window,
+        # even when the application script is still downloading.
+        await expect(frame.locator("#dashboard")).to_have_css("display", "none")
+        await expect(frame.locator("body")).to_have_css("background-color", "rgb(0, 0, 0)")
         start = perf_counter()
         await close.click()
         await expect(modal).to_be_hidden(timeout=2500)

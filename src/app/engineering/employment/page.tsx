@@ -12,7 +12,8 @@ export default function EmploymentReview() {
   const timeFormat = useTimeFormat();
   const [list, setList] = useState<Application[]>([]);
   const [selected, setSelected] = useState<Application | null>(null);
-  const [message, setMessage] = useState("Loading private questionnaires…");
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(true);
   const [resumeUrl, setResumeUrl] = useState<string | null>(null);
   const resumeRef = useRef<string | null>(null), generation = useRef(0), selectedId = useRef<string | null>(null);
   const releaseResume = useCallback(() => {
@@ -23,18 +24,26 @@ export default function EmploymentReview() {
   const clearResume = useCallback(() => { releaseResume(); setResumeUrl(null); }, [releaseResume]);
   const load = useCallback(async (id?: string) => {
     clearResume();
-    const version = generation.current, session = await getValidSession();
-    if (version !== generation.current) return;
-    if (!session) { setList([]); setSelected(null); setMessage("Sign in with your CMPRI work account to review questionnaires."); return; }
+    const version = generation.current;
+    setPending(true);
     try {
+      const session = await getValidSession();
+      if (version !== generation.current) return;
+      if (!session) { setList([]); setSelected(null); setMessage("Sign in with your CMPRI work account to review questionnaires."); return; }
       const response = await fetch(`/api/employment${id ? `?id=${encodeURIComponent(id)}` : ""}`, { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
       const data = await response.json(), current = await getValidSession();
       if (version !== generation.current || current?.user.id !== session.user.id) return;
       if (!response.ok) { setList([]); setSelected(null); setMessage("Private work-account access required, or applications are temporarily unavailable."); return; }
       selectedId.current = id || null;
-      if (id) setSelected(data.application); else { setList(data.applications); setSelected(null); }
+      if (id) setSelected(data.application);
+      else {
+        if (!Array.isArray(data.applications)) throw new Error("Questionnaire list is unavailable.");
+        setList(data.applications);
+        setSelected(null);
+      }
       setMessage(id && !data.application ? "Application unavailable." : "");
     } catch { if (version === generation.current) setMessage("Unable to load questionnaires. Please retry."); }
+    finally { if (version === generation.current) setPending(false); }
   }, [clearResume]);
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
@@ -45,7 +54,13 @@ export default function EmploymentReview() {
       if (next === lastIdentity) return;
       lastIdentity = next;
       clearResume(); setSelected(null); setList([]); selectedId.current = null;
-      if (next) queueMicrotask(() => void load()); else setMessage("Sign in with your CMPRI work account to review questionnaires.");
+      if (next) {
+        setPending(true);
+        queueMicrotask(() => void load());
+      } else {
+        setPending(false);
+        setMessage("Sign in with your CMPRI work account to review questionnaires.");
+      }
     });
     return () => { window.clearTimeout(timer); data.subscription.unsubscribe(); releaseResume(); };
   }, [load, clearResume, releaseResume]);
@@ -73,9 +88,9 @@ export default function EmploymentReview() {
   const labels: Record<string, string> = { department: "Department", name: "Full name", email: "Email address", phone: "Phone number", history: "Relevant work history / training", example: selected?.answers?.department === 'front' ? "Guest-service example" : "Repair example", workingDays: "Available working days", skills: "Tasks you have done", interview: "Interview days" };
   return <main style={{ maxWidth: 850, margin: "auto", padding: 12, color: "var(--cmpri-modal-text,#f4f6fa)", background: "var(--cmpri-modal-surface,#202020)", minHeight: "100vh" }}>
     <div data-cmpri-page-heading><h1 style={{ fontSize: 22, margin: "0 0 8px" }}>{ui("Candidate questionnaires")}</h1><p style={{ fontSize: 12, margin: "0 0 8px" }}>{ui("Private work-account review. Human review only.")}</p></div>
-    <button onClick={() => void load()} className="rounded border px-3 py-1">{selected ? ui("Back to questionnaires") : ui("Refresh")}</button>
-    <p role="status">{ui(message)}</p>
-    {selected?.resumeName && <div className="my-3"><button onClick={() => void openResume()}>{ui("View original PDF: ")}{selected.resumeName}</button>{resumeUrl && <div><button onClick={clearResume}>{ui("Close PDF")}</button><iframe title={tip("Original résumé PDF")} src={resumeUrl} style={{ width: '100%', height: '75vh' }} /></div>}</div>}
-    {selected ? <dl>{Object.entries(selected.answers || {}).map(([key, value]) => <div key={key} style={{ padding: "5px 0", borderBottom: "1px solid var(--cmpri-outline,#555)" }}><dt style={{ fontSize: 12, color: "var(--cmpri-modal-muted,#a3a3a3)" }}>{ui(labels[key] || key)}</dt><dd style={{ margin: "2px 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{key === 'department' ? ui(departmentName(value)) : display(value)}</dd></div>)}</dl> : <div>{!message && list.length === 0 && <p>{ui("No questionnaires yet.")}</p>}{list.map(item => <button key={item.id} onClick={() => void load(item.id)} style={{ display: "block", width: "100%", textAlign: "left", padding: "7px 4px", borderBottom: "1px solid var(--cmpri-outline,#555)", overflowWrap: "anywhere" }}><small>{ui(departmentName(item.department))}</small><br /><strong>{item.name}</strong> · {item.email}<br /><small>{new Date(item.created_at).toLocaleString(locale, timeFormatOptions(timeFormat))}</small></button>)}</div>}
+    <button disabled={pending} onClick={() => void load()} className="rounded border px-3 py-1">{selected ? ui("Back to questionnaires") : ui("Refresh")}</button>
+    <p role="status" className={pending ? "sr-only" : undefined}>{pending ? ui("Loading private questionnaires…") : ui(message)}</p>
+    {selected?.resumeName && <div className="my-3"><button disabled={pending} onClick={() => void openResume()}>{ui("View original PDF: ")}{selected.resumeName}</button>{resumeUrl && <div><button onClick={clearResume}>{ui("Close PDF")}</button><iframe title={tip("Original résumé PDF")} src={resumeUrl} style={{ width: '100%', height: '75vh' }} /></div>}</div>}
+    {selected ? <dl aria-busy={pending}>{Object.entries(selected.answers || {}).map(([key, value]) => <div key={key} style={{ padding: "5px 0", borderBottom: "1px solid var(--cmpri-outline,#555)" }}><dt style={{ fontSize: 12, color: "var(--cmpri-modal-muted,#a3a3a3)" }}>{ui(labels[key] || key)}</dt><dd style={{ margin: "2px 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{key === 'department' ? ui(departmentName(value)) : display(value)}</dd></div>)}</dl> : <div aria-busy={pending}>{!pending && !message && list.length === 0 && <p>{ui("No questionnaires yet.")}</p>}{list.map(item => <button key={item.id} disabled={pending} onClick={() => void load(item.id)} style={{ display: "block", width: "100%", textAlign: "left", padding: "7px 4px", borderBottom: "1px solid var(--cmpri-outline,#555)", overflowWrap: "anywhere" }}><small>{ui(departmentName(item.department))}</small><br /><strong>{item.name}</strong> · {item.email}<br /><small>{new Date(item.created_at).toLocaleString(locale, timeFormatOptions(timeFormat))}</small></button>)}</div>}
   </main>;
 }

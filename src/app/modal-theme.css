@@ -17,6 +17,9 @@
   background-color: var(--cmpri-modal-surface);
   color: var(--cmpri-modal-text);
 }
+.cmpri-modal-content-frame {
+  background-color: var(--cmpri-modal-surface, #181818);
+}
 :is(.cmpri-desktop-window,.cmpri-modal-shell)[data-cmpri-modal-theme=true] {
   background-color: var(--cmpri-modal-base);
 }

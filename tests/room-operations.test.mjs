@@ -46,6 +46,59 @@ const {
   applyExpiredRoomOperationCheckouts,
 } = snapshotModule.exports;
 
+function acceptedReportsRuntime(window) {
+  const source = readFileSync(new URL('../src/app/engineering/room-operations/accepted-room-ops.ts', import.meta.url), 'utf8');
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, window, require(name) {
+    if (name === '@/lib/auth/client-session') return { authorizationHeaders: async () => ({ Authorization: 'Bearer fixture' }) };
+    if (name === '@/lib/import-response') return { readImportResponse: response => response.json() };
+    throw Error(name);
+  } });
+  return exports;
+}
+
+test('accepted Room Ops stays with the authenticated desktop across frame lifetimes and clears on sign-out', async () => {
+  const origin = 'https://cmpri.test';
+  const desktop = Object.assign(new EventTarget(), { location: { origin } });
+  desktop.parent = desktop;
+  const frame = () => ({ location: { origin }, parent: desktop });
+  const session = { user: { id: 'staff', role: 'technician' }, hotelId: 'hotel-test', capabilities: ['edit_tickets'] };
+  const date = '2026-12-02';
+  const first = acceptedReportsRuntime(frame());
+  const cache = first.acceptedRoomOps(session);
+  first.rememberRoomOps(cache, first.importedRoomOps(date, [{ room: '204' }]));
+  let postCount = 0;
+  let respond;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  desktop.fetch = (url, options) => {
+    postCount++;
+    assert.equal(url, '/api/room-operations/guest-reports/drive');
+    assert.equal(options.method, 'POST');
+    markStarted();
+    return new Promise(resolve => { respond = resolve; });
+  };
+  const pending = first.refreshRoomOpsFromDrive(cache);
+  const reopened = acceptedReportsRuntime(frame());
+  const restoredCache = reopened.acceptedRoomOps(session);
+  assert.equal(restoredCache, cache);
+  assert.equal(reopened.cachedRoomOps(cache, date, date).rows[0].room, '204');
+  assert.equal(reopened.refreshRoomOpsFromDrive(cache), pending);
+  await started;
+  assert.equal(postCount, 1);
+  respond(Response.json({ date, rows: [{ room: '307' }] }));
+  await pending;
+  assert.equal(reopened.cachedRoomOps(cache, date, date).rows[0].room, '307');
+  assert.equal(reopened.cachedRoomOps(cache, '2026-12-03', '2026-12-03').carriedOver, true);
+  const switched = reopened.acceptedRoomOps({ ...session, hotelId: 'other-hotel' });
+  assert.equal(reopened.cachedRoomOps(switched, date, date), undefined);
+  assert.equal(first.rememberRoomOps(cache, first.importedRoomOps(date, [{ room: '302' }])), false);
+  desktop.dispatchEvent(new Event('cmpri-workspace-sign-out'));
+  assert.equal(desktop.__cmpriAcceptedRoomOps, undefined);
+});
+
 function snapshotAdmin(tables) {
   return {
     from(table) {
@@ -411,9 +464,12 @@ test("room-operations uploads validate printed reports, retain history, and reco
   assert.match(api, /\\d\{2,4\}\|MGR/);
   assert.match(api, /parsedCheckoutTime \|\| "11:00:00"/);
   assert.match(api, /loadEffectiveRoomOperationsSnapshot\(auth\.admin, date\)/);
+  assert.match(api, /loadEffectiveRoomOperationsSnapshot\(auth\.admin, date, "client"\)/);
   assert.match(api, /source_type: snapshot\.source_type/);
   assert.match(api, /carried_over: snapshot\.carried_over/);
-  assert.match(api, /cmpri_reconcile_room_operations/);
+  const savedSnapshotRead = api.slice(api.indexOf('export async function GET'), api.indexOf('export async function POST'));
+  assert.doesNotMatch(savedSnapshotRead, /\.rpc\(|cmpri_reconcile_room_operations/);
+  assert.match(readFileSync(new URL("../src/app/api/room-operations/reconcile/route.ts", import.meta.url), "utf8"), /cmpri_reconcile_room_operations/);
   assert.match(api, /auth\.admin\.rpc\("cmpri_replace_room_operations"/);
   assert.match(api, /p_rows: rowsForStorage/);
   assert.match(api, /roomOperationsNotification/);

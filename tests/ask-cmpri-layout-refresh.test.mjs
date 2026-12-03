@@ -20,7 +20,7 @@ async function fixture(askEnabled = false) {
   document.body.classList.remove("drag-active");
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container), calls = [], mounted = [], launches = [];
-  let server = layout(200), notify, save, element, readGate, writeGate, stopped = false, launch;
+  let server = layout(200), notify, save, element, readGate, writeGate, stopped = false, launch, writeSignal;
   const translator = value => value;
   const mount = (host, _groups, _launch, value, changed) => {
     launch = _launch;
@@ -40,12 +40,14 @@ async function fixture(askEnabled = false) {
       assert.deepEqual(Array.from(topics), ["session"]); assert.equal(initial, false);
       notify = callback; return () => { stopped = true; };
     } }, "@/app/ask-dashboard-launcher.css": {},
-  }, { window, document, HTMLElement, MutationObserver, localStorage: window.localStorage, CustomEvent: dom.window.CustomEvent,
+  }, { window, document, HTMLElement, MutationObserver, AbortController, localStorage: window.localStorage, CustomEvent: dom.window.CustomEvent,
     fetch: async (url, options) => {
       assert.equal(url, "/api/profile/header-layout"); assert.equal(options.headers.Authorization, "Bearer current-session");
       const method = options.method || "GET"; calls.push(method);
       if (method === "PUT") {
+        writeSignal = options.signal;
         const next = JSON.parse(options.body).layout; if (writeGate) await writeGate.promise;
+        if (writeSignal.aborted) return new Response(null, { status: 401 });
         server = next; return Response.json({ layout: next });
       }
       const snapshot = structuredClone(server); if (readGate) await readGate.promise;
@@ -61,6 +63,9 @@ async function fixture(askEnabled = false) {
     async release(gate) { await act(async () => { gate.resolve(); await flush(); await flush(); }); },
     async signal(count = 1) { await act(async () => { for (let index = 0; index < count; index++) void notify(); await flush(); await flush(); }); },
     async edit(width) { await act(async () => { const next = layout(width); element.textContent = JSON.stringify(next); save(next); await flush(); }); },
+    async signOut() { await act(async () => { window.dispatchEvent(new window.Event('cmpri-workspace-sign-out')); await flush(); }); },
+    writeAborted: () => writeSignal?.aborted,
+    message: () => container.querySelector('[role="status"]')?.textContent,
     async gesture(active) { await act(async () => { document.body.classList.toggle("drag-active", active); await flush(); await flush(); }); },
     async close() { await act(async () => { root.unmount(); await flush(); }); assert.equal(stopped, true); container.remove(); },
   };
@@ -79,6 +84,18 @@ test("the Notepad button launches its own window even when Ask CMPRI is enabled"
     assert.equal(f.launches[0][2], opener);
     assert.deepEqual(asks, []);
   } finally { window.removeEventListener("cmpri-ask-open", onAsk); await f.close(); }
+});
+
+test('sign-out aborts a layout save quietly and keeps the pending layout for the account', async () => {
+  const f = await fixture();
+  try {
+    const write = f.holdWrite(); await f.edit(415);
+    await f.signOut(); assert.equal(f.writeAborted(), true);
+    await f.release(write);
+    assert.equal(f.message(), undefined);
+    assert.equal(JSON.parse(window.localStorage.getItem('cmpri:header-layout:hotel:actor:pending')).widths.Account, 415);
+    await f.signal(); assert.deepEqual(f.calls, ['GET', 'PUT']);
+  } finally { await f.close(); }
 });
 
 test("a confirmed Ask resource event applies the current saved dashboard layout without a focus/reload event", async () => {

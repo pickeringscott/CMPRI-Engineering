@@ -34,6 +34,8 @@ export type EffectiveRoomOperationsSnapshot = {
   source_type: string | null;
   carried_over: boolean;
   rows: RoomOperationRow[];
+  guest_projection?: boolean;
+  scheduled_checkouts?: string[];
   error: unknown | null;
 };
 
@@ -74,15 +76,9 @@ export function applyExpiredRoomOperationCheckouts(
   now: Date,
 ) {
   if (requestedDate !== hotelDateAt(now, HOTEL_TIME_ZONE)) return rows;
-  const sourceByRoom = new Map(sourceRows.map((row) => [String(row.room || ""), row]));
+  const scheduled = scheduledCheckouts(rows, sourceRows, importId);
   return rows.map((row) => {
-    const source = sourceByRoom.get(String(row.room || ""));
-    if (!source || (row.source_import_id && row.source_import_id !== importId)) return row;
-    if (row.guest_name !== source.guest_name || row.room_status !== source.room_status) return row;
-    if (row.checkout_date !== source.checkout_date) return row;
-    if (normalizePrintedTime(String(row.checkout_time || "")) !== normalizePrintedTime(String(source.checkout_time || ""))) return row;
-    if (!/\boccupied\b/i.test(String(row.room_status || ""))) return row;
-    if (!row.checkout_date || !row.checkout_time || !checkoutDeadlinePassed(row.checkout_date, row.checkout_time, now, HOTEL_TIME_ZONE)) return row;
+    if (!scheduled.has(row) || !row.checkout_date || !row.checkout_time || !checkoutDeadlinePassed(row.checkout_date, row.checkout_time, now, HOTEL_TIME_ZONE)) return row;
     return {
       ...row,
       room_status: "Vacant Dirty",
@@ -97,6 +93,18 @@ export function applyExpiredRoomOperationCheckouts(
       deadline: null,
     };
   });
+}
+
+function scheduledCheckouts(rows: RoomOperationRow[], sourceRows: RoomOperationRow[], importId: string) {
+  const sourceByRoom = new Map(sourceRows.map((row) => [String(row.room || ""), row]));
+  return new Set(rows.filter((row) => {
+    const source = sourceByRoom.get(String(row.room || ""));
+    return source && (!row.source_import_id || row.source_import_id === importId)
+      && row.guest_name === source.guest_name && row.room_status === source.room_status
+      && row.checkout_date === source.checkout_date
+      && normalizePrintedTime(String(row.checkout_time || "")) === normalizePrintedTime(String(source.checkout_time || ""))
+      && /\boccupied\b/i.test(String(row.room_status || ""));
+  }));
 }
 
 function historyRows(snapshot: SnapshotImport): RoomOperationRow[] | null {
@@ -119,6 +127,7 @@ function historyRows(snapshot: SnapshotImport): RoomOperationRow[] | null {
 export async function loadEffectiveRoomOperationsSnapshot(
   admin: SupabaseClient,
   requestedDate: string,
+  projection: "server" | "client" = "server",
 ): Promise<EffectiveRoomOperationsSnapshot> {
   const { data: imports, error: importsError } = await admin.from("cmpri_room_operation_imports")
     .select("id, report_date, source_type, source_rows, uploaded_at")
@@ -141,7 +150,8 @@ export async function loadEffectiveRoomOperationsSnapshot(
     const reports=guestRows.find(row=>row.guest_report_bundle)?.guest_report_bundle as Partial<Record<GuestReportKind,GuestReport>>;
     return {requested_date:requestedDate,source_date:snapshot.report_date,source_type:snapshot.source_type,
       carried_over:snapshot.report_date<requestedDate,
-      rows:guestRows.map(row => projectGuestRoom(row as GuestRoom, now, HOTEL_TIME_ZONE,reports)),error:null};
+      ...(projection === "client" ? { rows: guestRows, guest_projection: true }
+        : { rows: guestRows.map(row => projectGuestRoom(row as GuestRoom, now, HOTEL_TIME_ZONE, reports)) }), error: null};
   }
 
   const columns = "room, checkout_date, checkout_time, room_status, arrival_date, arrival_time, move_from, move_to, guest_name, room_type, guest_code, guest_arrival_date, stay_nights, reserved, imported_at, report_date, incoming_name, incoming_type, incoming_code, incoming_block_indicator, incoming_reserved, source_import_id, checkout_source_report_date, checkout_source_uploaded_at, checkout_time_explicit, source_page, source_report_date, source_uploaded_at";
@@ -189,13 +199,17 @@ export async function loadEffectiveRoomOperationsSnapshot(
       rows = applyRoomOperationCheckoutTransitions(rows, (transitions || []) as CheckoutTransition[], snapshot.id);
     }
   }
-  if (sourceRows) rows = applyExpiredRoomOperationCheckouts(rows, sourceRows, snapshot.id, requestedDate, new Date());
+  const clientCheckouts = sourceRows && projection === "client"
+    ? [...scheduledCheckouts(rows, sourceRows, snapshot.id)].flatMap(row => row.room ? [row.room] : [])
+    : undefined;
+  if (sourceRows && projection === "server") rows = applyExpiredRoomOperationCheckouts(rows, sourceRows, snapshot.id, requestedDate, new Date());
 
   return {
     requested_date: requestedDate,
     source_date: snapshot.report_date,
     source_type: snapshot.source_type,
     carried_over: snapshot.report_date < requestedDate,
+    ...(clientCheckouts ? { scheduled_checkouts: clientCheckouts } : {}),
     rows,
     error: null,
   };

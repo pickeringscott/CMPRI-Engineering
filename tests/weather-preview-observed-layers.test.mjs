@@ -14,6 +14,11 @@ const PRODUCTS = {
     source: 'https://digital.weather.gov/ndfd.conus/wms' },
 };
 
+function advertisedTimestamp({ time, forecast }) {
+  // NDFD sends offsetless VTIT strings for UTC forecast valid times.
+  return Date.parse(forecast ? `${time}Z` : time);
+}
+
 // The real WMS loaders and canvas renderer run with explicit local responses.
 // The injected seam supplies initial view state and invokes existing functions;
 // it does not replace request, cache, time-selection, draw, or lifecycle logic.
@@ -77,7 +82,7 @@ function fixture() {
       assert.equal(query.get('style'), expected.style);
       const time = query.get('time');
       if (op === 'map') {
-        assert.equal(Date.parse(time), Date.parse(expected.time), 'maps use the exact advertised observation');
+        assert.equal(time, expected.time, 'maps request the exact advertised source time');
         if (held === name) await new Promise((resolve, reject) => {
           releaseHeld = resolve;
           options.signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true });
@@ -141,7 +146,7 @@ test('velocity and precipitation type use separate advertised images, times and 
       const layer = state.wmsLayers[name];
       assert.equal(state.layers[name], true);
       assert.equal(layer.layer, expected.layer); assert.equal(layer.style, expected.style);
-      assert.equal(Date.parse(layer.displayedTime), Date.parse(expected.time));
+      assert.equal(Date.parse(layer.displayedTime), advertisedTimestamp(expected));
       assert.equal(layer.imageLoaded, true); assert.equal(layer.legendLoaded, !expected.forecast);
       assert.equal(layer.mapSource, expected.source); assert.equal(layer.legendSource, expected.forecast ? null : expected.source);
       assert.equal(f.calls.filter(call => call.product === name && call.op === 'legend').length, expected.forecast ? 0 : 1);
@@ -155,7 +160,7 @@ test('velocity and precipitation type use separate advertised images, times and 
       assert.ok(layer.ageMinutes > 60);
       assert.equal(layer.staleAfterMinutes, PRODUCTS[name].forecast ? 60 : null);
       if (PRODUCTS[name].forecast) assert.equal(layer.stale, true, 'a retained expired cloud forecast is marked expired');
-      assert.equal(Date.parse(layer.displayedTime), Date.parse(PRODUCTS[name].time));
+      assert.equal(Date.parse(layer.displayedTime), advertisedTimestamp(PRODUCTS[name]));
     }
     assert.equal(f.calls.length, count, 'display freshness does not create a background read');
   } finally { await f.cleanup(); }
@@ -178,7 +183,7 @@ for (const name of Object.keys(PRODUCTS)) {
       assert.ok(f.draw().includes(name), 'the prior source pixels remain drawable while loading');
       f.release(); await replacement;
       const after = f.state().wmsLayers[name];
-      assert.equal(Date.parse(after.displayedTime), Date.parse(f.products[name].time));
+      assert.equal(Date.parse(after.displayedTime), advertisedTimestamp(f.products[name]));
       assert.equal(oldBitmap.closed, true, 'only a ready replacement releases the prior image');
     } finally { f.release(); await f.cleanup(); }
   });

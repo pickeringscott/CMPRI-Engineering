@@ -4,6 +4,9 @@ from urllib.parse import urlparse,parse_qs
 from playwright.async_api import async_playwright,expect
 BASE=os.environ.get('CMPRI_UI_BASE','http://127.0.0.1:3116'); assert urlparse(BASE).hostname in ['127.0.0.1','localhost']; OUT=Path(os.environ.get('CMPRI_UI_OUTPUT','work/cmpri-ui')); OUT.mkdir(parents=True,exist_ok=True)
 ROLES=['chief_engineer','system_admin','technician','manager','assistant_manager','front_desk_manager','front_desk','housekeeping','senior_management']
+GUIDE_TAB='Front Desk Troubleshooting Guides'
+GUIDE_ROLES={'front_desk','front_desk_manager','assistant_manager','technician'}
+GUIDE_LAYOUT={'groups':[GUIDE_TAB],'active':GUIDE_TAB,'positions':{GUIDE_TAB:0,'Daily Work':250,'Rooms & Reports':365,'Safety & Logs':505,'Account':625,'Assets & Inventory':705,'Admin':865}}
 UID='00000000-0000-4000-8000-000000000001';WID='00000000-0000-4000-8000-000000000003';HOTEL='00000000-0000-4000-8000-000000000002'
 CAPS=json.loads(Path(__file__).with_name('role-capabilities.json').read_text())
 orders=[{'id':WID,'display_id':'4218','revision':1,'room':'204','location_id':'loc-1','issue':'Fixture drain needs repair','status':'Open','priority':'High','technician_name':'Alex Morgan','created_at':'2026-11-06T12:00:00Z','guest_name':'Current Guest','loyalty_tier':'Silver','guest_group_badge':'big-ten','incoming_reserved':True,'incoming_loyalty_tier':'Ambassador','incoming_group_badge':'flyover-studios','room_status':'Occupied','notes':'','creator_name':'Reporter','created_by':UID}]
@@ -13,11 +16,15 @@ async def reveal_dashboard_launcher(launcher):
  await launcher.wait_for(state='attached',timeout=60000)
  group=launcher.locator('xpath=ancestor::fieldset[1]')
  title=group.locator('legend')
- needs_wake=await group.evaluate("group=>Boolean(group.closest('.anchored-menu')&&!group.hasAttribute('data-active'))")
- if await title.get_attribute('aria-expanded')!='true' or needs_wake:
+ if await title.get_attribute('aria-expanded')!='true':
   await title.click()
  await launcher.wait_for(state='visible',timeout=60000)
  return launcher
+
+async def open_dashboard_troubleshooting_guide(page,slug):
+ launcher=await reveal_dashboard_launcher(page.locator(f'.anchored-menu [data-key="/guides/{slug}.pdf"]'))
+ await launcher.click()
+ return launcher, page.locator('dialog[open]:has([data-guide-pdf])')
 
 async def install(context,role,layouts=None,notes=None,counts=None,posts=None,connected=True,user_id=UID,hotel_id=HOTEL,revisions=None):
  layouts=layouts if layouts is not None else {}; notes=notes if notes is not None else []; counts=counts if counts is not None else {}; posts=posts if posts is not None else []

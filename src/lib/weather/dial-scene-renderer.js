@@ -363,15 +363,14 @@ function createDialSquirrels() {
 
 /**
  * @typedef {{ time: number, isDay: boolean, sunAltitude: number, season: string,
- *   leafCover: number, cloudCover: number | null, moonPhase: number | null,
- *   moonAltitude: number, rain: boolean, snow: boolean, thunder: boolean, fog: boolean,
+ *   leafCover: number, moonPhase: number | null, moonAltitude: number,
  *   foraging: 'roam' | 'brief' | 'shelter', snowCover: boolean, treeSnow: boolean }} DialScene
  */
 
 /** @param {HTMLCanvasElement} canvas @param {() => DialScene} readScene */
 export function mountDialScene(canvas, readScene) {
   const ctx = canvas.getContext('2d');
-  if (!ctx) return { wake() {}, dispose() {} };
+  if (!ctx) return () => {};
 
   const center = { x: 51.6, y: 49, radius: 42.7 };
   const fullTurn = 2 * Math.PI;
@@ -397,11 +396,8 @@ export function mountDialScene(canvas, readScene) {
 
   const stars = Array.from({ length: 66 }, () => [random() * 100, random() * 61, random()]);
   const grass = Array.from({ length: 240 }, () => [random() * 100, 63 + random() * 36, random()]);
-  const flakes = Array.from({ length: 68 }, () => [random() * 108, random() * 111, random()]);
-  const clouds = [
-    [13, 32, 13, 4.7], [42, 37, 14, 5.2], [76, 28, 16, 5.2], [65, 43, 15, 4.2],
-    [88, 46, 14, 3.7], [17, 22, 18, 4.5], [58, 19, 16, 4.6], [81, 35, 19, 5.7],
-  ];
+  // Retain the original seeded leaf pattern now that falling weather is shared.
+  for (let index = 0; index < 68 * 3; index++) random();
   const foliage = [
     [16, 40, 8], [21, 29, 9], [24, 23, 7], [31, 25, 10], [38, 32, 9], [43, 36, 6],
     [30, 35, 9], [21, 38, 8], [35, 42, 9], [22, 47, 7], [12, 44, 5.5], [42, 43, 7],
@@ -423,10 +419,8 @@ export function mountDialScene(canvas, readScene) {
   let scene = readScene();
   let scale = 1;
   let sceneKey = '';
-  let frame = 0;
   let previous = 0;
   let elapsed = 0;
-  let inViewport = true;
   let pausedMode = null;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -485,11 +479,10 @@ export function mountDialScene(canvas, readScene) {
     target.restore();
   }
 
-  function drawSky(target, daylight, twilight, cloudiness) {
-    const storm = scene.thunder ? .72 : cloudiness * .44;
-    const zenith = blend(blend([12, 24, 56], [53, 135, 186], daylight), [65, 70, 89], storm);
-    const horizon = blend(blend([46, 71, 107], [192, 225, 219], daylight), [128, 143, 157], storm);
-    const warmHorizon = blend(horizon, [244, 154, 105], twilight * (1 - storm));
+  function drawSky(target, daylight, twilight) {
+    const zenith = blend([12, 24, 56], [53, 135, 186], daylight);
+    const horizon = blend([46, 71, 107], [192, 225, 219], daylight);
+    const warmHorizon = blend(horizon, [244, 154, 105], twilight);
     const sky = target.createLinearGradient(0, 5, 0, 68);
     sky.addColorStop(0, color(zenith));
     sky.addColorStop(.66, color(horizon));
@@ -499,7 +492,7 @@ export function mountDialScene(canvas, readScene) {
 
     const darkness = 1 - daylight;
     for (const [x, y, strength] of stars) {
-      const opacity = Math.min(1, darkness * 1.5) * (1 - cloudiness * .78) * (.2 + .66 * strength);
+      const opacity = Math.min(1, darkness * 1.5) * (.2 + .66 * strength);
       if (opacity < .05) continue;
       const radius = .17 + strength * .42;
       ellipse(target, x, y, radius, radius, color([222, 237, 255], opacity));
@@ -510,42 +503,10 @@ export function mountDialScene(canvas, readScene) {
     const minutes = Number(clockParts.find(part => part.type === 'minute')?.value || '0');
     const hour = hours + minutes / 60;
     const altitude = scene.sunAltitude ?? (scene.isDay ? 24 : -22);
-    if (scene.isDay || altitude > -3) {
-      const progress = Math.min(1, Math.max(0, (hour - 5) / 15));
-      const x = 24 + 55 * progress;
-      const y = 61 - Math.max(0, Math.min(40, altitude * .72));
-      const sun = blend([255, 160, 85], [255, 243, 175], daylight);
-      if (cloudiness < .87) {
-        const opacity = 1 - cloudiness * .74;
-        glow(target, x, y, 13, sun, .55 * opacity);
-        ellipse(target, x, y, 4.1, 4.1, color(sun, opacity));
-        ellipse(target, x - .45, y - .65, 2.9, 2.9, color([255, 254, 230], opacity * .59));
-      }
-    } else if ((scene.moonAltitude ?? -10) > -1) {
+    if (!scene.isDay && altitude <= -3 && (scene.moonAltitude ?? -10) > -1) {
       const night = ((hour + 5) % 24) / 12;
       const height = 47 - Math.min(28, Math.max(0, scene.moonAltitude) * .54);
       drawMoon(target, 54 + Math.min(1, night) * 20, height, scene.moonPhase);
-    }
-
-    if (scene.fog) {
-      const haze = target.createLinearGradient(0, 35, 0, 71);
-      haze.addColorStop(0, color([201, 216, 220], 0));
-      haze.addColorStop(.69, color([201, 216, 220], .5));
-      haze.addColorStop(1, color([201, 216, 220], .14));
-      target.fillStyle = haze;
-      target.fillRect(0, 35, 100, 37);
-    }
-    const layers = Math.min(8, Math.ceil(cloudiness * 8));
-    for (let i = 0; i < layers; i++) {
-      const [x, y, rx, ry] = clouds[i];
-      const mass = blend([86, 109, 145], [232, 241, 243], daylight * (1 - storm));
-      const shadow = blend([55, 73, 109], [177, 195, 206], daylight * (1 - storm));
-      const opacity = Math.min(.96, cloudiness * .95 + .18);
-      const light = color(mass, opacity);
-      ellipse(target, x, y + ry * .55, rx, ry * .72, color(shadow, opacity));
-      ellipse(target, x - rx * .45, y, rx * .58, ry * .69, light);
-      ellipse(target, x - rx * .12, y - ry * .3, rx * .50, ry, light);
-      ellipse(target, x + rx * .34, y - ry * .05, rx * .51, ry * .81, light);
     }
   }
 
@@ -670,9 +631,9 @@ export function mountDialScene(canvas, readScene) {
     const phase = Number.isFinite(scene.moonPhase) ? Math.round(scene.moonPhase * 1000) : '-';
     const signature = [
       width, Math.floor(scene.time / 120000), scene.isDay, scene.season,
-      Math.round((scene.sunAltitude || 0) * 2), Math.round((scene.cloudCover || 0) * 30),
+      Math.round((scene.sunAltitude || 0) * 2),
       Math.round((scene.leafCover || 0) * 50), Boolean(scene.snowCover), Boolean(scene.treeSnow),
-      scene.thunder, scene.fog, phase, Math.round(scene.moonAltitude ?? -90),
+      phase, Math.round(scene.moonAltitude ?? -90),
     ].join('/');
     if (signature === sceneKey) return;
     sceneKey = signature;
@@ -687,7 +648,7 @@ export function mountDialScene(canvas, readScene) {
       layer.getContext('2d').setTransform(scale, 0, 0, scale, 0, 0);
     }
     const skyAndGround = background.getContext('2d');
-    drawSky(skyAndGround, daylight, twilight, scene.cloudCover ?? .32);
+    drawSky(skyAndGround, daylight, twilight);
     drawGround(skyAndGround, daylight, palette);
     const treeContext = tree.getContext('2d');
     drawTree(treeContext, daylight, palette);
@@ -695,33 +656,7 @@ export function mountDialScene(canvas, readScene) {
     drawNest(nestFront.getContext('2d'), daylight, true);
   }
 
-  let strikeAt = 5.4;
-  const lightning = new Path2D('M72 31 L67.1 39.4 L71.4 38.1 L65 49 L67.9 40.8 L64.8 41.4 L69.2 31 Z M68.7 40 L74.1 38.6 L76.1 36.4 L74.7 39.3Z');
-  function drawWeather(target, time) {
-    if (scene.rain || scene.snow) {
-      target.lineWidth = .33;
-      target.lineCap = 'round';
-      const dusk = !scene.isDay;
-      for (let i = 0; i < flakes.length; i++) {
-        const [offsetX, offsetY, depth] = flakes[i];
-        const rain = scene.rain && (!scene.snow || i % 2 === 0);
-        const fall = rain ? 40 + depth * 34 : 6 + depth * 8;
-        const x = ((offsetX + time * (rain ? 9 : 3)) % 110 + 110) % 110 - 5;
-        const y = (offsetY + time * fall) % 100;
-        const opacity = (dusk ? .42 : .62) + depth * .20;
-        if (!rain) {
-          ellipse(target, x + Math.sin(time * 1.5 + depth * 8) * 2, y,
-            .24 + depth * .57, .25 + depth * .47, color([245, 251, 255], opacity));
-          continue;
-        }
-        target.strokeStyle = color([183, 225, 248], opacity);
-        target.beginPath();
-        target.moveTo(x, y);
-        target.lineTo(x - 1.1 - depth * .6, y - 3.3 - depth * 3.1);
-        target.stroke();
-      }
-    }
-
+  function drawAutumnLeaves(target, time) {
     if (scene.season === 'autumn' && scene.leafCover > .08 && scene.leafCover < .93) {
       for (const [start, drift, shade] of windborneLeaves) {
         const phase = (start + time * (.065 + drift * .045)) % 1;
@@ -730,42 +665,15 @@ export function mountDialScene(canvas, readScene) {
         ellipse(target, x, y, .54 + drift * .23, .32, color(blend([174, 78, 34], [238, 173, 64], shade), .77), phase * 8);
       }
     }
-
-    if (!scene.thunder) {
-      strikeAt = time + 4.7;
-      return;
-    }
-    const strike = time - strikeAt;
-    if (strike >= .28) {
-      strikeAt = time + 5 + random() * 5;
-    } else if (strike >= 0) {
-      const strength = 1 - strike / .28;
-      glow(target, 71, 34, 19, [182, 201, 250], .30 * strength);
-      target.fillStyle = color([237, 241, 255], strength);
-      target.fill(lightning);
-    }
   }
 
-  function visible() {
-    return inViewport && !document.hidden && canvas.clientWidth > 0;
-  }
-
-  function draw(time) {
-    frame = 0;
-    if (!visible()) {
-      previous = 0;
-      return;
-    }
-    if (!reducedMotion.matches && previous && time - previous < 32) {
-      frame = requestAnimationFrame(draw);
-      return;
-    }
-    const dt = !reducedMotion.matches && previous ? Math.min(.075, (time - previous) / 1000) : 0;
+  // The desktop's weather frame clock also advances the dial artwork.
+  return function draw(time, delta = 0) {
+    if (document.hidden || canvas.clientWidth === 0) return;
+    if (!reducedMotion.matches && previous && time - previous < 32) return;
     previous = time;
-    elapsed += dt;
-    const current = readScene();
-    if (!scene.thunder && current.thunder) strikeAt = elapsed + .6;
-    scene = current;
+    elapsed += delta;
+    scene = readScene();
     if (reducedMotion.matches) {
       const mode = scene.isDay ? scene.foraging : 'sleep';
       if (mode !== pausedMode) squirrels = createDialSquirrels();
@@ -781,41 +689,14 @@ export function mountDialScene(canvas, readScene) {
     ctx.arc(center.x, center.y, center.radius, 0, fullTurn);
     ctx.clip();
     ctx.drawImage(background, 0, 0, 100, 100);
-    squirrels.step(dt, scene);
+    // Retain the original maximum integration step when the shared clock idles.
+    const stepCount = Math.max(1,Math.ceil(delta / .075));
+    for (let step = 0; step < stepCount; step++) squirrels.step(delta / stepCount, scene);
     squirrels.drawTracks(ctx);
     ctx.drawImage(tree, 0, 0, 100, 100);
     squirrels.draw(ctx);
     ctx.drawImage(nestFront, 0, 0, 100, 100);
-    drawWeather(ctx, elapsed);
+    drawAutumnLeaves(ctx, elapsed);
     ctx.restore();
-    if (!reducedMotion.matches) frame = requestAnimationFrame(draw);
-  }
-
-  function wake() {
-    if (visible() && !frame) {
-      previous = 0;
-      frame = requestAnimationFrame(draw);
-    }
-  }
-
-  const size = new ResizeObserver(wake);
-  size.observe(canvas);
-  const view = new IntersectionObserver(([entry]) => {
-    inViewport = entry.isIntersecting;
-    wake();
-  });
-  view.observe(canvas);
-  document.addEventListener('visibilitychange', wake);
-  reducedMotion.addEventListener('change', wake);
-  wake();
-  return {
-    wake,
-    dispose() {
-      cancelAnimationFrame(frame);
-      size.disconnect();
-      view.disconnect();
-      document.removeEventListener('visibilitychange', wake);
-      reducedMotion.removeEventListener('change', wake);
-    },
   };
 }

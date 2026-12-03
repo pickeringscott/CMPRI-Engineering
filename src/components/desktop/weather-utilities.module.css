@@ -33,8 +33,18 @@
    space and the outer dial. Decorative SVG/masked layers never intercept it. */
 .dial > :is(.ring, .artboard) { pointer-events: none; }
 
+.dialScene,
+.dialScene > canvas {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+.sceneEffects { clip-path: circle(42.7% at 51.6% 49%); }
+
 .dial:focus-visible {
-  outline: 1px solid var(--cmpri-gold, #fbbf24);
+  outline: 1px solid #fff;
   outline-offset: 1px;
 }
 
@@ -57,14 +67,14 @@
   mask-image: radial-gradient(circle closest-side, transparent 83.5%, #000 85%, #000 99%, transparent 100%);
 }
 
-.markerOutline { stroke: #101016; stroke-width: 1.55; }
+.markerOutline { stroke: #ddd; stroke-width: 1.55; }
 .marker { font-size: 6.15px; font-weight: 700; }
-.currentBead { fill: #fff; stroke: #101016; stroke-width: 1.1; }
+.currentBead { fill: #fff; stroke: #000; stroke-width: 1.1; }
 
 .temperature, .precipitation, .wind, .extreme { dominant-baseline: central; font-weight: 650; }
 .temperature { fill: #fff; font-size: 22px; }
-.drops { fill: none; stroke: #a9d6ff; stroke-width: 1.05; stroke-linecap: round; stroke-linejoin: round; }
-.precipitation { fill: #a9d6ff; text-anchor: end; font-size: 5.5px; }
+.drops { fill: none; stroke: #fff; stroke-width: 1.05; stroke-linecap: round; stroke-linejoin: round; }
+.precipitation { fill: #fff; text-anchor: end; font-size: 5.5px; }
 .wind { fill: #fff; text-anchor: start; font-size: 5.5px; }
 .windUnit { fill: #e5e5ea; font-size: 4px; font-weight: 550; }
 .windCircle { fill: none; stroke: #e5e5ea; stroke-width: .55; }

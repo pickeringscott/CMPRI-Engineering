@@ -1,5 +1,4 @@
 "use client";
-import { useUiLanguage } from "@/components/UiLanguageProvider";
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { authorizationHeaders, loadCmpriSession } from '@/lib/auth/client-session';
@@ -18,10 +17,10 @@ async function readItems(signal?: AbortSignal): Promise<{items:WinterItem[];read
   return { items: payload.items, readOnlyMessage };
 }
 export default function WinterPreparednessPage() {
-  const { t } = useUiLanguage();
   const router = useRouter();
   const [items, setItems] = useState<WinterItem[] | null>(null);
   const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
   const [readOnlyMessage, setReadOnlyMessage] = useState('');
   useEffect(() => {
     let active = true;
@@ -34,7 +33,7 @@ export default function WinterPreparednessPage() {
       if (active) {setItems(saved.items);setReadOnlyMessage(saved.readOnlyMessage);}
     })().catch(cause => { if (active) setError(cause.message); });
     return () => { active = false; controller.abort(); };
-  }, []);
+  }, [retry]);
   async function persist(body: { item_id: string; checked: boolean; revision: number }) {
     const response = await fetch('/api/winter-preparedness', { method: 'PATCH', headers: { ...await authorizationHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const payload = await response.json();
@@ -45,6 +44,12 @@ export default function WinterPreparednessPage() {
     if (window.parent !== window) window.parent.postMessage({ type: 'cmpri-modal-close', modalToken: new URLSearchParams(window.location.search).get('modalToken') || '' }, window.location.origin);
     else router.push('/engineering');
   }
-  return items ? <WinterChecklist initial={items} persist={persist} reload={async()=>{const saved=await readItems();setReadOnlyMessage(saved.readOnlyMessage);return saved.items;}} onClose={close} readOnlyMessage={readOnlyMessage} />
-    : <main className="p-6"><p role={error ? 'alert' : 'status'}>{error ? t(error) : t("Loading Winter Preparedness 2026…")}</p><button onClick={close}>{t("Close")}</button>{error && <button onClick={() => window.location.reload()}>{t("Retry")}</button>}</main>;
+  return <WinterChecklist initial={items} initialError={error} onRetry={() => {
+    setError('');
+    setRetry(attempt => attempt + 1);
+  }} persist={persist} reload={async () => {
+    const saved = await readItems();
+    setReadOnlyMessage(saved.readOnlyMessage);
+    return saved.items;
+  }} onClose={close} readOnlyMessage={readOnlyMessage} />;
 }

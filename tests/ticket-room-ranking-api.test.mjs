@@ -9,7 +9,7 @@ let current=null, calls=[], fail=false;
 const api=loadTs('src/app/api/ticket-room-ranker/route.ts',{
  'next/server':{NextResponse:{json:(body,init={})=>({body,status:init.status??200,headers:init.headers})}},
  '@/lib/server/auth':{requireUser:async()=>current},'@/lib/server/access':access,
- '@/lib/ticket-room-ranking':ranking,'@/lib/server/paginated-query':pagination,
+ '@/lib/ticket-room-ranking':ranking,'@/lib/server/paginated-query':pagination,'@/lib/server/roles':roles,
 });
 function auth(role){const id='00000000-0000-4000-8000-000000000001';const hotel='00000000-0000-4000-8000-000000000002';return {principal:{identity:{id},profile:{id,role,active:true},membership:{user_id:id,hotel_id:hotel,active:true,role:'admin'},hotelId:hotel,permissions:[]},admin:{from(table){const query={};for(const method of ['select','eq','not','order'])query[method]=(...args)=>{calls.push([table,method,...args]);return query};query.range=async()=>({data:table==='locations'?[{id:'r1',name:'Room 101',room_number:'101',active:true,location_type:'Guest Room'}]:[{id:'t1',location_id:'r1',room:'Room 101',priority:'High',status:'Open',issue:'HVAC'}],error:fail?{message:'fail'}:null});return query}}}}
 test('unauthenticated and inactive principals cannot load ranking',async()=>{
@@ -25,6 +25,94 @@ test('existing dashboard users including manager roles read property-scoped live
  }
 });
 test('query failure returns 503 instead of a false all-A ranking',async()=>{current=auth('manager');fail=true;try{assert.equal((await api.GET({})).status,503)}finally{fail=false}});
+
+const historyModel = loadTs('src/lib/server/room-rank-history.ts', {
+ '@/lib/constants':{HOTEL_TIME_ZONE:'America/Chicago'},
+ '@/lib/room-operations-reports':loadTs('src/lib/room-operations-reports.ts'),
+});
+const historyRoom = (id,number,updated='2026-10-15T00:00:00Z') => ({id,room_number:number,created_at:'2026-10-15T00:00:00Z',updated_at:updated});
+const rankChange = (id,room,before,after,at) => ({ notification_key:`room-rank-change:00000000-0000-4000-8000-${String(id).padStart(12,'0')}`,
+ message:`Room ${room} rank changed: ${before} → ${after}.`, recorded_at:at });
+const historyNow = new Date('2026-11-03T13:00:00Z');
+
+test('saved rank transitions retain their exact timestamps and Chicago DST calendar boundaries',()=>{
+ const rooms=[historyRoom('one','101'),historyRoom('two','102')];
+ const first=rankChange(1,'101','A','C','2026-11-01T12:30:00Z');
+ const events=[first,{...first,recorded_at:'2026-11-01T12:30:00.001Z'},rankChange(2,'101','C','A','2026-11-01T13:00:00Z')];
+ const one=historyModel.roomRankHistory(rooms,events,'one','day',historyNow);
+ assert.equal(one.timeZone,'America/Chicago');
+ assert.deepEqual(Array.from(one.segments,span=>[span.start,span.end,span.rank]).slice(-3),[
+  [one.periods[0].start,'2026-11-01T12:30:00.000Z',null],
+  ['2026-11-01T12:30:00.000Z','2026-11-01T13:00:00.000Z','C'],
+  ['2026-11-01T13:00:00.000Z','2026-11-03T13:00:00.000Z','A'],
+ ]);
+ const all=historyModel.roomRankHistory(rooms,events,'all','day',historyNow);
+ const dst=all.periods.find(period=>period.start==='2026-11-01T05:00:00.000Z');
+ assert.equal(dst.end,'2026-11-02T06:00:00.000Z');
+ assert.equal(JSON.stringify(dst.counts),JSON.stringify({A:1,B:0,C:0,Unknown:1}));
+ assert.equal(all.periods[0].hasHistory,false);
+ assert.equal(all.periods.at(-1).end,historyNow.toISOString());
+ const week=historyModel.roomRankHistory(rooms,events,'all','week',historyNow);
+ assert.equal(week.periods.at(-1).start,'2026-11-02T06:00:00.000Z');
+ const year=historyModel.roomRankHistory(rooms,events,'all','year',historyNow);
+ assert.equal(year.periods.at(-1).start,'2026-01-01T06:00:00.000Z');
+});
+
+test('missing chains, potentially reused labels, and rooms without saved events stay unknown',()=>{
+ const rooms=[historyRoom('one','101'),historyRoom('two','102','2026-11-02T00:00:00Z'),historyRoom('three','103'),historyRoom('four','103')];
+ const events=[rankChange(1,'101','A','C','2026-10-31T12:30:00Z'),rankChange(2,'101','B','A','2026-11-02T06:00:00Z'),
+  rankChange(3,'102','A','B','2026-11-01T09:00:00Z'),rankChange(4,'103','A','C','2026-11-02T14:00:00Z'),
+  rankChange(5,'101','A','B','2026-11-04T08:00:00Z')];
+ const all=historyModel.roomRankHistory(rooms,events,'all','day',historyNow);
+ const missing=all.periods.find(period=>period.end==='2026-11-02T06:00:00.000Z');
+ assert.equal(missing.hasHistory,false);
+ assert.equal(JSON.stringify(missing.counts),JSON.stringify({A:0,B:0,C:0,Unknown:4}));
+ const last=all.periods.at(-1);
+ assert.equal(JSON.stringify(last.counts),JSON.stringify({A:1,B:0,C:0,Unknown:3}));
+});
+
+test('older saved changes are reachable on aligned pages without gaps or overlapping date buckets',()=>{
+ const now=new Date('2026-12-03T13:00:00Z');
+ const rooms=[historyRoom('one','101')];
+ const events=[rankChange(1,'101','A','B','2026-10-18T12:30:00Z'),rankChange(2,'101','B','C','2026-12-02T06:00:00Z')];
+ const first=historyModel.roomRankHistory(rooms,events,'one','day',now);
+ assert.equal(first.asOf,now.toISOString());
+ assert.equal(first.olderCursor,first.periods[0].start);
+ const previous=historyModel.roomRankHistory(rooms,events,'one','day',now,Date.parse(first.olderCursor));
+ assert.equal(previous.periods.at(-1).end,first.periods[0].start);
+ assert.equal(previous.olderCursor,null);
+ assert.equal(previous.segments[0].rank,null);
+ assert.equal(previous.segments[1].start,'2026-10-18T12:30:00.000Z');
+ assert.equal(previous.segments[1].rank,'B');
+});
+
+test('history requires recognized Chief Engineer and scopes both saved events and inventory to the verified hotel',async()=>{
+ const room='00000000-0000-4000-8000-000000000009';
+ const fixture=loadTs('src/app/api/room-ranker/history/route.ts',{
+  'next/server':{NextResponse:{json:(body,init={})=>({body,status:init.status??200,headers:init.headers})}},
+  '@/lib/server/auth':{requireUser:async()=>current}, '@/lib/server/access':access,
+  '@/lib/server/paginated-query':pagination,'@/lib/server/roles':roles,'@/lib/server/room-rank-history':historyModel,
+ });
+ const request=(search='room=all&time=day')=>({nextUrl:new URL('https://fixture.invalid/api/room-ranker/history?'+search)});
+ current=null;assert.equal((await fixture.GET(request())).status,401);
+ for(const role of ['manager','engineer','system_admin','front_desk','technician']){
+  current=auth(role);calls=[];assert.equal((await fixture.GET(request())).status,403);assert.equal(calls.length,0);
+  const view=await api.GET({});assert.equal(view.body.canViewRankHistory,undefined);
+ }
+ current=auth('chief_engineer');assert.equal((await api.GET({})).body.canViewRankHistory,true);
+ current.admin={from(table){
+  const query={};for(const method of ['select','eq','is','like','lte','order']) query[method]=(...args)=>{calls.push([table,method,...args]);return query;};
+  query.range=async()=>({data:table==='locations'?[historyRoom(room,'101')]:[],error:null});return query;
+ }};
+ calls=[];assert.equal((await fixture.GET(request('time=future'))).status,400);assert.equal(calls.length,0);
+ assert.equal((await fixture.GET(request('room=00000000-0000-4000-8000-000000000003'))).status,404);
+ assert.equal(calls.some(call=>call[0]==='cmpri_dashboard_notifications'),false);
+ const result=await fixture.GET(request('room='+room+'&time=month'));
+ assert.equal(result.status,200);assert.equal(result.body.segments[0].rank,null);
+ assert.match(result.headers['Cache-Control'],/private, no-store/);
+ for(const table of ['locations','cmpri_dashboard_notifications']) assert(calls.some(call=>call[0]===table&&call[1]==='eq'&&call[2]==='hotel_id'&&call[3]===current.principal.hotelId));
+ assert(calls.some(call=>call[0]==='cmpri_dashboard_notifications'&&call[1]==='like'&&call[3]==='room-rank-change:%'));
+});
 
 const readPolicy=loadTs('src/lib/work-order-read-policy.ts');
 const reader=loadTs('src/lib/server/work-order-reader.ts',{'./access':access,'./roles':roles});

@@ -7,6 +7,7 @@ export function dataCachePolicy(path: string, search?: URLSearchParams): CachePo
   if (path === '/api/notes') return null;
   // Alert delivery polls on a revision and must see updates from other devices immediately.
   if (path === WEATHER_MANUAL_ALERT) return null;
+  if (path === '/api/room-ranker/history') return null;
   // Notepad resolves tag details and suggestions against current record permissions.
   if (search?.get('notepad') === '1' && (path === '/api/notes/targets' || path === '/api/work-orders/references')) return null;
   // Checklist permissions, revisions and attached-source bytes are authoritative reads.
@@ -14,6 +15,8 @@ export function dataCachePolicy(path: string, search?: URLSearchParams): CachePo
     || (path === '/api/maintenance-reference' && search?.get('source') === 'asset-upload')) return null;
   // Explicit Drive acquisition must always reach Drive and never persist raw CSVs on the device.
   if (path === "/api/room-operations/guest-reports/drive") return null;
+  // Daily Room Ops keeps accepted report data in its authenticated desktop's memory.
+  if (path === "/api/room-operations" && search?.get("projection") === "client") return null;
   // Parts snapshots may paint immediately, but their UI always revalidates cache hits
   // and blocks mutations until fresh inventory/PO data has arrived.
   if (/^\/api\/work-orders\/[0-9a-f-]{36}\/parts$/i.test(path)) return { topics: ['orders','reference'], ttl: 24*60*60*second, durable: true };

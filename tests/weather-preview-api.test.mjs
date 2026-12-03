@@ -19,6 +19,7 @@ function payloads(overrides={}) {
 }
 function fixture(options={}) {
   const calls=[],sources=options.sources||payloads();
+  const runtimeCache=new Map();
   const read=options.fetch||(async(url,init)=>{
     const parsed=new URL(url), key=parsed.pathname+parsed.search;
     calls.push({url,init});
@@ -26,7 +27,11 @@ function fixture(options={}) {
     if(sources[key] instanceof Error)throw sources[key];
     return Response.json(sources[key]);
   });
-  const route=loadTs('src/app/api/weather-preview/route.ts',{'astronomy-engine':{MoonPhase:()=>42}}, {
+  const route=loadTs('src/app/api/weather-preview/route.ts',{
+    'astronomy-engine':{MoonPhase:()=>42},
+    '../../../lib/server/weather-publication':{readPublishedWeather:options.readPublishedWeather||asyncNull},
+    '@vercel/functions':{getCache:()=>({get:async key=>runtimeCache.get(key),set:async (key,value)=>runtimeCache.set(key,value)})},
+  }, {
     process:{env:{VERCEL_ENV:options.environment===null?undefined:options.environment||'preview',NODE_ENV:options.nodeEnv||'production'}},
     Request,Response,URL,URLSearchParams,Error,AbortSignal:options.AbortSignal||AbortSignal,fetch:read,
     Date:options.clock??(options.now?class extends Date {
@@ -37,6 +42,8 @@ function fixture(options={}) {
   return {route,calls,get:(part,init={})=>route.GET(new Request('https://branch.example/api/weather-preview?url=https://evil.example&point=0,0'
     +(part===undefined?'':'&part='+encodeURIComponent(part)),init))};
 }
+
+async function asyncNull() { return null; }
 
 test('production serves only fixed official NWS reads and rejects invalid work before fetching',async()=>{
   const {get,calls}=fixture({environment:'production'});
@@ -110,6 +117,28 @@ test('dashboard does not show stale observation, stale outlook, or missing value
   for(const field of ['current','high','low','precipitation','wind','condition','observationTime','forecastTime']) {
     assert.equal(dashboard[field],null,field);
   }
+});
+
+test('dashboard adds real current-hour precipitation amounts without a new forecast request',async()=>{
+  const asOf='2026-11-23T14:30:00Z';
+  const start='2026-11-23T14:00:00Z';
+  const end='2026-11-23T15:00:00Z';
+  const {get,calls}=fixture({now:asOf,sources:payloads({
+    '/stations/KCMI/observations/latest':{properties:{timestamp:asOf,textDescription:'Rain and Snow'}},
+    '/gridpoints/ILX/95,71/forecast/hourly':{properties:{updateTime:asOf,periods:[{
+      startTime:start,endTime:end,probabilityOfPrecipitation:{value:100,unitCode:'wmoUnit:percent'},
+      rainfallAmount:{value:2,unitCode:'wmoUnit:mm'},
+    }]}},
+    '/gridpoints/ILX/95,71':{properties:{updateTime:asOf,
+      quantitativePrecipitation:{uom:'wmoUnit:mm',values:[{validTime:start+'/PT6H',value:23}]},
+      snowfallAmount:{uom:'wmoUnit:cm',values:[{validTime:start+'/PT1H',value:1}]},
+    }},
+  })});
+  const body=await(await get('dashboard')).json();
+  assert.equal(calls.length,4);
+  assert.deepEqual(body.hourlyPrecipitation,{rain:{value:2,unitCode:'mm'},snow:{value:1,unitCode:'cm'}});
+  assert.equal(body.dashboard.precipitation,100);
+  assert.equal(body.resources.observation.data.properties.textDescription,'Rain and Snow');
 });
 
 test('dashboard selects the new Central day when an upstream read crosses midnight', async () => {
@@ -259,6 +288,28 @@ test('observation part reads fixed KCMI immediately without discovery or any for
   assert.equal(observation.data.properties.windGust.value,null,'Missing observed gusts must remain null');
 });
 
+test('dashboard, Weather and legacy clients share in-flight observations and forecast products',async()=>{
+  const sources=payloads(), calls=[];
+  let release;
+  const held=new Promise(resolve=>{release=resolve;});
+  const {get}=fixture({fetch:async url=>{
+    const address=new URL(url), resource=address.pathname+address.search;
+    calls.push(resource);
+    if(resource.endsWith('/observations/latest')) await held;
+    return Response.json(sources[resource]);
+  }});
+  const dashboard=get('dashboard'), weather=get('observation'), forecast=get('forecast'), full=get();
+  release();
+  const [compact, observation]=await Promise.all([dashboard,weather,forecast,full].map(async response=>(await response).json()));
+  assert.ok(compact.dashboard);
+  assert.deepEqual(compact.resources.observation,observation.resources.observation);
+  assert.equal(calls.length,7);
+  assert.equal(new Set(calls).size,calls.length);
+  await get('dashboard');
+  await get('alerts');
+  assert.equal(calls.length,7,'foreground requests reuse the verified shared resources until due');
+});
+
 test('independent observation response completes while the forecast part is still pending',async()=>{
   const sources=payloads(),seen=[];
   let releaseForecast,forecastStarted;
@@ -296,6 +347,7 @@ test('full compatibility endpoint starts KCMI before pending discovery and fetch
     return Response.json(sources[key]);
   }});
   const response=get();await started;
+  await new Promise(resolve=>setImmediate(resolve));
   try {
     assert.ok(seen.includes('/stations/KCMI/observations/latest'),'KCMI starts before point discovery finishes');
     assert.ok(seen.includes('/alerts/active?point='+POINT),'Property alerts start before point discovery finishes');
@@ -311,6 +363,20 @@ test('alerts part remains an independent point query and retains polygonless ale
   assert.equal(response.status,200);assert.deepEqual(Object.keys(body.resources),['alerts']);
   assert.equal(calls.length,1);assert.equal(calls[0].url,API+'/alerts/active?point='+POINT);
   assert.equal(body.resources.alerts.status,'live');assert.equal(body.resources.alerts.data.features[0].geometry,null);
+});
+
+test('the existing alerts read carries the public publication and remains usable during publication-cache failure',async()=>{
+  const snapshot={updatedAt:Date.now(),revision:'fixture-clear',record:null};
+  const available=fixture({readPublishedWeather:async()=>snapshot});
+  const active=await (await available.get('alerts')).json();
+  assert.deepEqual(active.publishedWeather,snapshot);
+  assert.equal(active.resources.alerts.status,'live');
+  assert.equal(available.calls.length,1);
+
+  const unavailable=fixture({readPublishedWeather:async()=>{throw Error('Cache unavailable');}});
+  const continued=await (await unavailable.get('alerts')).json();
+  assert.equal('publishedWeather' in continued,false);
+  assert.equal(continued.resources.alerts.status,'live');
 });
 
 test('raw available wind chill, observed gust units, and missing values are preserved in observation part',async()=>{

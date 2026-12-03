@@ -1,0 +1,184 @@
+[data-cmpri-desktop-weather-active] > .cmpri-desktop {
+  background:transparent;
+}
+[data-cmpri-desktop-weather-active] .cmpri-desktop-empty-label {
+  display:none;
+}
+[data-cmpri-desktop-weather-active] > .cmpri-technician-weather-radar {
+  z-index:0;
+}
+[data-cmpri-desktop-weather-active] {
+  --cmpri-weather-widget-size:min(225px,35vw,55dvh);
+}
+@media (width < 701px) {
+  main:has(> [data-cmpri-mobile-portrait]) {
+    isolation: isolate;
+    background: var(--cmpri-weather-placeholder);
+  }
+  main:has(> [data-cmpri-mobile-portrait]) > .cmpri-desktop {
+    background: transparent;
+  }
+  main:has(> [data-cmpri-mobile-portrait]) .cmpri-desktop-empty-label {
+    display: none;
+  }
+  [data-cmpri-mobile-portrait] {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: url("/backgrounds/desktop-weather/santa-and-grinch.webp") center / min(88vw, 26rem, 65svh) auto no-repeat;
+  }
+}
+.seasonal-weather-estimate {
+  position:fixed; z-index:2; bottom:max(12px,env(safe-area-inset-bottom));
+  left:max(16px,env(safe-area-inset-left)); margin:0; color:#000;
+  font:11px/1.35 system-ui,sans-serif; letter-spacing:.018em; opacity:.68; pointer-events:none;
+}
+@media (min-width:701px) {
+  [data-cmpri-desktop-weather-active]:has(.cmpri-guide-launcher) #seasonal-estimated {
+    bottom:calc(max(.75rem,env(safe-area-inset-bottom,0px)) + 2.75rem);
+  }
+}
+.seasonal-visually-hidden {
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  clip-path:inset(50%); overflow:hidden; white-space:nowrap; border:0;
+}
+#seasonal-weather-icons {
+  position:fixed; z-index:30; display:flex; align-items:center; gap:1px;
+  right:max(12px,env(safe-area-inset-right)); bottom:max(12px,env(safe-area-inset-bottom)); pointer-events:none;
+}
+[data-animation-unavailable="true"] #seasonal-weather-icons { display:none; }
+[data-cmpri-desktop-weather-active]:has([data-cmpri-weather-widget]) #seasonal-weather-icons {
+  right:calc(env(safe-area-inset-right,0px) + var(--cmpri-weather-widget-size) + 4px);
+  bottom:env(safe-area-inset-bottom,0px);
+}
+[data-cmpri-desktop-weather] .seasonal-outline-icon {
+  display:grid; place-items:center; pointer-events:auto; width:40px; height:40px; padding:0;
+  border:0; background:transparent; color:rgba(0,0,0,.72); cursor:pointer;
+}
+[data-cmpri-desktop-weather] .seasonal-outline-icon:hover, [data-cmpri-desktop-weather] .seasonal-outline-icon:focus-visible { color:rgba(0,0,0,.90); }
+[data-cmpri-desktop-weather] .seasonal-outline-icon:focus-visible { outline:none; }
+.cmpri-wx-dialog :focus-visible { outline:1px solid #fcd34d; outline-offset:2px; }
+.cmpri-wx-dialog {
+  position:fixed; inset:auto; top:50%; left:50%; transform:translate(-50%,-50%); margin:0;
+  box-sizing:border-box; width:min(388px,calc(100vw - 16px));
+  height:min(202px,calc(100dvh - 74px)); padding:0;
+  z-index:9; pointer-events:auto;
+  border:1px solid rgba(251,191,36,.55); border-radius:8px;
+  color:#f5f5f5; background:#181818; overflow:hidden;
+  box-shadow:0 0 0 1px rgba(251,191,36,.15),0 14px 35px #0008;
+  color-scheme:dark; font:11px/1.3 system-ui,sans-serif;
+}
+.cmpri-wx-dialog[open] { display:flex; flex-direction:column; }
+.cmpri-wx-dialog[data-active="true"] { z-index:100; }
+.cmpri-wx-dialog[inert] { pointer-events:none; }
+.cmpri-wx-titlebar {
+  flex:none; box-sizing:border-box; height:28px;
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:0 4px 0 9.6px; background:rgba(243,187,117,.14);
+  border-bottom:1px solid rgba(243,187,117,.42);
+  cursor:grab; touch-action:none; user-select:none;
+}
+.cmpri-wx-titlebar:active { cursor:grabbing; }
+.cmpri-wx-selector {
+  display:flex; align-items:center; gap:8px; margin:0;
+  --cmpri-text-section:.75rem;
+  color:#f5f5f5; font:600 .75rem/1.15 system-ui,sans-serif;
+  line-height:1.15 !important; font-weight:600 !important;
+}
+.cmpri-wx-selector::before {
+  content:""; width:5px; height:5px; flex:none; border-radius:50%; background:#fbbf24;
+}
+.cmpri-wx-title-controls { display:flex; align-items:center; gap:0; }
+.cmpri-wx-icon {
+  display:grid; place-items:center; width:28px; height:24px; padding:0;
+  color:#f5f5f5; background:transparent; border:0; border-radius:4px; cursor:pointer;
+}
+.cmpri-wx-icon svg { width:14px; height:14px; }
+.cmpri-wx-close:hover, .cmpri-wx-close:focus-visible { background:#dc2626; }
+.cmpri-wx-minimize:hover, .cmpri-wx-minimize:focus-visible { background:#373737; }
+.cmpri-wx-scroll {
+  flex:1 1 auto; min-height:0; overflow-y:scroll; overflow-x:hidden;
+  scrollbar-gutter:stable; overscroll-behavior:contain;
+}
+.cmpri-wx-scroll::-webkit-scrollbar { width:8px; }
+.cmpri-wx-scroll::-webkit-scrollbar-thumb { background:#fbbf2466; border-radius:8px; min-height:24px; }
+.cmpri-wx-scroll::-webkit-scrollbar-track { background:#181818; }
+@supports not selector(::-webkit-scrollbar) {
+  .cmpri-wx-scroll { scrollbar-width:thin; scrollbar-color:#fbbf2466 #181818; }
+}
+.cmpri-wx-body { box-sizing:border-box; padding:9px 10px 10px; }
+/* These controls sit in a compact desktop window and use local sizes. */
+.cmpri-wx-fields {
+  --cmpri-control-height:0px;
+  --cmpri-text-label:10px;
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 10px;
+  padding:0; margin:0; border:0; min-inline-size:0;
+}
+.cmpri-wx-fields :is(.cmpri-wx-range,.cmpri-wx-toggle) { line-height:1.2 !important; }
+.cmpri-wx-fields .cmpri-wx-range-name { display:block; text-align:center; font-size:10px; }
+.cmpri-wx-fields .cmpri-wx-range output { margin-inline-start:.6ch; font-size:9px; }
+.cmpri-wx-fields .cmpri-wx-range input[type="range"] { margin-block-start:0; }
+.cmpri-wx-range { display:block; min-width:0; }
+.cmpri-wx-range-name { display:flex; justify-content:space-between; align-items:center; gap:5px; font-weight:550; }
+.cmpri-wx-range output { color:#c9c9c9; font-size:10px; font-weight:500; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.cmpri-wx-range input[type="range"] {
+  appearance:none; box-sizing:border-box; display:block; width:100%; height:14px;
+  margin:2px 0 0; padding:0; border:0; background:none; cursor:pointer;
+}
+.cmpri-wx-range input::-webkit-slider-runnable-track { height:1px; background:#838383; }
+.cmpri-wx-range input::-webkit-slider-thumb {
+  appearance:none; width:2px; height:12px; margin-top:-5.5px; border:0; border-radius:0; background:#fcd34d;
+}
+.cmpri-wx-range input::-moz-range-track { height:1px; background:#838383; }
+.cmpri-wx-range input::-moz-range-thumb { width:2px; height:12px; border:0; border-radius:0; background:#fcd34d; }
+.cmpri-wx-spectrum { display:flex; justify-content:space-between; padding:0 2px; margin-top:-2px; font-size:9px; color:#bdbdbd; }
+.cmpri-wx-toggles { grid-column:1 / -1; display:flex; gap:13px; }
+.cmpri-wx-toggle { display:flex; align-items:center; gap:5px; border:0; padding:0; cursor:pointer; }
+.cmpri-wx-toggle input {
+  appearance:none; display:grid; place-items:center; width:11px; height:11px;
+  margin:0; border:0; border-radius:0; background:#565656; cursor:pointer;
+}
+.cmpri-wx-toggle input:checked { background:#fcd34d; }
+.cmpri-wx-toggle input:checked::after {
+  content:""; width:5px; height:3px; border-left:1.5px solid #1b1b1b;
+  border-bottom:1.5px solid #1b1b1b; transform:translateY(-1px) rotate(-45deg);
+}
+.cmpri-wx-actions {
+  --cmpri-text-body:10px;
+  display:grid; grid-template-columns:auto auto minmax(0,1fr) auto;
+  align-items:end; gap:6px; margin-top:8px;
+}
+.cmpri-wx-actions button {
+  min-height:23px; padding:4px 7px; border:1px solid transparent; border-radius:4px;
+  color:#fff; font:600 10px/1 system-ui,sans-serif; cursor:pointer;
+}
+.cmpri-wx-publish { background:#b82d35; }
+.cmpri-wx-publish:hover { background:#d3424b; }
+.cmpri-wx-actions .cmpri-wx-remove { grid-column:4; background:#090909; border-color:#505050; }
+.cmpri-wx-actions .cmpri-wx-remove:hover { background:#303030; }
+.cmpri-wx-expiration {
+  --cmpri-text-label:9px;
+  min-width:0; display:grid; gap:2px; color:#c9c9c9; font-size:9px; line-height:1.2 !important;
+}
+.cmpri-wx-expiration input {
+  --cmpri-control-height:0px;
+  box-sizing:content-box; width:16ch; height:15px; padding:2px;
+  border:1px solid #616161; border-radius:4px; background:#242424;
+  color:#f5f5f5; font:10px ui-monospace,monospace;
+}
+.cmpri-wx-expiration input::selection { background:#f6cd79; color:#171411; }
+.cmpri-wx-notice { color:#ffb0b4; margin:5px 0 0; font-size:10px; }
+.cmpri-wx-notice:empty { display:none; }
+.cmpri-wx-resize { position:absolute; z-index:1; touch-action:none; }
+.cmpri-wx-resize[data-resize="n"], .cmpri-wx-resize[data-resize="s"] { left:9px; right:9px; height:5px; cursor:ns-resize; }
+.cmpri-wx-resize[data-resize="w"], .cmpri-wx-resize[data-resize="e"] { top:9px; bottom:9px; width:4px; cursor:ew-resize; }
+.cmpri-wx-resize[data-resize="ne"], .cmpri-wx-resize[data-resize="nw"],
+.cmpri-wx-resize[data-resize="se"], .cmpri-wx-resize[data-resize="sw"] { width:9px; height:9px; }
+.cmpri-wx-resize[data-resize^="n"] { top:0; }
+.cmpri-wx-resize[data-resize^="s"] { bottom:0; }
+.cmpri-wx-resize[data-resize$="e"] { right:0; }
+.cmpri-wx-resize[data-resize$="w"] { left:0; }
+.cmpri-wx-resize[data-resize="ne"], .cmpri-wx-resize[data-resize="sw"] { cursor:nesw-resize; }
+.cmpri-wx-resize[data-resize="nw"], .cmpri-wx-resize[data-resize="se"] { cursor:nwse-resize; }
+.cmpri-wx-dialog :disabled { cursor:wait; opacity:.65; }

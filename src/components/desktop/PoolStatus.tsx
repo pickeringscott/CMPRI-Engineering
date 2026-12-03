@@ -13,9 +13,8 @@ function translatedPoolReason(reason: string, translate: (text: string) => strin
   return reason.split("\n").map(line => systemReason.test(line) || measuredReason.test(line) ? translate(line) : line).join("\n");
 }
 
-export default function PoolStatus({ canReopen = false, noticeOnly = false, controlOnly = false, onOpen }: {
+export default function PoolStatus({ canReopen = false, controlOnly = false, onOpen }: {
   canReopen?: boolean;
-  noticeOnly?: boolean;
   controlOnly?: boolean;
   onOpen?: MouseEventHandler<HTMLButtonElement>;
 }) {
@@ -26,11 +25,6 @@ export default function PoolStatus({ canReopen = false, noticeOnly = false, cont
   const [busy, setBusy] = useState(false);
 
   if (controlOnly) return <button type="button" onClick={onOpen} data-cmpri-modal-trigger={onOpen ? undefined : "true"} data-cmpri-modal-href={onOpen ? undefined : "/pool"} aria-haspopup="dialog" aria-live="polite" aria-atomic="true" data-closed={state?.closed || false} className="cmpri-header-status-pill shrink-0 rounded-full border px-3 py-1 text-xs font-bold text-black" style={{ color: "#000", background: state ? state.closed ? "#ef4444" : "#22c55e" : "#94a3b8", borderColor: state ? state.closed ? "#ef4444" : "#22c55e" : "#94a3b8" }}>{t("Pool Status: {status}", { status: state ? state.closed ? t("CLOSED", { context: "pool" }) : t("OPEN", { context: "pool" }) : t("LOADING", { context: "pool" }) })}</button>;
-  if (noticeOnly) {
-    const latest = state?.notifications.at(-1);
-    return latest ? <button type="button" onClick={onOpen} className="rounded border border-red-400 bg-red-950 px-2 py-1 text-xs text-amber-300" aria-label={t("Pool closure notification: {reason}", { reason: latest.reason })}>{t("Pool closure: {reason}", { reason: latest.reason })}</button> : null;
-  }
-
   const update = async (closed: boolean) => {
     if (!state || busy) return;
     const closureReason = reason.trim();

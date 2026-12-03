@@ -13,7 +13,9 @@ import {
   OAUTH_PENDING_KEY,
 } from "@/lib/supabase/client";
 import { APP_TITLE } from "@/lib/constants";
-import { SITE_SEASONAL_THEME } from "@/lib/ui/site-seasonal-theme";
+import { DESKTOP_WEATHER_QUERY } from "@/lib/ui/use-desktop-weather-viewport";
+import { notifyGoogleWeatherPause } from "@/lib/weather/google-weather-pause";
+import { HOTEL_PHOTO } from "@/lib/weather-animation/scene-markup.js";
 
 async function authorizedLanding(token: string, signal?: AbortSignal): Promise<"/work-orders" | "/technician" | "/engineering" | "/front-desk"> {
   const response = await fetch("/api/session", {
@@ -21,6 +23,10 @@ async function authorizedLanding(token: string, signal?: AbortSignal): Promise<"
     cache: "no-store",
     signal,
   });
+  signal?.throwIfAborted();
+  if (response.headers.get("X-CMPRI-Session-Changed")) {
+    throw new Error("Unable to verify CMPRI access. Please try again.");
+  }
   if (response.status === 401 || response.status === 403) {
     await signOutDevice();
     const result = await response.json().catch(() => null) as { error?: string } | null;
@@ -67,6 +73,17 @@ export default function SignInPage() {
   const [showPasswordAccess, setShowPasswordAccess] = useState(false);
 
   useEffect(() => {
+    // Warm the public loading shell. Its data loaders still require a verified session.
+    const prepare = () => router.prefetch("/engineering");
+    if (typeof window.requestIdleCallback === "function") {
+      const idle = window.requestIdleCallback(prepare, { timeout: 2000 });
+      return () => window.cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(prepare, 500);
+    return () => window.clearTimeout(timer);
+  }, [router]);
+
+  useEffect(() => {
     const controller = new AbortController();
     const callbackParams = oauthCallbackParams();
     const isOAuthCallback = hasOAuthCallback();
@@ -96,11 +113,25 @@ export default function SignInPage() {
           setMessage(error instanceof Error ? error.message : "Unable to restore this device session.");
         }
       } finally {
-        if (!controller.signal.aborted) setInitializing(false);
+        if (!controller.signal.aborted) {
+          notifyGoogleWeatherPause();
+          setInitializing(false);
+        }
       }
     })();
     return () => controller.abort();
   }, [router]);
+
+  useEffect(() => {
+    function returnFromGoogle(event: PageTransitionEvent) {
+      if (!event.persisted || !hasOAuthCallback()) return;
+      window.sessionStorage.removeItem(OAUTH_PENDING_KEY);
+      setBusy(false);
+      notifyGoogleWeatherPause();
+    }
+    window.addEventListener("pageshow", returnFromGoogle);
+    return () => window.removeEventListener("pageshow", returnFromGoogle);
+  }, []);
 
   async function signInWithGoogle() {
     setBusy(true);
@@ -132,6 +163,12 @@ export default function SignInPage() {
     }
   }
 
+  function startGoogleSignIn() {
+    const pending = signInWithGoogle();
+    notifyGoogleWeatherPause();
+    void pending.then(notifyGoogleWeatherPause, notifyGoogleWeatherPause);
+  }
+
   async function signInWithPassword(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -158,7 +195,8 @@ export default function SignInPage() {
   const disabled = initializing || busy || redirecting;
   const showLoading = redirecting || (initializing && processingOAuthCallback);
   return (
-    <main data-cmpri-seasonal-theme={SITE_SEASONAL_THEME} className="cmpri-sign-in relative isolate grid min-h-[100svh] w-full items-start justify-items-center overflow-y-auto overscroll-contain px-4 pb-8 pt-4 sm:pt-6">
+    <main className="cmpri-sign-in relative isolate grid min-h-[100svh] w-full items-start justify-items-center overflow-y-auto overscroll-contain px-4 pb-8 pt-4 sm:pt-6">
+      <link rel="preload" as="image" href={HOTEL_PHOTO} media={DESKTOP_WEATHER_QUERY} fetchPriority="high" />
       {showLoading ? <p role="status" aria-live="polite" className="cmpri-sign-in-card relative z-10 rounded-[22px] border p-4 text-center text-[16pt] font-semibold">{t("Loading Dashboard...")}<br />{t("Have a wonderful day!")}</p> : <section aria-busy={disabled} className="cmpri-sign-in-card relative z-10 w-full max-w-[22rem] rounded-[22px] border p-4">
         <div className="text-center">
           <p className="cmpri-sign-in-brand text-[0.79rem] font-semibold uppercase tracking-[0.2em]">{t("Hawkeye Hotels")}</p>
@@ -166,7 +204,7 @@ export default function SignInPage() {
         </div>
         {message ? <p role="status" aria-live="polite" className="cmpri-sign-in-message mt-3 rounded-lg border p-2.5 text-sm">{t(message)}</p> : null}
         <div className="mt-3 space-y-3">
-          <button type="button" disabled={disabled} onClick={() => void signInWithGoogle()} className="flex min-h-11 w-full items-center justify-center gap-3 rounded-lg border border-[#747775] bg-white px-4 font-medium text-[#1f1f1f] transition hover:bg-[#f7f8f8] disabled:opacity-60">
+          <button type="button" disabled={disabled} onClick={startGoogleSignIn} className="flex min-h-11 w-full items-center justify-center gap-3 rounded-lg border border-[#747775] bg-white px-4 font-medium text-[#1f1f1f] transition hover:bg-[#f7f8f8] disabled:opacity-60">
             <svg aria-hidden="true" className="h-5 w-5 shrink-0" viewBox="0 0 48 48">
               <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.39 30.47 0 24 0 14.61 0 6.51 5.38 2.54 13.22l7.98 6.2C12.43 13.13 17.74 9.5 24 9.5Z" />
               <path fill="#4285F4" d="M46.98 24.55c0-1.64-.15-3.22-.42-4.75H24v9.02h12.86c-.55 2.9-2.2 5.36-4.68 7.01l7.56 5.87c4.41-4.07 7.24-10.07 7.24-17.15Z" />

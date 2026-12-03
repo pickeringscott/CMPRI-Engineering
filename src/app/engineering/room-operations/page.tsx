@@ -6,19 +6,19 @@ import type { TimeFormat } from "@/lib/profile-preferences";
 import LoyaltyBadge from "@/components/LoyaltyBadge";
 
 import { canOpenRoomOperations } from "@/lib/dashboard/menu-access";
-import { resourceViewVisible } from "@/lib/events/visibility";
-import { subscribeResources } from "@/lib/events/browser";
-import { nextGuestDisplayChange } from "@/lib/room-guest-reports";
+import { nextGuestDisplayChange, projectGuestRoom, type GuestRoom, type GuestReport, type GuestReportKind } from "@/lib/room-guest-reports";
+import { checkoutDeadlinePassed, roomAfterScheduledCheckout, type RoomCheckoutRecord } from "@/lib/room-operations-reports";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ModalDashboardLink from "@/components/ModalDashboardLink";
 import GuestReportsImport, { type GuestReportsImportHandle } from "./GuestReportsImport";
 import RoomOpsUploadControl from "./RoomOpsUploadControl";
 import uploadStyles from "./GuestReportsImport.module.css";
 import { useRouter } from "next/navigation";
-import { authorizationHeaders, hasCapability, loadCmpriSession, type CmpriClientSession } from "@/lib/auth/client-session";
+import { hasCapability, loadCmpriSession, type CmpriClientSession } from "@/lib/auth/client-session";
 import { HOTEL_TIME_ZONE } from "@/lib/constants";
 import { currentRoomGroupBadges } from "@/lib/room-group-badges";
 import GuestGroupBadge from "@/components/GuestGroupBadge";
+import { acceptedRoomOps, cachedRoomOps, importedRoomOps, readAcceptedRoomOps, refreshRoomOpsFromDrive, rememberRoomOps, type AcceptedSnapshot } from "./accepted-room-ops";
 
 type RoomOperation = {
   company?: string; group_name?: string; incoming_company?: string;
@@ -58,23 +58,28 @@ type Summary = {
   vacantDirty: number;
 };
 
-type SnapshotInfo = {
-  requestedDate: string;
-  sourceDate: string | null;
-  sourceType: string | null;
-  carriedOver: boolean;
-  provenance: string | null;
-};
-
-function hotelDate() {
+function hotelDate(now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: HOTEL_TIME_ZONE,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(new Date());
+  }).formatToParts(now);
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   return `${values.year}-${values.month}-${values.day}`;
+}
+
+function displayRooms(snapshot: AcceptedSnapshot | null, now: Date, today: string): RoomOperation[] {
+  if (!snapshot) return [];
+  const source = snapshot.rows as (RoomOperation & GuestRoom)[];
+  if (snapshot.guestProjection) {
+    const reports = source.find(row => row.guest_report_bundle)?.guest_report_bundle as Partial<Record<GuestReportKind, GuestReport>> | undefined;
+    return source.map(row => projectGuestRoom(row, now, HOTEL_TIME_ZONE, reports)).sort(naturalRoomCompare);
+  }
+  const scheduled = new Set(snapshot.scheduledCheckouts);
+  return source.map(row => snapshot.requestedDate === today && scheduled.has(row.room) && row.checkout_date && row.checkout_time
+    && checkoutDeadlinePassed(row.checkout_date, row.checkout_time, now, HOTEL_TIME_ZONE)
+    ? roomAfterScheduledCheckout(row as RoomOperation & RoomCheckoutRecord) : row).sort(naturalRoomCompare);
 }
 
 function previousHotelDate() {
@@ -245,33 +250,33 @@ export default function RoomOperationsPage() {
   const { t, locale } = useUiLanguage();
   const router = useRouter();
   const [session, setSession] = useState<CmpriClientSession | null>(null);
-  const [date, setDate] = useState(hotelDate);
-  const [today, setToday] = useState(hotelDate);
-  const hotelTodayRef = useRef(today);
-  const [rows, setRows] = useState<RoomOperation[]>([]);
-  const [snapshotInfo, setSnapshotInfo] = useState<SnapshotInfo | null>(null);
-  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [date, setDate] = useState(() => hotelDate());
+  const [now, setNow] = useState(() => new Date());
+  const today = hotelDate(now);
+  const [snapshot, setSnapshot] = useState<AcceptedSnapshot | null>(null);
+  const snapshotInfo = snapshot?.requestedDate === date ? snapshot : null;
+  const rows = useMemo(() => displayRooms(snapshotInfo, now, today), [snapshotInfo, now, today]);
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState("");
+  const [loadError, setLoadError] = useState<{ date: string; message: string } | null>(null);
+  const message = loadError?.date === date ? loadError.message : "";
+  const loading = !snapshotInfo && !message;
   const [activeSummary, setActiveSummary] = useState<keyof Summary | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const guestImportRef = useRef<GuestReportsImportHandle>(null);
   const [guestImportBusy, setGuestImportBusy] = useState(false);
 
   useEffect(() => {
+    if (!snapshotInfo) return;
+    const candidates = snapshotInfo.guestProjection ? snapshotInfo.rows : rows;
+    const next = nextGuestDisplayChange(candidates as GuestRoom[], new Date(), HOTEL_TIME_ZONE);
     const timer = window.setTimeout(() => {
-      const current = hotelDate();
-      const previous = hotelTodayRef.current;
-      if (current !== previous) {
-        hotelTodayRef.current = current;
-        setToday(current);
-        setDate((selected) => selected === previous ? current : selected);
-      }
-      if (resourceViewVisible(window)) setRefreshVersion((version) => version + 1);
-    }, Math.max(1, nextGuestDisplayChange(rows.map(row => ({...row,guest_name:row.guest_name || "",room_status:row.room_status || ""})), new Date(), HOTEL_TIME_ZONE) - Date.now()));
+      const current = new Date();
+      const day = hotelDate(current);
+      if (day !== today) setDate(selected => selected === today ? day : selected);
+      setNow(current);
+    }, Math.max(1, next - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [rows, refreshVersion]);
+  }, [snapshotInfo, rows, today]);
 
   useEffect(() => {
     let active = true;
@@ -290,51 +295,55 @@ export default function RoomOperationsPage() {
 
   useEffect(() => {
     if (!session) return;
+    const cache = acceptedRoomOps(session);
     const controller = new AbortController();
-    const stop = subscribeResources(["rooms", "orders"], async () => {
-      try {
-        const currentDay = hotelDate();
-        const previousDay = hotelTodayRef.current;
-        if (currentDay !== previousDay) {
-          hotelTodayRef.current = currentDay;
-          setToday(currentDay);
-          setDate(selected => selected === previousDay ? currentDay : selected);
-        }
-        await Promise.resolve();
-        setLoading(true);
-        setMessage("");
-        const headers = await authorizationHeaders();
-        const response = await fetch(`/api/room-operations?date=${encodeURIComponent(date)}`, {
-          headers, cache: "no-store", signal: controller.signal,
-        });
-        const payload = await response.json().catch(() => ({})) as {
-          error?: string; rows?: RoomOperation[]; date?: string; source_date?: string | null;
-          source_type?: string | null; carried_over?: boolean; provenance?: string | null;
-        };
-        if (!response.ok) throw new Error(payload.error || "Unable to load daily room operations.");
-        if (!controller.signal.aborted) {
-          setRows((payload.rows || []).slice().sort(naturalRoomCompare));
-          setSnapshotInfo({
-            requestedDate: payload.date || date, sourceDate: payload.source_date || null,
-            sourceType: payload.source_type || null, carriedOver: payload.carried_over === true,
-            provenance: payload.provenance || null,
-          });
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          setRows([]); setSnapshotInfo(null);
-          setMessage(error instanceof Error ? error.message : "Unable to load daily room operations.");
-        }
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    });
-    return () => { stop(); controller.abort(); };
-  }, [date, refreshVersion, session]);
+    const lookup = () => cachedRoomOps(cache, date, hotelDate());
+    const cached = lookup();
+    const refreshing = cache.refreshing;
 
-  function handleImportCommitted(importedDate: string) {
-    setDate(importedDate);
-    setRefreshVersion((version) => version + 1);
+    async function load() {
+      if (cached) return cached;
+      if (refreshing) await refreshing.catch(() => undefined);
+      if (controller.signal.aborted) return;
+      return lookup() ?? readAcceptedRoomOps(date, controller.signal);
+    }
+
+    const accept = (stored: AcceptedSnapshot | undefined) => {
+      if (!stored || controller.signal.aborted) return;
+      // An explicitly refreshed result takes precedence over an older read already in flight.
+      const accepted = lookup() ?? stored;
+      if (!rememberRoomOps(cache, accepted)) return;
+      setSnapshot(accepted);
+      setLoadError(null);
+    };
+    void load().then(accept, (error: unknown) => {
+      if (controller.signal.aborted) return;
+      setLoadError({ date, message: error instanceof Error ? error.message : "Unable to load daily room operations." });
+    });
+    if (cached && refreshing) {
+      void refreshing.then(({ snapshot }) => { if (snapshot) accept(lookup()); }, () => undefined);
+    }
+    return () => controller.abort();
+  }, [date, session]);
+
+  function showAccepted(snapshot: AcceptedSnapshot) {
+    setSnapshot(snapshot);
+    setDate(snapshot.requestedDate);
+    setNow(new Date());
+    setLoadError(null);
+  }
+
+  function handleImportCommitted(importedDate: string, importedRows: GuestRoom[]) {
+    if (!session) return;
+    const accepted = importedRoomOps(importedDate, importedRows);
+    if (rememberRoomOps(acceptedRoomOps(session), accepted)) showAccepted(accepted);
+  }
+
+  async function refreshFromDrive() {
+    if (!session) throw Error("Sign in again to continue.");
+    const result = await refreshRoomOpsFromDrive(acceptedRoomOps(session));
+    if (result.snapshot) showAccepted(result.snapshot);
+    return result.notice;
   }
 
   const summary = useMemo(() => summaryFor(rows), [rows]);
@@ -381,7 +390,7 @@ export default function RoomOperationsPage() {
             <p className="mt-2 text-sm text-slate-400">{t("The latest accepted report stays available until a newer verified report replaces it. Guest stays expire at their recorded dates and times without another upload. Scheduled checkout is not physical checkout confirmation.")}</p>
           </div>
           <div className="flex flex-wrap items-end gap-2 sm:shrink-0 sm:flex-nowrap">
-            <label className={uploadStyles.dateControl}>{t("Report Date")}<input type="date" min={previousHotelDate()} max={today} value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 block rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100" />
+            <label className={uploadStyles.dateControl}>{t("Report Date")}<input type="date" min={previousHotelDate()} max={today} value={date} onChange={(event) => { if (event.target.value) setDate(event.target.value); }} className="mt-1 block rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100" />
             </label>
             {hasCapability(session, "edit_tickets") ? (
               <RoomOpsUploadControl open={importOpen} busy={guestImportBusy}
@@ -393,7 +402,7 @@ export default function RoomOperationsPage() {
         </header>
 
         {hasCapability(session, "edit_tickets") ? (
-          <GuestReportsImport ref={guestImportRef} open={importOpen} date={date} onDateChange={setDate} onCommitted={handleImportCommitted} onBusyChange={setGuestImportBusy}/>
+          <GuestReportsImport ref={guestImportRef} open={importOpen} date={date} onDateChange={setDate} onCommitted={handleImportCommitted} onBusyChange={setGuestImportBusy} onRefreshDrive={refreshFromDrive}/>
         ) : null}
 
         <section className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">

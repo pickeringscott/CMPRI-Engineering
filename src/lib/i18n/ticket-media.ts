@@ -269,6 +269,7 @@ export const TICKET_MEDIA_ES: Record<string, string> = {
   "First page": "Primera página",
   "First serial number": "Primer número de serie",
   "Front Desk Quick Guides": "Guías rápidas de recepción",
+  "Front Desk Troubleshooting Guides": "Guías de solución de problemas para recepción",
   "Guide pages": "Páginas de la guía",
   "I compared each page in this pass and corrected the text I intend to use. I understand entire rows or fields may be missing": "Comparé cada página de este lote y corregí el texto que voy a usar. Entiendo que pueden faltar filas o campos completos",
   "I reviewed the warning and choose this PDF for this asset.": "Revisé la advertencia y selecciono este PDF para este equipo.",

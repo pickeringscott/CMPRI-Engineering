@@ -12,8 +12,9 @@ type Preview = { date: string; rows: GuestRoom[]; previousId: string | null };
 export type GuestReportsImportHandle = { fetchDrive: () => void; chooseFiles: () => void };
 export default forwardRef<GuestReportsImportHandle, {
  open: boolean; date: string; onDateChange: (date: string) => void;
- onCommitted: (date: string, rows?: unknown[], importId?: string) => void; onBusyChange?: (busy: boolean) => void;
-}>(function GuestReportsImport({ open, date, onDateChange, onCommitted, onBusyChange }, ref) {
+ onCommitted: (date: string, rows: GuestRoom[]) => void; onBusyChange?: (busy: boolean) => void;
+ onRefreshDrive: () => Promise<string>;
+}>(function GuestReportsImport({ open, date, onDateChange, onCommitted, onBusyChange, onRefreshDrive }, ref) {
   const { t } = useUiLanguage();
  const [files, setFiles] = useState<ReportFile[]>([]);
  const [selectedFiles,setSelectedFiles]=useState<File[]>([]);
@@ -57,14 +58,7 @@ export default forwardRef<GuestReportsImportHandle, {
   if (inFlight.current) return;
   setPreview(null); setFiles([]); setSelectedFiles([]);
   await run(async () => {
-   const response = await fetch("/api/room-operations/guest-reports/drive", { headers: await authorizationHeaders(), method: "POST", cache: "no-store" });
-   const result = await readImportResponse(response);
-   if (!response.ok) throw Error(result.error || "The Drive reports could not be fetched.");
-   if (result.imported === false) { setNotice(result.message); return; }
-   onCommitted(result.date, result.rows, result.import_id);
-   if (date !== result.date) onDateChange(result.date);
-   const duration = Number(response.headers.get("X-CMPRI-Import-Duration-Ms"));
-   setNotice(duration > 0 ? `Room Reports Imported. (${(duration / 1000).toFixed(1)} seconds)` : "Room Reports Imported.");
+   setNotice(await onRefreshDrive());
   });
  }
  async function submit(){
@@ -107,7 +101,7 @@ export default forwardRef<GuestReportsImportHandle, {
     <tbody>{preview.rows.map(row => <tr key={row.room} className="border-t border-slate-800">{[row.room, row.guest_name, row.company, row.pets, row.vip ? "VIP" : "", row.guest_arrival_date, [row.checkout_date, row.checkout_time].filter(Boolean).join(" "), row.incoming_name].map((value, index) => <td key={index} className="p-2">{String(value ?? "")}</td>)}</tr>)}</tbody></table></div>
    <button type="button" disabled={busy} className="rounded-lg bg-amber-400 px-4 py-2 font-bold text-black disabled:opacity-60" onClick={() => void run(async () => {
     const result = await request(files, false, preview.previousId);
-    onCommitted(result.date, result.rows, result.import_id);
+    onCommitted(result.date, result.rows);
     if (date !== result.date) onDateChange(result.date);
     setPreview(null); setFiles([]); setSelectedFiles([]); setNotice("Room Reports Imported.");
    })}>{t("Confirm Import")}</button>

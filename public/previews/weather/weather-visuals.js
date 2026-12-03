@@ -225,7 +225,7 @@
     return { key, start, end, high, low, reports: today, segments };
   }
   let nextDial = 0;
-  function temperatureDial(day, { observedTemperature = null, observedDay = null, current = false, pending = false, stale = false, conditionText = '', icon = null, isDaytime, windSpeed = null, windDirection = null, gustText = null, visibility = null, feelsLike = null, officialHigh = null, officialLow = null } = {}) {
+  function temperatureDial(day, { observedTemperature = null, observedDay = null, current = false, pending = false, stale = false, conditionText = '', icon = null, isDaytime, windSpeed = null, windDirection = null, gustText = null, visibility = null, windChill = null, feelsLike = null, officialHigh = null, officialLow = null } = {}) {
     const root = node('div', 'wv-temperature-dial');
     if (current) root.classList.add('wv-current-dial');
     root.dataset.day = day?.key || '';
@@ -321,6 +321,13 @@
       const iconHost = node('span', 'wv-dial-condition wv-current-icon-slot'); iconHost.id = 'liveConditionIcon'; iconHost.setAttribute('data-current-condition-icon', ''); iconHost.append(condition(conditionText, { icon, isDaytime }));
       visibilityHost = node('span', 'wv-dial-visibility', visibility === null ? 'Visibility unavailable' : visibility + ' mi visibility'); visibilityHost.id = 'liveVisibility';
       const temp = node('div', 'wv-dial-current-value'); temp.append(value);
+      if (finite(windChill)) {
+        const row = node('span', 'wv-dial-wind-chill');
+        const label = node('abbr', '', 'WC:');
+        label.title = 'Wind chill';
+        row.append(label, node('span', '', formatNumber.format(windChill) + '°F'));
+        temp.append(row);
+      }
       feels = node('span', 'wv-dial-feels', 'Feels Like ' + (finite(feelsLike) ? formatNumber.format(feelsLike) + '°' : '—'));
       feels.id = 'liveFeelsLike';
       center.append(iconHost, temp, description, feels);

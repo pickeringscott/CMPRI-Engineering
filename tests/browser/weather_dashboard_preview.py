@@ -410,6 +410,9 @@ class OfficialFeedFixtures:
     async def route(self, route):
         parsed = urlparse(route.request.url)
         require(route.request.method == "GET", "Weather endpoints must remain read-only")
+        if parsed.path == "/api/weather-preview/manual-alert":
+            await route.fulfill(status=404)
+            return
         if parsed.path=='/api/willard-airport-layout':
             require(not parsed.query,'Airport layout scope must stay fixed to KCMI')
             self.layout_calls+=1;self.layout_pending.set()
@@ -640,10 +643,16 @@ class OfficialFeedFixtures:
             part = parse_qs(parsed.query).get("part", [None])[0]
             if part == "dashboard":
                 self.dashboard_calls += 1
-                await route.fulfill(json={"dashboard": {"current": 46, "high": 59, "low": 38,
+                self.observation_pending.set()
+                if self.hold_observation:
+                    await self.observation_gate.wait()
+                data = self.nws()
+                data["resources"] = {"observation": data["resources"]["observation"]}
+                data["dashboard"] = {"current": 46, "high": 59, "low": 38,
                     "precipitation": 10, "wind": 13, "bearing": 290, "condition": "Partly cloudy",
                     "icon": None, "isDaytime": True, "observationTime": iso(self.now),
-                    "forecastTime": iso(self.now), "moonAngle": 42}})
+                    "forecastTime": iso(self.now), "moonAngle": 42}
+                await route.fulfill(json=data)
                 return
             require(part in [None, "observation", "history", "alerts", "forecast"], "Unknown partial NWS fixture request")
             if part == "observation":
@@ -920,6 +929,8 @@ async def run_viewport(browser, base, output, width, height):
         evidence["loadingHasNoSampleValues"] = True
         feed.release()
         await wait_for(frame, "document.querySelector('#liveTemperature .wv-temperature-value')?.textContent === '64°'")
+        require(feed.dashboard_calls == 1 and feed.observation_calls == 0,
+                "Weather did not reuse the desktop's initial KCMI observation")
         require("TEST FIXTURE observed conditions" in await frame.locator("#liveConditionText").inner_text(), "Observation response was not rendered")
         station_source = await frame.locator("#liveObservationTime").inner_text()
         require("KCMI" in station_source, "Current observation does not identify Willard KCMI")
@@ -1013,7 +1024,7 @@ async def run_viewport(browser, base, output, width, height):
         await frame.locator('#willardAirport > summary').click()
         await wait_for(frame,"weatherPreview.getState().airport.trackerActive")
         calls_before_close = feed.forecast_calls
-        nws_before_close = [feed.observation_calls, feed.history_calls, feed.forecast_calls, feed.alert_calls]
+        nws_before_close = [feed.dashboard_calls, feed.observation_calls, feed.history_calls, feed.forecast_calls, feed.alert_calls]
         astronomy_before_close = feed.astronomy_calls
         await frame.evaluate("window.__weatherRetainedMemory = 'same-page-instance'")
         await native.get_by_role("button", name="Close Weather", exact=True).click()
@@ -1037,7 +1048,7 @@ async def run_viewport(browser, base, output, width, height):
         await launcher.click()
         reopened = await weather_frame(page)
         await wait_for(reopened, "document.querySelector('#liveTemperature .wv-temperature-value')?.textContent === '64°'")
-        require([feed.observation_calls, feed.history_calls, feed.forecast_calls, feed.alert_calls] == nws_before_close,
+        require([feed.dashboard_calls, feed.observation_calls, feed.history_calls, feed.forecast_calls, feed.alert_calls] == nws_before_close,
                 "Instant reopening reloaded NWS data instead of showing the cached view")
         require(feed.astronomy_calls == astronomy_before_close, 'Instant reopening reloaded cached astronomy')
         require(await reopened.evaluate("window.__weatherRetainedMemory") == "same-page-instance",

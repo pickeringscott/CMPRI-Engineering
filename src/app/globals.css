@@ -4,7 +4,7 @@
 @import "./modal-theme.css";
 @import "./approved-header.css";
 @import "./anchored-dashboard-menu.css";
-@import "./thanksgiving-theme.css";
+@import "./dashboard-title-bar.css";
 @import "./sign-in-theme.css";
 @import "./staff-notes-design.css";
 
@@ -377,6 +377,8 @@ button:disabled,
 }
 
 /* ---------- Engineering desktop: dashboard header + floating windows ---------- */
+.cmpri-sign-in, .cmpri-desktop-root { position:relative; z-index:1; }
+
 .cmpri-desktop-topbar button {
   font-size: 9pt !important;
   line-height: 1;
@@ -394,12 +396,7 @@ h1.cmpri-desktop-heading {
 
 .cmpri-desktop {
   color-scheme: dark;
-  background-color: #271b14;
-  background-image:
-    linear-gradient(rgb(193 138 71 / 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(193 138 71 / 0.08) 1px, transparent 1px),
-    radial-gradient(ellipse at 60% 35%, #714a2c 0%, #432c1e 50%, #241a14 100%);
-  background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+  background: var(--cmpri-weather-placeholder, #080f20);
 }
 
 .cmpri-desktop-window {
@@ -609,10 +606,6 @@ html[data-theme="light"] .cmpri-work-order-list {
 [data-front-desk-colors="true"] > span { color:var(--cmpri-gold); }
 .cmpri-front-desk-create { background-color:var(--cmpri-gold); }
 
-.cmpri-front-desk-create { color:#000; }
-
-[data-cmpri-desktop-launch="/work-orders"].bg-amber-500, a[href="/work-orders"].bg-amber-500 { color:#000; }
-
 .cmpri-header-status-pill,
 .cmpri-desktop-topbar .cmpri-front-desk-create,
 [data-cmpri-desktop-launch="/work-orders"].bg-amber-500,
@@ -624,7 +617,8 @@ a[href="/work-orders"].bg-amber-500 {
 }
 
 /* Keep approved black-on-color pills intact under browser automatic darkening. */
-.cmpri-front-desk-create, .cmpri-front-desk-create * {
+:is(.cmpri-header-create, .cmpri-front-desk-create, [data-cmpri-desktop-launch="/work-orders"].bg-amber-500, a[href="/work-orders"].bg-amber-500),
+:is(.cmpri-header-create, .cmpri-front-desk-create, [data-cmpri-desktop-launch="/work-orders"].bg-amber-500, a[href="/work-orders"].bg-amber-500) * {
  color-scheme:only light; color:#000 !important;
  -webkit-text-fill-color:#000 !important; text-shadow:none;
 }

@@ -6,6 +6,12 @@
     }
   },
   "functions": {
+    "src/app/api/weather-preview/route.ts": {
+      "regions": ["iad1"]
+    },
+    "src/app/api/weather-preview/animation-override/route.ts": {
+      "regions": ["iad1"]
+    },
     "src/app/api/weather-preview/manual-alert/route.ts": {
       "regions": ["iad1"]
     }

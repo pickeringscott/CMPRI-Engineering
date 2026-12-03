@@ -1,5 +1,5 @@
 "use client";
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { modalActionForRoute, modalThemeStyle } from '@/lib/ui/header-palette';
 import { followSitePalette } from '@/lib/ui/shared-palette';
@@ -7,7 +7,7 @@ import { followSitePalette } from '@/lib/ui/shared-palette';
 export default function ModalTheme() {
   const path = usePathname();
   useEffect(() => followSitePalette(window), []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const action = modalActionForRoute(path);
     if (!action) return;
     const root = document.documentElement;

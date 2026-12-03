@@ -7,14 +7,17 @@ import { profileIsChiefEngineerOrSystemAdmin } from "@/lib/server/roles";
 import { autoSnowIceAdvisory, cachedActiveSnowIceAdvisory, prefetchSnowIceForecast, SNOW_ICE_RETENTION_MS } from "@/lib/server/weather-snow-ice-advisory";
 import { parseWeatherManualAlert, type WeatherManualAlert, type WeatherOfficialAdvisory } from "@/lib/weather/manual-alert";
 import { manualWeatherAlertScope } from "@/lib/weather/manual-alert-environment";
-import { propertyWeatherAlertStatus, readPropertyWeatherAlertGap, readPropertyWeatherAlerts, type PropertyOfficialBulletin } from "@/lib/weather/property-alerts";
+import { latestPropertyWeatherAlertCheck, propertyWeatherAlertStatus, readPropertyWeatherAlertGap, readPropertyWeatherAlerts, type PropertyOfficialBulletin } from "@/lib/weather/property-alerts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 40;
 
 const CACHE_NAMESPACE = "cmpri-weather-advisory-v1";
-const OFFICIAL_REFRESH_MS = 25_000;
+const ACTIVE_PROPERTY_ADVISORY_REFRESH_MS = 25_000;
+const STABLE_OFFICIAL_REFRESH_MS = 120_000;
+const ADVERSE_OFFICIAL_REFRESH_MS = 90_000;
+const WARNING_OFFICIAL_REFRESH_MS = 25_000;
 const OFFICIAL_ERROR_RETRY_MS = 10_000;
 const OFFICIAL_PUBLISH_MAX_AGE_MS = 5_000;
 const OFFICIAL_REQUEST_TIMEOUT_MS = 5_000;
@@ -87,22 +90,33 @@ async function currentOfficial({ cache, scope }: Store, publishing = false, pref
       .then(([manual, automatic]) => manual || automatic ? undefined : prefetchSnowIceForecast(cache, scope)).catch(() => {});
   }
   const now = Date.now();
-  const maxAge = publishing ? OFFICIAL_PUBLISH_MAX_AGE_MS : previous?.known ? OFFICIAL_REFRESH_MS : OFFICIAL_ERROR_RETRY_MS;
+  const active = previous?.activeUntil && previous.activeUntil > now;
+  let maxAge = publishing ? OFFICIAL_PUBLISH_MAX_AGE_MS : !previous?.known ? OFFICIAL_ERROR_RETRY_MS :
+    active ? previous.bulletins?.some(bulletin => bulletin.severity === "warning" && bulletin.expires > now)
+      ? WARNING_OFFICIAL_REFRESH_MS : ADVERSE_OFFICIAL_REFRESH_MS : STABLE_OFFICIAL_REFRESH_MS;
+  if (!publishing && maxAge > ACTIVE_PROPERTY_ADVISORY_REFRESH_MS && previous && now - previous.checkedAt >= ACTIVE_PROPERTY_ADVISORY_REFRESH_MS) {
+    // Give an existing property notice the same fast official takeover protection.
+    const [manual, automatic] = await Promise.all([currentPublication(cache), cachedActiveSnowIceAdvisory(cache)]);
+    if (manual || automatic) maxAge = ACTIVE_PROPERTY_ADVISORY_REFRESH_MS;
+  }
+  if (active === false) maxAge = Math.min(maxAge, OFFICIAL_PUBLISH_MAX_AGE_MS);
   const fresh = previous && Array.isArray(previous.bulletins) && now - previous.checkedAt < maxAge
-    && (!previous.activeUntil || previous.activeUntil > now);
+    && (!previous.activeUntil || previous.activeUntil > now)
+    && !(latestPropertyWeatherAlertCheck() > previous.checkedAt);
   if (fresh) return officialSnapshot(previous);
   let pending = officialChecks.get(scope);
   if (!pending) {
     pending = (async () => {
       // Share the request across readers. A single disconnected browser must not cancel it.
       const signal = new AbortController().signal;
-      const result = await readPropertyWeatherAlerts(signal, OFFICIAL_REQUEST_TIMEOUT_MS);
-      const observed = propertyWeatherAlertStatus(result.data, now);
+      const result = await readPropertyWeatherAlerts(signal, OFFICIAL_REQUEST_TIMEOUT_MS, maxAge);
+      const checkedAt = Date.parse(result.receivedAt);
+      const observed = propertyWeatherAlertStatus(result.data, Date.now());
       const latest = await cache.get("nws") as OfficialReading | null;
-      if (latest && latest.checkedAt > now) return latest;
+      if (latest && latest.checkedAt > checkedAt) return latest;
       const coveredAt = (latest ?? previous)?.coveredAt ?? 0;
       const reading: OfficialReading = {
-        checkedAt: now,
+        checkedAt,
         known: observed.known,
         activeUntil: observed.known ? observed.activeUntil : (latest ?? previous)?.activeUntil ?? 0,
         coveredAt: !observed.known ? coveredAt : observed.activeUntil ? now : await coverOfficialGap(cache, coveredAt, now, signal),

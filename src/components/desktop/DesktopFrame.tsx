@@ -108,7 +108,7 @@ export default function DesktopFrame({
       title={tt(title)}
       src={src}
       onLoad={handleLoad}
-      className="block size-full min-h-0 min-w-0 border-0 bg-slate-950"
+      className="cmpri-modal-content-frame block size-full min-h-0 min-w-0 border-0"
     />
   );
 }

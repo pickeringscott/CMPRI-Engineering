@@ -1,5 +1,7 @@
-import { dashboardWeather } from '../../../lib/weather/dashboard-weather';
+import { dashboardWeather, hourlyPrecipitationAmounts } from '../../../lib/weather/dashboard-weather';
+import { readPublishedWeather } from '../../../lib/server/weather-publication';
 import { NWS_WEATHER_API as API, readPropertyWeatherAlerts } from '../../../lib/weather/property-alerts';
+import { weatherRetryAt } from '../../../lib/weather/weather-retry';
 
 /** Foreground Weather reads from fixed official NWS sources; no application data. */
 export const dynamic = 'force-dynamic';
@@ -21,8 +23,26 @@ type Json = Record<string, unknown>;
 type Station = { id: string; name: string | null; latitude: number | null; longitude: number | null; distanceMeters: number | null };
 type Resource = {
   status: 'live' | 'unavailable' | 'stale'; source: string | null; receivedAt: string;
-  sourceTimestamp: string | null; data: Json | null; error: string | null; station?: Station;
+  sourceTimestamp: string | null; data: Json | null; error: string | null; station?: Station; retryAt?: number;
 };
+const OBSERVATION_CACHE_MS = 150_000;
+const FORECAST_CACHE_MS = 5 * 60_000;
+const sharedReads = new Map<string, { pending: Promise<Resource>; until: number }>();
+
+function shareWeatherRead(key: string, maxAge: number, load: (signal: AbortSignal) => Promise<Resource>) {
+  const now = Date.now();
+  const existing = sharedReads.get(key);
+  if (existing && existing.until > now) return existing.pending;
+  for (const [name, entry] of sharedReads) if (entry.until <= now) sharedReads.delete(name);
+  const entry = { pending: load(AbortSignal.any([])), until: Infinity };
+  sharedReads.set(key, entry);
+  void entry.pending.then(resource => {
+    // A closing requester must not cancel a read started for other consumers.
+    const minimum = resource.status === 'live' ? maxAge : 30_000;
+    entry.until = Math.max(Date.now() + minimum, resource.retryAt ?? 0);
+  }, () => { if (sharedReads.get(key) === entry) sharedReads.delete(key); });
+  return entry.pending;
+}
 function object(value: unknown): Json | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Json : null;
 }
@@ -71,8 +91,9 @@ function officialUrl(value: unknown): URL | null {
       || /^\/stations\/[A-Z0-9]{3,8}\/observations\/latest$/.test(url.pathname) ? url : null;
   } catch { return null; }
 }
-function unavailable(source: string | null, error: string): Resource {
-  return { status: 'unavailable', source, receivedAt: new Date().toISOString(), sourceTimestamp: null, data: null, error };
+function unavailable(source: string | null, error: string, retryAt: number | null = null): Resource {
+  return { status: 'unavailable', source, receivedAt: new Date().toISOString(), sourceTimestamp: null, data: null, error,
+    ...(retryAt === null ? {} : { retryAt }) };
 }
 function timestamp(value: unknown): string | null {
   if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return null;
@@ -101,7 +122,9 @@ async function read(source: unknown, signal: AbortSignal): Promise<Resource> {
       cache: 'no-store', credentials: 'omit', redirect: 'manual',
       signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
     });
-    if (!response.ok) throw new Error('NWS returned HTTP ' + response.status + (response.status >= 300 && response.status < 400 ? '; redirects are not followed.' : '.'));
+    if (!response.ok) return unavailable(url.href,
+      'NWS returned HTTP ' + response.status + (response.status >= 300 && response.status < 400 ? '; redirects are not followed.' : '.'),
+      weatherRetryAt(response.headers.get('Retry-After')));
     if (response.url && !officialUrl(response.url)) throw new Error('NWS returned an unverified response URL.');
     const data = object(await response.json());
     if (!data) throw new Error('NWS returned an invalid JSON document.');
@@ -138,16 +161,23 @@ function fixedStationMetadata(data: Json | null): Station | null {
   });
   return stations[0] || null;
 }
-async function observationResource(signal: AbortSignal): Promise<Resource> {
+async function observationResource(): Promise<Resource> {
   // KCMI is the verified property observation station. Reading it directly
   // avoids waiting for point discovery, forecasts, or a station-list request.
-  const observation = dated(await read(OBSERVATION_SOURCE, signal), 'observation');
+  const latest = await shareWeatherRead(OBSERVATION_SOURCE, OBSERVATION_CACHE_MS, signal => read(OBSERVATION_SOURCE, signal));
+  const observation = dated({ ...latest }, 'observation');
   observation.station = fixedStationMetadata({ features: [{
     properties: { stationIdentifier: OBSERVATION_STATION_ID, name: 'University of Illinois - Willard' },
     geometry: observation.data?.geometry,
   }] }) || { id: OBSERVATION_STATION_ID, name: 'University of Illinois - Willard',
     latitude: null, longitude: null, distanceMeters: null };
   return observation;
+}
+
+function forecastSource(source: unknown): Promise<Resource> {
+  const url = officialUrl(source);
+  if (!url) return Promise.resolve(unavailable(null, 'The official NWS resource URL is missing or outside the fixed-source allowlist.'));
+  return shareWeatherRead(url.href, FORECAST_CACHE_MS, signal => read(url.href, signal));
 }
 async function historyResource(signal: AbortSignal) {
   const asOf = new Date().toISOString(), dayStart = centralMidnight(new Date(asOf));
@@ -175,37 +205,39 @@ async function historyResource(signal: AbortSignal) {
     oldestSourceTimestamp: times[0] || null, newestSourceTimestamp: history.sourceTimestamp,
   } };
 }
-async function propertyResources(signal: AbortSignal, includeStations: boolean) {
-  const points = await read(API + '/points/' + LOOKUP_POINT, signal);
+async function propertyResources(includeStations: boolean) {
+  const points = await forecastSource(API + '/points/' + LOOKUP_POINT);
   const properties = object(points.data?.properties);
   const missing = () => unavailable(null, 'NWS point discovery is unavailable; no forecast or station-list value was substituted.');
   if (!properties) return { points, forecast: missing(), hourly: missing(), grid: missing(), ...(includeStations ? { stations: missing() } : {}) };
   const [forecast, hourly, grid, stations] = await Promise.all([
-    read(properties.forecast, signal).then(value => dated(value, 'forecast')),
-    read(properties.forecastHourly, signal).then(value => dated(value, 'forecast')),
-    read(properties.forecastGridData, signal).then(value => dated(value, 'forecast')),
-    includeStations ? read(properties.observationStations, signal) : Promise.resolve(null),
+    forecastSource(properties.forecast).then(value => dated({ ...value }, 'forecast')),
+    forecastSource(properties.forecastHourly).then(value => dated({ ...value }, 'forecast')),
+    forecastSource(properties.forecastGridData).then(value => dated({ ...value }, 'forecast')),
+    includeStations ? forecastSource(properties.observationStations) : Promise.resolve(null),
   ]);
   return { points, forecast, hourly, grid, ...(includeStations ? { stations: stations || missing() } : {}) };
 }
 
-async function dashboardResource(signal: AbortSignal) {
-  const forecast = read(API + '/points/' + LOOKUP_POINT, signal).then(points => {
+async function dashboardResource() {
+  const forecast = forecastSource(API + '/points/' + LOOKUP_POINT).then(points => {
     const property = object(points.data?.properties);
     return Promise.all([
-      read(property?.forecastHourly, signal).then(value => dated(value, 'forecast')),
-      read(property?.forecastGridData, signal).then(value => dated(value, 'forecast')),
+      forecastSource(property?.forecastHourly).then(value => dated({ ...value }, 'forecast')),
+      forecastSource(property?.forecastGridData).then(value => dated({ ...value }, 'forecast')),
     ]);
   });
   const [observation, [hourly, grid], astronomy] = await Promise.all([
-    observationResource(signal),
+    observationResource(),
     forecast,
     import('astronomy-engine').catch(() => null),
   ]);
   const now = new Date();
   const dayStart = Date.parse(centralMidnight(now));
   const dayEnd = Date.parse(centralMidnight(new Date(dayStart + 26 * 3600000)));
-  return dashboardWeather(observation, hourly, grid, now, dayStart, dayEnd, astronomy?.MoonPhase(now) ?? null);
+  return { location: LOCATION, checkedAt: now.toISOString(), resources: { observation },
+    dashboard: dashboardWeather(observation, hourly, grid, now, dayStart, dayEnd, astronomy?.MoonPhase(now) ?? null),
+    hourlyPrecipitation: hourlyPrecipitationAmounts(hourly, grid, now) };
 }
 
 export async function GET(request: Request) {
@@ -219,10 +251,10 @@ export async function GET(request: Request) {
     return Response.json({ error: 'Choose one supported weather response part.' }, { status: 400, headers });
   }
   if (part === 'dashboard') {
-    return Response.json({ dashboard: await dashboardResource(request.signal) }, { headers });
+    return Response.json(await dashboardResource(), { headers });
   }
   if (part === 'observation') {
-    const observation = await observationResource(request.signal);
+    const observation = await observationResource();
     return Response.json({ location: LOCATION, checkedAt: new Date().toISOString(), resources: { observation } }, { headers });
   }
   if (part === 'history') {
@@ -231,16 +263,20 @@ export async function GET(request: Request) {
       resources: { history: history.resource } }, { headers });
   }
   if (part === 'alerts') {
-    const alerts = await readPropertyWeatherAlerts(request.signal);
-    return Response.json({ location: LOCATION, checkedAt: new Date().toISOString(), resources: { alerts } }, { headers });
+    const [alerts, publishedWeather] = await Promise.all([
+      readPropertyWeatherAlerts(request.signal),
+      readPublishedWeather().catch(() => undefined),
+    ]);
+    return Response.json({ location: LOCATION, checkedAt: new Date().toISOString(), resources: { alerts },
+      ...(publishedWeather === undefined ? {} : { publishedWeather }) }, { headers });
   }
   if (part === 'forecast') {
-    const forecast = await propertyResources(request.signal, false);
+    const forecast = await propertyResources(false);
     return Response.json({ location: LOCATION, checkedAt: new Date().toISOString(), resources: forecast }, { headers });
   }
   const [property, observation, alerts] = await Promise.all([
-    propertyResources(request.signal, true),
-    observationResource(request.signal),
+    propertyResources(true),
+    observationResource(),
     readPropertyWeatherAlerts(request.signal),
   ]);
   // Preserve the legacy complete envelope and its more precise station-list

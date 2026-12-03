@@ -50,7 +50,11 @@ function fixture(options = {}) {
       const archive = path === '/alerts';
       return current.outage ? Response.json({}, {status: 503}) : Response.json({features: archive ? current.archive ?? [] : current.features});
     }, process: {env}};
-  const propertyAlerts = loadTs('src/lib/weather/property-alerts.ts', {}, globals);
+  const propertyAlerts = loadTs('src/lib/weather/property-alerts.ts', { '@vercel/functions': { getCache } }, globals);
+  const forecastRoute = loadTs('src/app/api/weather-preview/route.ts', {
+    '../../../lib/weather/property-alerts': propertyAlerts,
+    '../../../lib/server/weather-publication': { readPublishedWeather: async () => null },
+  }, globals);
   const snowIceForecast = loadTs('src/lib/weather/property-snow-ice.ts', {'./property-alerts': propertyAlerts}, globals);
   const route = loadTs('src/app/api/weather-preview/manual-alert/route.ts', {
     '@vercel/functions': {getCache},
@@ -75,7 +79,8 @@ function fixture(options = {}) {
     method, headers: role ? {authorization: `Bearer ${role}`} : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
   }));
-  return { send, current, shared, requests, authReads, cacheReads };
+  const publicAlerts = () => forecastRoute.GET(new Request('https://branch.example/api/weather-preview?part=alerts'));
+  return { send, current, shared, requests, authReads, cacheReads, publicAlerts };
 }
 
 test('delivery in production and preview authenticates browser sessions before cache or feed reads', async () => {
@@ -130,6 +135,22 @@ test('a phone-style publisher and waiting app sessions on other preview instance
   for (const role of FIXTURE_ROLES) assert.deepEqual(await (await viewer.send('GET', role)).json(), delivered);
   assert.equal((await (await viewer.send('DELETE', 'chief_engineer')).json()).alert, null);
   assert.equal((await (await publisher.send('GET', 'system_admin')).json()).alert, null);
+});
+
+test('public Weather and the advisory route reuse the active-point reading across preview functions', async () => {
+  const reader = fixture(), advisoryReader = fixture({current: reader.current, shared: reader.shared});
+  const weather = await (await reader.publicAlerts()).json();
+  assert.equal(weather.resources.alerts.status, 'live');
+  assert.equal(reader.requests.filter(call => call.source.includes('/alerts/active')).length, 1);
+  const status = await (await advisoryReader.send('GET', 'front_desk')).json();
+  assert.equal(status.nwsStatus, 'clear');
+  assert.equal(advisoryReader.requests.filter(call => call.source.includes('/alerts/active')).length, 0);
+
+  reader.current.time += 5001;
+  reader.current.features = [issuer()];
+  const chosen = await advisoryReader.send('POST', 'chief_engineer', advisory());
+  assert.equal(chosen.status, 409, 'publishing checks again once a shared reading is older than five seconds');
+  assert.equal(advisoryReader.requests.filter(call => call.source.includes('/alerts/active')).length, 1);
 });
 
 test('a verified active NWS alert deletes the custom revision permanently even if its publisher is absent', async () => {

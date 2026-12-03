@@ -55,11 +55,15 @@ async def check_header_rail(page):
     assert bounds["rail"]["top"] >= max(bounds["role"]["bottom"], bounds["pool"]["bottom"]) - 1, bounds
     assert bounds["pool"]["left"] > bounds["role"]["left"], bounds
     if bounds["create"]:
-        assert bounds["create"]["top"] >= bounds["pool"]["bottom"] - 1, bounds
         assert bounds["rail"]["top"] >= bounds["create"]["bottom"] - 1, bounds
-        pool_center = (bounds["pool"]["left"] + bounds["pool"]["right"]) / 2
-        create_center = (bounds["create"]["left"] + bounds["create"]["right"]) / 2
-        assert abs(pool_center - create_center) <= 1, bounds
+        if page.viewport_size["width"] < 701:
+            assert abs(bounds["create"]["top"] - bounds["pool"]["top"]) <= 1, bounds
+            assert bounds["create"]["left"] >= bounds["pool"]["right"] - 1, bounds
+        else:
+            assert bounds["create"]["top"] >= bounds["pool"]["bottom"] - 1, bounds
+            pool_center = (bounds["pool"]["left"] + bounds["pool"]["right"]) / 2
+            create_center = (bounds["create"]["left"] + bounds["create"]["right"]) / 2
+            assert abs(pool_center - create_center) <= 1, bounds
 
 
 async def check_menu_overlay(page, touch):
@@ -133,6 +137,12 @@ async def inspect_role(browser, role, width):
         tabs = ["Rooms & Reports", "Safety & Logs", "Account"]
     else:
         tabs = [tab for tab in ROLE_TABS if tab != "Admin" or role not in {"manager", "technician"}]
+    guides_tab = "Front Desk Troubleshooting Guides"
+    if role in {"front_desk", "front_desk_manager", "assistant_manager", "technician"}:
+        tabs.append(guides_tab)
+        assert await actions(page, guides_tab) == [
+            "Enseo TV Troubleshooting Guide", "Dormakaba LED Visual Guide", "Guest Room Troubleshooting Guide",
+        ]
     native_tabs = page.locator(".cmpri-header-v23 fieldset.group:not([data-ask-launcher-tab]) > legend")
     assert await native_tabs.all_text_contents() == tabs, role
     assert await native_tabs.and_(page.locator("[aria-expanded=true]")).count() == 0
@@ -170,8 +180,8 @@ async def inspect_role(browser, role, width):
             buttons = await row.locator(".buttons").bounding_box()
             assert abs(button["x"] + button["width"] / 2 - buttons["x"] - buttons["width"] / 2) < 1
         assert await title.bounding_box() == before
-        await expect(safety).to_have_attribute("aria-expanded", "true")
-        await expect(group(page, "Safety & Logs").locator(".buttons")).to_have_css("filter", "blur(1.75px)")
+        await expect(safety).to_have_attribute("aria-expanded", "false" if width < 701 else "true")
+        await expect(group(page, "Safety & Logs").locator(".buttons")).to_have_css("filter", "none")
     assert not errors, errors
     await context.close()
     print(f"{role} {width}px verified", flush=True)
@@ -212,43 +222,46 @@ async def check_tab_endpoints(page, context, layouts, touch):
     daily = group(page, "Daily Work")
     tab = daily.locator("legend")
     menu = page.locator(".cmpri-dashboard-menu-rail .anchored-menu")
-    identity = page.locator("[data-dashboard-role]")
-    create = page.locator(".cmpri-header-utilities .cmpri-header-create")
     header_title = page.locator("[data-cmpri-menu-title]")
     title_position = await header_title.bounding_box()
     rail_position = await menu.bounding_box()
     original_tab_y = (await tab.bounding_box())["y"]
 
-    for edge, under in (("right", create), ("left", identity)):
+    for edge in ("right", "left"):
         await tab.scroll_into_view_if_needed()
         start = await tab.bounding_box()
+        initial_request = await daily.evaluate("field => field.requestedX ?? field.positionX")
         x, y = start["x"] + start["width"] / 2, start["y"] + start["height"] / 2
         target = rail_position["x"] + (rail_position["width"] - 5 if edge == "right" else 5)
         # A held pointer on the phone traverses the outer rail's overflow.
         await drag_between(page, context, touch, (x, y), (target, y), edge_hold_ms=850)
 
-        positions = await daily.evaluate("""field => ({
-          x: parseFloat(field.style.left),
-          maximum: field.parentElement.clientWidth - field.tabWidth - 26,
-        })""")
-        expected = positions["maximum"] if edge == "right" else 0
-        assert abs(positions["x"] - expected) <= 1, (edge, positions)
+        requested = await daily.evaluate("field => field.requestedX")
+        if edge == "right":
+            assert requested > initial_request, (edge, requested, initial_request)
+        else:
+            assert abs(requested) <= 1, (edge, requested)
         end = await tab.bounding_box()
-        referent = await under.bounding_box()
         assert abs(end["y"] - original_tab_y) <= 1, (edge, start, end)
-        assert end["x"] < referent["x"] + referent["width"] and end["x"] + end["width"] > referent["x"], (edge, end, referent)
+        assert await tab.evaluate("""title => {
+            const box = title.getBoundingClientRect();
+            return [...title.closest('.anchored-menu').querySelectorAll('fieldset.group > legend')].every(peer => {
+                const other = peer.getBoundingClientRect();
+                return peer === title || other.width === 0 || other.right <= box.left || box.right <= other.left;
+            });
+        }""")
         assert await header_title.bounding_box() == title_position
         for _ in range(30):
             saved = layouts.get("chief_engineer", {}).get("positions", {}).get("Daily Work")
-            if saved is not None and abs(saved - expected) <= 1:
+            if saved is not None and abs(saved - requested) <= 1:
                 break
             await page.wait_for_timeout(50)
         else:
-            raise AssertionError(f"Daily Work did not save its {edge} position: {positions}")
+            raise AssertionError(f"Daily Work did not save its {edge} position: {requested}")
 
         await page.reload(wait_until="domcontentloaded")
         await expect(tab).to_be_visible(timeout=60000)
-        assert abs(await daily.evaluate("field => parseFloat(field.style.left)") - expected) <= 1
+        assert abs(await daily.evaluate("field => field.requestedX") - requested) <= 1
         assert "Work Order List" in await actions(page, "Rooms & Reports")
 
 
@@ -272,18 +285,28 @@ async def check_drag_and_save(browser, width):
     assert origin and destination
     x, y = origin["x"] + origin["width"] / 2, origin["y"] + origin["height"] / 2
     to_x, to_y = destination["x"] + destination["width"] / 2, destination["y"] + destination["height"] / 2
+    if touch:
+        rail = await page.locator(".cmpri-dashboard-menu-rail .anchored-menu").bounding_box()
+        left = max(destination["x"], rail["x"] + 19)
+        right = min(destination["x"] + destination["width"], rail["x"] + rail["width"] - 19)
+        assert left < right, (destination, rail)
+        to_x = (left + right) / 2
     preview_order = []
 
     async def check_before_drop():
-        await expect(target).to_have_attribute("aria-expanded", "true")
-        await expect(target).to_have_attribute("aria-current", "true")
-        await expect(target).to_be_focused()
         row = group(page, "Rooms & Reports")
-        await expect(row.locator(".buttons")).to_have_css("filter", "none")
+        await expect(row).to_have_attribute("data-button-drop", "tab")
         landing = row.locator(".action.landing-copy")
-        await expect(landing).to_be_visible()
         await expect(landing).to_have_text("Work Order List")
-        await expect(landing).to_have_css("outline-style", "dashed")
+        if await target.get_attribute("aria-expanded") == "true":
+            await expect(target).to_have_attribute("aria-current", "true")
+            await expect(target).to_be_focused()
+            await expect(row.locator(".buttons")).to_have_css("filter", "none")
+            await expect(landing).to_be_visible()
+            await expect(landing).to_have_css("outline-style", "dashed")
+        else:
+            assert touch, "The desktop rail has space to open the destination"
+            await expect(landing).to_be_hidden()
         preview_order.extend(await actions(page, "Rooms & Reports"))
         assert preview_order[-1] == "Work Order List"
         assert "work-order-list::Work Order List" not in layouts.get("chief_engineer", {}).get("buttons", {}).get("Rooms & Reports", []), "hover must not save the pending move"
@@ -294,7 +317,8 @@ async def check_drag_and_save(browser, width):
     assert await actions(page, "Rooms & Reports") == preview_order
     await expect(page.locator(".anchored-menu .landing-copy")).to_have_count(0)
     await expect(target).to_be_focused()
-    await expect(target).to_have_attribute("aria-current", "true")
+    if await target.get_attribute("aria-expanded") == "true":
+        await expect(target).to_have_attribute("aria-current", "true")
     assert await page.get_by_role("dialog").count() == 0
     assert await title.bounding_box() == pinned
     for _ in range(30):
@@ -311,7 +335,7 @@ async def check_drag_and_save(browser, width):
     print(f"cross-tab drag, rail endpoints and reload at {width}px verified", flush=True)
 
 
-async def check_wake_and_scroll(browser, width):
+async def check_open_rows_and_scroll(browser, width):
     touch = width < 640
     context = await browser.new_context(viewport={"width": width, "height": 850}, has_touch=touch,
                                         is_mobile=touch, service_workers="block")
@@ -325,13 +349,26 @@ async def check_wake_and_scroll(browser, width):
     await (daily_tab.tap() if touch else daily_tab.click())
     await expect(daily_tab).to_have_attribute("aria-expanded", "true")
     await (rooms_tab.tap() if touch else rooms_tab.click())
-    await expect(rooms).to_have_attribute("data-active", "true")
-    await expect(daily.locator(".buttons")).to_have_css("filter", "blur(1.75px)")
+    await expect(daily.locator(".buttons")).to_have_css("filter", "none")
+    if touch:
+        await expect(rooms_tab).to_have_attribute("aria-expanded", "true")
+        await expect(daily_tab).to_have_attribute("aria-expanded", "false")
+        await expect(page.locator('.cmpri-menu-capacity-notice')).to_be_empty()
+        await daily_tab.tap()
+        await expect(rooms_tab).to_have_attribute("aria-expanded", "false")
+        await expect(daily_tab).to_have_attribute("aria-expanded", "true")
+    else:
+        await expect(rooms).to_have_attribute("data-active", "true")
+        daily_box, rooms_box = await daily.bounding_box(), await rooms.bounding_box()
+        assert (daily_box["x"] + daily_box["width"] <= rooms_box["x"]
+                or rooms_box["x"] + rooms_box["width"] <= daily_box["x"]), (daily_box, rooms_box)
     work = daily.get_by_role("button", name="Work Order List", exact=True)
     await (work.tap() if touch else work.click())
     await expect(daily).to_have_attribute("data-active", "true")
-    assert await page.locator('[data-cmpri-desktop-window="work-order-list"]').count() == 0
-    assert int(await daily.evaluate("node => node.style.zIndex")) > int(await rooms.evaluate("node => node.style.zIndex"))
+    work_window = page.locator('[data-cmpri-desktop-window="work-order-list"]')
+    await expect(work_window).to_be_visible()
+    await work_window.locator('[data-cmpri-window-close]').click()
+    await expect(work_window).to_have_count(0)
 
     desktop = page.locator(".cmpri-desktop").last
     desktop_bounds = await desktop.bounding_box()
@@ -340,18 +377,16 @@ async def check_wake_and_scroll(browser, width):
     await (desktop.tap(position=blank) if touch else desktop.click(position=blank))
     await expect(daily).to_have_attribute("data-active", "true")
     await expect(daily.locator(".buttons")).to_have_css("filter", "none")
-    await expect(rooms.locator(".buttons")).to_have_css("filter", "blur(1.75px)")
 
-    # An open inactive tab selects its row; only the selected tab closes it.
-    await (rooms_tab.tap() if touch else rooms_tab.click())
-    await expect(rooms_tab).to_have_attribute("aria-expanded", "true")
-    await expect(rooms).to_have_attribute("data-active", "true")
-    await expect(daily_tab).to_have_attribute("aria-expanded", "true")
-    await expect(rooms.locator(".buttons")).to_have_css("filter", "none")
-    assert int(await rooms.evaluate("node => node.style.zIndex")) > int(await daily.evaluate("node => node.style.zIndex"))
-    await (rooms_tab.tap() if touch else rooms_tab.click())
-    await expect(rooms_tab).to_have_attribute("aria-expanded", "false")
-    await expect(daily).to_have_attribute("data-active", "true")
+    if touch:
+        await daily_tab.tap()
+        await expect(daily_tab).to_have_attribute("aria-expanded", "false")
+    else:
+        await expect(rooms.locator(".buttons")).to_have_css("filter", "none")
+        # Closing an inactive expanded tab requires one click.
+        await rooms_tab.click()
+        await expect(rooms_tab).to_have_attribute("aria-expanded", "false")
+        await expect(daily).to_have_attribute("data-active", "true")
     await (rooms_tab.tap() if touch else rooms_tab.click())
     await expect(rooms_tab).to_have_attribute("aria-expanded", "true")
     row = rooms.locator(".buttons")
@@ -359,12 +394,7 @@ async def check_wake_and_scroll(browser, width):
         edge = rooms.locator(".resize-edge")
         bounds = await edge.bounding_box()
         x, y = bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
-        # Ask floats above the expanded button row. Move it aside when its
-        # pill is directly covering the existing row-resize handle.
-        if await page.evaluate("([x,y]) => Boolean(document.elementFromPoint(x,y)?.closest('#desktop-ask-search'))", [x, y]):
-            ask = await page.locator("#desktop-ask-tab").bounding_box()
-            center = (ask["x"] + ask["width"] / 2, ask["y"] + ask["height"] / 2)
-            await drag_between(page, context, False, center, (width - 5, center[1]))
+        assert not await page.evaluate("([x,y]) => Boolean(document.elementFromPoint(x,y)?.closest('#desktop-ask-search'))", [x, y])
         await drag_between(page, context, False, (x, y), (x - 350, y))
     scrollbar = rooms.get_by_role("slider", name="Scroll Rooms & Reports buttons")
     await expect(scrollbar).to_be_visible()
@@ -395,7 +425,7 @@ async def check_wake_and_scroll(browser, width):
     }""")
     assert reachability["reachable"], reachability
     await context.close()
-    print(f"blurred row wake and last button reachable at {width}px verified", flush=True)
+    print(f"distinct open rows and last button reachable at {width}px verified", flush=True)
 
 
 async def check_resize_and_retry(browser):
@@ -489,6 +519,7 @@ async def check_mobile_window_clearance(browser):
     await create.tap()
     window = page.locator('[data-cmpri-desktop-window="/work-orders"]')
     await expect(window).to_be_visible()
+    await window.evaluate("node => Promise.allSettled(node.getAnimations().map(animation => animation.finished))")
     before = await window.bounding_box()
     safety = group(page, "Safety & Logs").locator("legend")
     await safety.tap()
@@ -569,7 +600,7 @@ async def main():
         await inspect_role(browser, "technician", 320)
         for width in (1440, 390):
             await check_drag_and_save(browser, width)
-            await check_wake_and_scroll(browser, width)
+            await check_open_rows_and_scroll(browser, width)
         await check_resize_and_retry(browser)
         await check_housekeeping_profile(browser)
         await check_mobile_window_clearance(browser)

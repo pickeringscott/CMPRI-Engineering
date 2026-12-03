@@ -13,7 +13,7 @@ const access = loadTs('src/lib/server/access.ts');
 const roles = loadTs('src/lib/server/roles.ts');
 const menuAccess = loadTs('src/lib/dashboard/menu-access.ts');
 function harness(latest = { report_date: '2026-10-09', source_type: 'legacy' }, notify = false, read = {}) {
-  const calls = [], inbox = [], pushes = [];
+  const calls = [], reads = [], inbox = [], pushes = [];
   const profiles = [{id:'engineer',role:'Chief Engineer',active:true},{id:'fdm',role:'Front Desk Manager',active:true}];
   const admin = {
     from(table) {
@@ -57,10 +57,10 @@ function harness(latest = { report_date: '2026-10-09', source_type: 'legacy' }, 
     if(name === '@/lib/room-operations') return { detectRoomMoves:(_, rows)=>rows };
     if(name === '@/lib/dashboard/room-operations-notifications') return { roomOperationsNotification:()=>notify ? {id:'room-operations:fixture-import',message:'Fixture room move',target_path:'/engineering/room-operations',recorded_at:'2026-10-11T19:27:00Z'} : null };
     if(name === '@/lib/server/roles') return roles;
-    if(name === '@/lib/server/cmpri-room-operations-snapshot') return {loadEffectiveRoomOperationsSnapshot:async()=>({source_date:null,rows:[]})};
+    if(name === '@/lib/server/cmpri-room-operations-snapshot') return {loadEffectiveRoomOperationsSnapshot:async(_admin,date)=>{reads.push(date);return {source_date:null,rows:[]};}};
     throw new Error(`Unexpected dependency ${name}`);
   } });
-  return { calls, inbox, pushes, get:()=>exports.GET({nextUrl:new URL('https://fixture.invalid/api/room-operations')}), async post(body) { const response = await exports.POST(new Request('https://fixture.invalid/api/room-operations', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) })); return {status:response.status, body:await response.json()}; } };
+  return { calls, reads, inbox, pushes, get:()=>exports.GET({nextUrl:new URL('https://fixture.invalid/api/room-operations')}), async post(body) { const response = await exports.POST(new Request('https://fixture.invalid/api/room-operations', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) })); return {status:response.status, body:await response.json()}; } };
 }
 test('Room Ops preserves existing manager MCP access and keeps technician reads dashboard-only', async () => {
   for (const [role,membership,mcp,status] of [
@@ -71,7 +71,8 @@ test('Room Ops preserves existing manager MCP access and keeps technician reads 
   ]) {
     const route = harness(undefined,false,{role,membership,mcp});
     assert.equal((await route.get()).status,status,role);
-    assert.equal(route.calls.length,status === 200 ? 1 : 0,role);
+    assert.deepEqual(route.calls, [], role);
+    assert.deepEqual(route.reads, status === 200 ? ['2026-10-11'] : [], role);
   }
 });
 function fixture() {

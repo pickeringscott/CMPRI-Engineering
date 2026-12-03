@@ -5,7 +5,8 @@ import { openOverlay, closeTopOverlay, shouldLockScroll, topOverlay } from '../s
 import { filterKpiWorkOrders } from '../src/lib/dashboard/kpi-filters.ts';
 import { disableProfileNotifications, normalizeProfilePreferences } from '../src/lib/profile-preferences.ts';
 import { dashboardTitleForRole, roleDisplayName } from '../src/lib/account-display.ts';
-import { assignableRoleLabels, canEditEquipment, canManageTargetRole, canReadEquipment, isFrontDesk, isSubmitOnlyRole, landingPath, profileHasRole, roleAllows } from '../src/lib/server/roles.ts';
+import { assignableRoleLabels, canEditEquipment, canManageTargetRole, canReadEquipment, isFrontDesk, isRecognizedChiefEngineer, isSubmitOnlyRole, landingPath, profileHasRole, roleAllows, roleKey } from '../src/lib/server/roles.ts';
+import { loadTs } from './helpers/load-ts.mjs';
 
 test('overlay stack opens, unwinds top-first, and locks lower scrolling', () => {
   let stack = [];
@@ -122,22 +123,24 @@ test('shared account summary shows only a large gold name for Front Desk and Hou
   assert.match(source, /!submitOnly && <span className="text-\[9pt\] font-medium text-sky-200\/90">/);
 });
 
-test('dashboard title bars keep CMPRI Engineering and place account controls beneath the user name', () => {
+test('Engineering and Technician use the compact shared title bar with the existing identity and launchers', () => {
   const engineering = readFileSync(new URL('../src/app/engineering/page.tsx', import.meta.url), 'utf8');
-  const styles = readFileSync(new URL('../src/app/globals.css', import.meta.url), 'utf8');
+  const technician = readFileSync(new URL('../src/app/technician/page.tsx', import.meta.url), 'utf8');
+  const styles = readFileSync(new URL('../src/app/dashboard-title-bar.css', import.meta.url), 'utf8');
   const workOrders = readFileSync(new URL('../src/app/work-orders/page.tsx', import.meta.url), 'utf8');
-  // The loading state has a hidden self-closing header. Inspect the visible header only.
-  const headerTag = [...engineering.matchAll(/<header\b[^>]*\bclassName="[^"]*\bcmpri-desktop-topbar\b[^"]*"[^>]*>/g)]
-    .find(match => !/\/\s*>$/.test(match[0]) && !/\shidden(?:\s|=|>)/.test(match[0]));
-  assert.ok(headerTag, 'visible desktop header exists');
-  const headerEnd = engineering.indexOf('</header>', headerTag.index);
-  assert.ok(headerEnd > headerTag.index, 'visible desktop header has a closing tag');
-  const engineeringHeader = engineering.slice(headerTag.index, headerEnd);
-  assert.match(engineering, /text-\[14pt\] font-bold leading-none tracking-tight/);
-  assert.match(engineering, /<span className="text-amber-300">\{frontDeskLayout \? t\("Front Desk"\) : isHousekeepingDashboard \? t\("Housekeeping"\) : t\("Engineering"\)\}<\/span>/);
-  assert.match(engineering, /max-w-\[18rem\] truncate text-\[14pt\] font-semibold tracking-tight text-slate-100/);
-  assert.match(engineering, /data-dashboard-role[^>]*>\{t\(displayRole\)\}/);
-  assert.match(engineeringHeader, /pt-\[8pt\]/);
+  const engineeringHeader = engineering.match(/<DashboardTitleBar\b[\s\S]+?menu=\{<ApprovedDashboardMenus[^\n]+\/>\}\s*\/>/)?.[0];
+  assert.ok(engineeringHeader, 'visible Engineering dashboard renders the shared title bar');
+  assert.match(technician, /<DashboardTitleBar\b[\s\S]*?className="cmpri-dashboard-titlebar sticky top-0/);
+  assert.match(engineeringHeader, /\{t\("CMPRI"\)\}/);
+  assert.match(engineeringHeader, /\{frontDeskLayout \? t\("Front Desk"\) : isHousekeepingDashboard \? t\("Housekeeping"\) : t\("Engineering"\)\}/);
+  assert.match(engineeringHeader, /data-dashboard-name[^>]*>\{displayName\}/);
+  assert.match(engineeringHeader, /data-dashboard-role[^>]*>\{t\(displayRole\)\}/);
+  assert.match(engineeringHeader, /utilities=\{<div className="cmpri-header-utilities"[\s\S]*?<PoolStatus controlOnly[\s\S]*?createWorkOrderLauncher && <DashboardLauncherButton/);
+  assert.match(technician, /utilities=\{<div className="cmpri-header-utilities">[\s\S]*?<PoolStatus controlOnly[\s\S]*?className="cmpri-header-create"/);
+  assert.match(styles, /padding:\s*0 calc\(var\(--dashboard-toggle-width\) \+ 4px\)/);
+  assert.match(styles, /\.cmpri-chief-title-toggle\s*\{[^}]*inset-inline-end:\s*2px/);
+  assert.match(styles, /data-cmpri-chief-header="collapsed"\] > \.cmpri-dashboard-menu-rail\s*\{\s*grid-area:\s*1 \/ 1/);
+  assert.match(styles, /\.cmpri-header-utilities > :is\(\.cmpri-header-status-pill, \.cmpri-header-create\)\s*\{[^}]*block-size:\s*var\(--dashboard-tab-height\)[^}]*font-size:\s*var\(--dashboard-tab-text\)/);
   assert.match(engineering, /const canReviewTickets = hasCapability\(session, "review_tickets"\)/);
   assert.match(engineering, /const notificationCount = unreadCount \+ \(canReviewTickets \? approvalTotal : 0\)/);
   assert.doesNotMatch(engineeringHeader, /inbox\.length > 0\) &&/);
@@ -150,8 +153,6 @@ test('dashboard title bars keep CMPRI Engineering and place account controls ben
   const launchers = engineering.slice(engineering.indexOf('const launchers'), engineering.indexOf('const availableLaunchers'));
   assert.ok(launchers.indexOf('label: "Manage Profile"') >= 0);
   assert.ok(launchers.indexOf('label: "Manage Profile"') < launchers.indexOf('label: "Connect ChatGPT"'));
-  assert.match(styles, /\.cmpri-desktop-topbar button \{\s*font-size: 9pt !important/);
-  assert.match(engineering, /rounded border px-1 py-0\.5 font-semibold/);
   assert.match(engineering, /onLaunch\(launcher, Date\.now\(\), event\.currentTarget\)/);
   assert.match(engineering, /const LAUNCHER_CLOSE_WINDOW_MS = 5_000/);
   assert.match(engineering, /windowOpenedAtRef\.current\.set\(entry\.key, Date\.now\(\)\)/);
@@ -161,6 +162,45 @@ test('dashboard title bars keep CMPRI Engineering and place account controls ben
   assert.doesNotMatch(engineering, /dashboardTitleForRole\(session\.user\.role\)/);
   assert.match(workOrders, /text-\[14pt\] font-bold leading-none tracking-tight/);
   assert.doesNotMatch(workOrders, /dashboardTitleForRole\(cmpriSession\.user\.role\)/);
+});
+
+test('the shared title bar keeps controls available and remembers each eligible role’s state', () => {
+  const saved = new Map();
+  const element = (type, props) => ({ type, props });
+  function mount(role, userId, topLevel = true) {
+    let collapsed;
+    const { default: TitleBar } = loadTs('src/components/desktop/DashboardTitleBar.tsx', {
+      react: { useState: initialize => [collapsed ??= initialize(), next => { collapsed = next; }] },
+      'react/jsx-runtime': { jsx: element, jsxs: element },
+      '@/components/UiLanguageProvider': { useUiLanguage: () => ({ t: text => text }) },
+      '@/lib/server/roles': { roleKey, isRecognizedChiefEngineer },
+      '@/lib/ui/use-top-level-desktop': { useTopLevelDesktop: () => topLevel },
+      './WeatherUtilities': { default: 'weather-utilities' },
+    }, { window: { localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) } } });
+    return () => TitleBar({ session: { hotelId: 'hotel', user: { id: userId, role } },
+      className: 'cmpri-dashboard-titlebar', identity: 'identity', utilities: 'Pool and Work Order', menu: 'tabs' });
+  }
+
+  for (const [role, id, startsCollapsed] of [
+    ['Chief Engineer', 'chief', true], ['General Manager', 'gm', false], ['Assistant General Manager', 'agm', false],
+    ['Front Desk Manager', 'fdm', false], ['Maintenance Technician', 'technician', false], ['Front Desk', 'front-desk', false],
+  ]) {
+    const render = mount(role, id);
+    const [shelf, rail, toggle] = render().props.children;
+    const [identity, utilities] = shelf.props.children;
+    assert.equal(identity.props.hidden, startsCollapsed, role);
+    assert.equal(toggle.props['aria-expanded'], !startsCollapsed, role);
+    assert.equal(toggle.props['aria-controls'], identity.props.id);
+    assert.match(toggle.props['aria-label'], /dashboard title bar/);
+    assert.equal(rail.props.children[0], 'tabs');
+    assert.equal(utilities.props.children, 'Pool and Work Order');
+    toggle.props.onClick();
+    assert.equal(render().props['data-cmpri-chief-header'], startsCollapsed ? 'expanded' : 'collapsed');
+    assert.equal(mount(role, id)().props['data-cmpri-chief-header'],
+      role === 'Front Desk' || startsCollapsed ? 'expanded' : 'collapsed');
+  }
+  assert.equal(saved.has('cmpri:dashboard-title-bar:v1:hotel:front-desk'), false);
+  assert.equal(mount('General Manager', 'gm', false)().props['data-cmpri-chief-header'], 'expanded');
 });
 
 test('all dashboard roles use approved groups with permission-filtered actions', () => {

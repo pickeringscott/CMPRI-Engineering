@@ -69,11 +69,10 @@ test('create cancellation and completion messages dismiss the matching modal', (
   assert.match(source, /event\.data\.modalToken !== top\.modalToken/);
 });
 
-test('profile sign-out carries the embedded modal token accepted by the host', () => {
+test('profile sign-out delegates to the shared sign-out path for immediate top-level navigation', () => {
   const profile = readFileSync(new URL('../src/app/profile/page.tsx', import.meta.url), 'utf8');
-  assert.match(profile, /const modalToken = new URLSearchParams\(window\.location\.search\)\.get\("modalToken"\) \|\| ""/);
-  assert.match(profile, /type: "cmpri-modal-sign-out", modalToken/);
-  assert.match(source, /if \(event\.data\.type === "cmpri-modal-sign-out"\)/);
+  assert.match(profile, /async function signOut\(\)\s*\{\s*try\s*\{\s*persistProfileRef\.current\(\);\s*await signOutDevice\(true\);/);
+  assert.match(source, /addEventListener\("cmpri-public-sign-in-request", showSignIn\)/);
 });
 
 test('inner embedded forms get first refusal on Escape before the host closes', () => {
@@ -298,7 +297,8 @@ test('temporary user passwords are masked and excluded from normal autocomplete'
 test('Engineering Dashboard screen-launch controls are real buttons that open desktop windows', () => {
   const dashboard = readFileSync(new URL('../src/app/engineering/page.tsx', import.meta.url), 'utf8');
   const launchers = dashboard.slice(dashboard.indexOf('const launchers'), dashboard.indexOf('function launch('));
-  const navigation = dashboard.slice(dashboard.indexOf('<nav aria-label={t("Open dashboard windows")}'), dashboard.indexOf('</nav>'));
+  const titleBar = readFileSync(new URL('../src/components/desktop/DashboardTitleBar.tsx', import.meta.url), 'utf8');
+  const navigation = titleBar.slice(titleBar.indexOf('<nav aria-label={t("Open dashboard windows")}'), titleBar.indexOf('</nav>'));
   const routes = [
     '/engineering/preventive-maintenance',
     '/engineering/purchasing',
@@ -317,7 +317,8 @@ test('Engineering Dashboard screen-launch controls are real buttons that open de
   }
   assert.match(dashboard, /function DashboardLauncherButton[\s\S]*?<button[\s\S]*?data-cmpri-desktop-launch=\{launcher\.key\}/);
   assert.match(dashboard, /availableLaunchers = launchers\.filter/);
-  assert.match(navigation, /<ApprovedDashboardMenus anchored[^>]*groups=\{visibleLauncherGroups\} onLaunch=\{launch\}/);
+  assert.match(dashboard, /menu=\{<ApprovedDashboardMenus anchored[^>]*groups=\{visibleLauncherGroups\} onLaunch=\{launch\}/);
+  assert.match(navigation, /\{menu\}/);
   assert.match(launchers, /hasCapability\(session, "(?:view_dashboard|submit|edit_tickets|manage_assets|manage_rooms|manage_users|review_feedback|view_profiles)"\)/);
   assert.doesNotMatch(navigation, /<a\b|data-cmpri-modal-trigger/);
   assert.match(dashboard, /onClick=\{event => onLaunch\(launcher, Date\.now\(\), event\.currentTarget\)\}/);

@@ -24,25 +24,36 @@ function fixture(signOut = async () => ({ error: null })) {
   const storageModule = evaluate('lib/auth/session-storage.ts', {});
   const persistent = store(), temporary = store(), timers = new Map(), calls = [];
   for (const storage of [persistent, temporary]) {
-    for (const suffix of ['', '-code-verifier', '-user']) storage.setItem(`${storageModule.SESSION_KEY}${suffix}`, 'synthetic');
+    storage.setItem(storageModule.SESSION_KEY, JSON.stringify({ access_token: 'synthetic' }));
+    for (const suffix of ['-code-verifier', '-user']) storage.setItem(`${storageModule.SESSION_KEY}${suffix}`, 'synthetic');
     storage.setItem('unrelated', 'keep');
   }
   persistent.setItem(storageModule.REMEMBER_KEY, 'true');
   temporary.setItem('cmpri:auth:oauth-pending', 'true');
-  let adapter;
-  const auth = { signOut: options => { calls.push(options.scope); return signOut(); }, getSession: async () => ({ data: { session: { access_token: 'synthetic', expires_at: 1 } }, error: null }), refreshSession: async () => ({ data: { session: null }, error: null }) };
+  let adapter, cacheClears = 0;
+  const callbacks = [];
+  const auth = {
+    admin: { signOut: async (token, scope) => { calls.push([token, scope]); return signOut(); } },
+    getSession: async () => ({ data: { session: { access_token: 'synthetic', expires_at: 1 } }, error: null }),
+    refreshSession: async () => ({ data: { session: null }, error: null }),
+    stopAutoRefresh: async () => {},
+    onAuthStateChange(callback) { callbacks.push(callback); return { data: { subscription: { unsubscribe() {} } } }; },
+  };
+  const top = Object.assign(new EventTarget(), { location: { origin: 'https://example.invalid', replace() {} } });
+  const window = Object.assign(new EventTarget(), { localStorage: persistent, sessionStorage: temporary, location: top.location, top });
   const client = evaluate('lib/supabase/client.ts', {
-    window: { localStorage: persistent, sessionStorage: temporary },
+    window, Event, queueMicrotask,
     setTimeout: (callback, delay) => { timers.set(1, { callback, delay }); return 1; },
     clearTimeout: id => timers.delete(id),
     require: name => {
       if (name === '@/lib/auth/session-storage') return storageModule;
       if (name === '@/lib/supabase/config') return { SUPABASE_URL: 'https://example.invalid', SUPABASE_PUBLISHABLE_KEY: 'synthetic' };
+      if (name === '@/lib/data-cache/browser') return { installDeviceDataCache() {}, clearDeviceDataCache: async () => { cacheClears++; } };
       if (name === '@supabase/supabase-js') return { createClient: (_url, _key, options) => { adapter = options.auth.storage; return { auth }; } };
       throw Error(name);
     },
   });
-  return { client, auth, persistent, temporary, timers, calls, adapter: () => adapter, ...storageModule };
+  return { client, auth, persistent, temporary, timers, calls, window, top, callbacks, cacheClears: () => cacheClears, adapter: () => adapter, ...storageModule };
 }
 function assertCleared(f) {
   for (const storage of [f.persistent, f.temporary]) {
@@ -54,7 +65,7 @@ function assertCleared(f) {
 }
 test('successful logout clears both storage modes and requests only local revocation', async () => {
   const f = fixture(); await f.client.signOutDevice(); assertCleared(f);
-  assert.deepEqual(f.calls, ['local']); assert.equal(f.timers.size, 0);
+  assert.deepEqual(f.calls, [['synthetic', 'local']]); assert.equal(f.timers.size, 0);
 });
 test('SDK rejection still completes device logout so callers can navigate', async () => {
   const f = fixture(async () => { throw Error('network unavailable'); });
@@ -85,6 +96,31 @@ test('an in-flight session read cannot return a credential after logout starts',
   finish({ data: { session: { access_token: 'synthetic', expires_at: 9999999999 } }, error: null });
   assert.equal(await read, null);
 });
+test('sign-out reaches the top sign-in route immediately and cannot clear a new same-account OAuth session', async () => {
+  let finish;
+  const f = fixture(() => new Promise(resolve => { finish = resolve; }));
+  const sequence = [];
+  f.window.addEventListener('cmpri-workspace-sign-out', () => sequence.push('iframe cleanup'));
+  f.top.addEventListener('cmpri-workspace-sign-out', () => sequence.push('host cleanup'));
+  f.top.addEventListener('cmpri-public-sign-in-request', event => {
+    assertCleared(f);
+    sequence.push('public sign-in');
+    event.preventDefault();
+  });
+  const completion = f.client.signOutDevice(true);
+  assert.deepEqual(sequence, ['iframe cleanup', 'host cleanup', 'public sign-in']);
+  f.client.setRememberOnDevice(false);
+  f.client.createClient();
+  f.temporary.setItem('cmpri:auth:oauth-pending', 'true');
+  const credential = JSON.stringify({ access_token: 'fresh', user: { id: 'same-account' } });
+  f.adapter().setItem(f.SESSION_KEY, credential);
+  f.callbacks[0]('SIGNED_OUT', null);
+  finish({ error: null });
+  await completion;
+  assert.equal(f.temporary.getItem(f.SESSION_KEY), credential);
+  assert.equal(f.temporary.getItem('cmpri:auth:oauth-pending'), 'true');
+  assert.equal(f.cacheClears(), 1);
+});
 test('parent session read is refused after a separate profile-frame client logs out', async () => {
   const f = fixture(); let finish;
   f.auth.getSession = () => new Promise(resolve => { finish = resolve; });
@@ -107,17 +143,20 @@ test('storage removal failures remain visible instead of claiming a successful l
   assert.equal(f.persistent.getItem(f.SESSION_KEY), null);
 });
 test('profile loading screen offers a working Sign Out without profile data or name', async () => {
-  let signedOut = 0; const navigations = [];
+  const signOutRequests = [];
   const jsx = (type, props) => ({ type, props });
   const profile = evaluate('app/profile/page.tsx', {
-    window: { location: { replace: url => navigations.push(url) } },
+    window: {},
     require: name => {
-      if (name === 'react') return { useEffect() {}, useState: value => [value, () => {}] };
+      if (name === 'react') return { useEffect() {}, useLayoutEffect() {}, useMemo: factory => factory(), useRef: current => ({ current }), useState: value => [value, () => {}] };
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx };
-      if (name === '@/lib/supabase/client') return { signOutDevice: async () => { signedOut++; } };
+      if (name === '@/lib/supabase/client') return { signOutDevice: async navigate => signOutRequests.push(navigate) };
+      if (name === '@/components/UiLanguageProvider') return { useUiLanguage: () => ({ t: value => value, tt: value => value, locale: 'en' }) };
       if (name === '@/lib/account-display') return { roleDisplayName: () => '', accountRoleDisplayName: () => '' };
       if (name === '@/components/use-embedded-modal') return { default: () => false };
-      if (name === '@/lib/server/roles') return { isSubmitOnlyRole: () => false };
+      if (name === '@/lib/server/roles') return { isSubmitOnlyRole: () => false, landingPath: () => null };
+      if (name === '@/lib/profile-preferences') return { resolveProfileTimeFormat: () => '12h' };
+      if (name === '@/lib/ui/time-format') return { formatWallTime: value => value };
       return {};
     },
   }).default;
@@ -133,5 +172,5 @@ test('profile loading screen offers a working Sign Out without profile data or n
   assert.ok(button, 'sign out must be available before profile loads');
   assert.equal(button.props.type, 'button'); assert.ok(!button.props.disabled);
   button.props.onClick(); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(signedOut, 1); assert.deepEqual(navigations, ['/']);
+  assert.deepEqual(signOutRequests, [true]);
 });

@@ -1,3 +1,5 @@
+import { FRONT_DESK_GUIDES_TAB, frontDeskGuideForPath } from "./dashboard/front-desk-guides";
+
 export type HeaderLayout = {
   groups: string[];
   buttons: Record<string, string[]>;
@@ -60,6 +62,8 @@ function actionLayoutKey(action: HeaderAction) {
 }
 
 export function allowsAnchoredHeaderPlacement(restriction: AnchoredMenuRestriction, key: string, label: string) {
+  if (frontDeskGuideForPath(key)) return label === FRONT_DESK_GUIDES_TAB;
+  if (label === FRONT_DESK_GUIDES_TAB) return false;
   if (!restriction) return true;
   if (key === "/previews/cmpri-weather-preview.html") return label === "Safety & Logs";
   if (key === "/profile") return restriction === "housekeeping" && label === "Account";

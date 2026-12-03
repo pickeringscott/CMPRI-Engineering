@@ -1,8 +1,7 @@
 "use client";
 
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { isRecognizedChiefEngineer, profileIsChiefEngineer, roleKey } from "@/lib/server/roles";
-import { SeasonalAnimationControls } from "@/components/desktop/seasonal-animation-controls";
 import GuideFlowchart, { type GuidePhase } from "./GuideFlowchart";
 import GuideWalkthrough, { type GuideAction } from "./GuideWalkthrough";
 import GuidePracticeWorkOrder from "./GuidePracticeWorkOrder";
@@ -59,38 +58,8 @@ function loadGuideData() {
   return guideData;
 }
 
-function keepLauncherClearOfScore(launcher: HTMLButtonElement) {
-  const stadium = document.querySelector<HTMLIFrameElement>(".cmpri-football-artwork iframe");
-  if (!stadium) return;
-
-  const placeLauncher = () => {
-    launcher.style.removeProperty("--guide-score-clearance");
-    const frame = stadium.getBoundingClientRect();
-    const score = stadium.contentDocument?.getElementById("cmpriScorebug")?.getBoundingClientRect();
-    if (!frame.height || !score?.width) return;
-
-    const button = launcher.getBoundingClientRect();
-    const scoreTop = frame.top + score.top;
-    if (button.right > frame.left + score.left && button.left < frame.left + score.right &&
-        button.bottom > scoreTop && button.top < frame.top + score.bottom) {
-      launcher.style.setProperty("--guide-score-clearance", `${button.bottom - scoreTop + 8}px`);
-    }
-  };
-
-  const resize = new ResizeObserver(placeLauncher);
-  resize.observe(stadium);
-  resize.observe(launcher);
-  stadium.addEventListener("load", placeLauncher);
-  placeLauncher();
-  return () => {
-    resize.disconnect();
-    stadium.removeEventListener("load", placeLauncher);
-  };
-}
-
 export default function BeginnerGuide({ user }: { user: GuideUser }) {
   const canUseAsk = isRecognizedChiefEngineer(user);
-  const setAnimationControlHost = useContext(SeasonalAnimationControls);
   const role = user.displayRole === "Chief Engineer" || profileIsChiefEngineer({ role: user.role })
     ? "chief_engineer"
     : roleKey(user.role);
@@ -105,11 +74,6 @@ export default function BeginnerGuide({ user }: { user: GuideUser }) {
   const rail = useRef<HTMLDivElement>(null);
   const animation = useRef<Animation | null>(null);
   const titleId = useId();
-
-  useLayoutEffect(() => {
-    const launcher = trigger.current;
-    if (launcher) return keepLauncherClearOfScore(launcher);
-  }, [role]);
 
   function openGuide() {
     setPosition(WELCOME);
@@ -259,7 +223,7 @@ export default function BeginnerGuide({ user }: { user: GuideUser }) {
   </div>;
 
   return <>
-    <div ref={setAnimationControlHost} className="cmpri-guide-launchers">
+    <div className="cmpri-guide-launchers">
       <button ref={trigger} type="button" className="cmpri-guide-launcher"
         onClick={openGuide} aria-haspopup="dialog" aria-expanded={open}>
         Beginner’s Guide
