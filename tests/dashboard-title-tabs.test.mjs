@@ -15,7 +15,7 @@ function fixture({ width = 996, positions = saved, ask = true, insetNoise = 0, c
   const dom = new JSDOM('<!doctype html><html><body><header class="cmpri-dashboard-titlebar"><div class="cmpri-header-shelf"></div><nav class="cmpri-dashboard-menu-rail"><div class="cmpri-header-v23 anchored-menu"></div></nav></header></body></html>', { url: "https://cmpri.invalid/engineering" });
   const { window } = dom, { document } = window;
   const root = document.querySelector('.anchored-menu'), rail = document.querySelector('nav');
-  const saves = [], resizeObservers = [], timers = new Map(), frames = new Map(), captures = new WeakMap(), queries = [];
+  const saves = [], launches = [], resizeObservers = [], timers = new Map(), frames = new Map(), captures = new WeakMap(), queries = [];
   let counter = 0, now = 100, scroll = 0, observerPasses = 0, boxReads = 0, hitTarget = null;
   document.elementFromPoint = () => hitTarget;
   const intrinsicWidths = {}, titleScales = {};
@@ -111,7 +111,7 @@ function fixture({ width = 996, positions = saved, ask = true, insetNoise = 0, c
   const { mountAnchoredMenus } = loadTs('src/lib/ui/anchored-dashboard-menus.js', dependency, globals);
   const { mountAskDashboardLauncher } = loadTs('src/lib/ui/ask-dashboard-launcher.js', dependency, globals);
   const groups = names.map(label => ({ label, items: [1, 2, 3].map(index => ({ key: label + index, label: 'Action ' + index })) }));
-  const unmount = mountAnchoredMenus(root, groups, () => {}, { groups: names, buttons: {}, widths: {}, tabWidths, collapsed, positions: { ...positions }, active: null }, layout => saves.push(plain(layout)), { canDrop });
+  const unmount = mountAnchoredMenus(root, groups, action => launches.push(action.key), { groups: names, buttons: {}, widths: {}, tabWidths, collapsed, positions: { ...positions }, active: null }, layout => saves.push(plain(layout)), { canDrop });
   window.localStorage.setItem('cmpri:ask-tab-offset:fixture', '664');
   let launcher = ask ? mountAskDashboardLauncher(root, 'fixture', value => value) : undefined;
   const field = name => [...root.querySelectorAll('fieldset.group')].find(node => node.dataset.layoutLabel === name);
@@ -146,7 +146,7 @@ function fixture({ width = 996, positions = saved, ask = true, insetNoise = 0, c
   };
   const key = (node, value, altKey = false) => node.dispatchEvent(new window.KeyboardEvent('keydown', { key: value, altKey, bubbles: true, cancelable: true }));
   const flush = async () => { await new Promise(resolve => setImmediate(resolve)); assert.ok(observerPasses < 250, 'layout observers must settle'); disjoint(); };
-  return { window, document, root, row, rail, saves, field, state, boxes, disjoint, event, key, flush,
+  return { window, document, root, row, rail, saves, launches, field, state, boxes, disjoint, event, key, flush,
     pointAt(node) { hitTarget = node; },
     open(name) { field(name).querySelector('legend').click(); disjoint(); },
     hold() { now += 400; for (const [id, callback] of [...timers]) { timers.delete(id); callback(); } },
@@ -171,7 +171,7 @@ test('interval placement preserves free gaps, handles saved ordering and cannot 
   assert.deepEqual([...titleTabs.resolveTitleTabIntervals(tabs)], [...placed]);
 });
 
-test('reported restored layout separates native title hitboxes while expanded panels may overlap', async () => {
+test('restored title and expanded row hitboxes stay separate, and both rows are immediately actionable', async () => {
   const h = fixture();
   try {
     h.disjoint();
@@ -182,11 +182,40 @@ test('reported restored layout separates native title hitboxes while expanded pa
     assert.equal(h.saves.length, 0, 'display repair must not save account data');
     h.open('Assets & Inventory'); h.open('Safety & Logs');
     const a = h.field('Assets & Inventory').getBoundingClientRect(), b = h.field('Safety & Logs').getBoundingClientRect();
-    assert.ok(Math.min(a.right, b.right) > Math.max(a.left, b.left), 'expanded content rows are still allowed to overlap');
+    assert.ok(Math.min(a.right, b.right) < Math.max(a.left, b.left), 'expanded content rows must stay separate');
+    const firstAction = h.field('Assets & Inventory').querySelector('.action');
+    assert.equal(firstAction.title, '');
+    assert.equal(h.field('Assets & Inventory').querySelector('legend').title, '');
+    firstAction.click();
+    assert.deepEqual(h.launches, ['Assets & Inventory1']);
     await h.flush();
     const state = h.state(), savedCount = h.saves.length;
     for (let i = 0; i < 5; i++) { h.observe(); await h.flush(); assert.deepEqual(h.state(), state); }
     assert.equal(h.saves.length, savedCount);
+  } finally { h.close(); }
+});
+
+test('refusing a crowded row preserves open state and an oversized first row remains scrollable', () => {
+  const h = fixture({ width: 240, ask: false, tabWidths: { 'Assets & Inventory': 400 } });
+  try {
+    h.open('Assets & Inventory');
+    const assets = h.field('Assets & Inventory');
+    const safety = h.field('Safety & Logs');
+    const notice = h.document.querySelector('.cmpri-menu-capacity-notice[role=status]');
+    assert.equal(assets.querySelector('legend').getAttribute('aria-expanded'), 'true');
+    assert.equal(assets.querySelector('.group-scroll').hidden, false);
+    assert.equal(h.rail.querySelector('.cmpri-menu-rail-scroll').hidden, false);
+    const savesBefore = h.saves.length;
+    h.open('Safety & Logs');
+    assert.equal(safety.querySelector('legend').getAttribute('aria-expanded'), 'false');
+    assert.equal(assets.getAttribute('data-active'), 'true');
+    assert.equal(notice.textContent, 'Close another tab');
+    assert.equal(h.saves.length, savesBefore);
+    h.hold();
+    assert.equal(notice.textContent, '');
+    h.open('Assets & Inventory');
+    h.open('Safety & Logs');
+    assert.equal(safety.querySelector('legend').getAttribute('aria-expanded'), 'true');
   } finally { h.close(); }
 });
 

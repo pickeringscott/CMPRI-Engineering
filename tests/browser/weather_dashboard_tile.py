@@ -32,8 +32,9 @@ async def run(browser, width, height, touch=False):
     dial=page.locator('[data-cmpri-weather-dial]')
     guide=page.get_by_role('button',name='Beginner’s Guide',exact=True)
     dialog=page.locator('dialog[data-cmpri-guide-dialog]')
-    playback=page.locator('#seasonal-weather-playback')
-    await expect(playback).to_be_visible()
+    await expect(page.locator('#seasonal-weather-playback')).to_have_count(0)
+    pencil=page.locator('.cmpri-wx-pencil')
+    await expect(pencil).to_be_visible()
     await expect(dialog).to_have_count(0)
     if width < 701:
         await expect(guide).to_be_hidden()
@@ -52,10 +53,10 @@ async def run(browser, width, height, touch=False):
         await expect(dial).to_have_attribute('aria-label','Open Weather. 46° · Cloudy. Forecast low 38° · Forecast high 59°. Precipitation chance 10% · Wind 13 mph')
         box=await dial.bounding_box()
         assert box=={'x':width-225,'y':height-225-60,'width':225,'height':225},box
-        assert await playback.evaluate('''button=>{
+        assert await pencil.evaluate('''button=>{
           const box=button.getBoundingClientRect();
           return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('button')===button;
-        }'''),'The weather dial must leave desktop Pause accessible'
+        }'''),'The weather dial must leave the Chief Engineer pencil accessible'
         assert box['x']>=0 and box['y']>=0 and box['x']+box['width']<=width and box['y']+box['height']<=height
         if touch: assert not await page.evaluate("matchMedia('(hover: hover)').matches")
         assert await dial.evaluate('(e)=>getComputedStyle(e).backgroundColor')=='rgba(0, 0, 0, 0)'

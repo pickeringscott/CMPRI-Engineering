@@ -8,6 +8,7 @@ import { canReviewEmployment } from "@/lib/employment-access";
 import { canUseWinterPreparedness } from "@/lib/winter-preparedness-access";
 import { canOpenEnseo, canOpenGss, canOpenRoomOperations, canOpenWeather, isChiefMenuRole } from "@/lib/dashboard/menu-access";
 import { dashboardMenuGroups, usesThreeTabDashboard, WEATHER_MENU_PATH } from "@/lib/dashboard/menu-groups";
+import { FRONT_DESK_GUIDES, frontDeskGuideForPath, showsFrontDeskGuidesTab } from "@/lib/dashboard/front-desk-guides";
 import { canReadChiefModules } from "@/lib/dashboard/chief-module-access";
 import {mergeConfirmedWorkOrder,reconcileWorkOrderList,workOrderListSnapshot} from "@/lib/work-order-list-sync";
 import { claimWorkOrder, releaseWorkOrder } from "@/lib/open-work-orders";
@@ -61,6 +62,7 @@ import { useWeatherManualAlertHosts } from "@/components/WeatherManualAlertProvi
 import { armWeatherWarningSound } from "@/lib/weather-warning-sound";
 import DashboardNotificationBell from "@/components/DashboardNotificationBell";
 import TroubleshootingGuideDropdown from "@/components/TroubleshootingGuideDropdown";
+import { useTroubleshootingGuideViewer } from "@/components/useTroubleshootingGuideViewer";
 import WorkOrderListWindow, { isPendingApproval, type DesktopWorkOrder, type DesktopWorkOrderDraft } from "@/components/desktop/WorkOrderListWindow";
 import WorkOrderApprovalsWindow from "@/components/desktop/WorkOrderApprovalsWindow";
 import { canAccessTroubleshootingGuides } from "@/lib/room-ranker-access";
@@ -151,6 +153,7 @@ function writeSoundPreference(enabled: boolean) {
 
 export default function EngineeringDashboardPage() {
   const { t, tt } = useUiLanguage();
+  const { openGuide, guideViewer } = useTroubleshootingGuideViewer();
   const refreshInFlightRef = useRef(false);
   const refreshQueuedRef = useRef(false);
   const [orders, setOrders] = useState<DesktopWorkOrder[]>([]);
@@ -766,6 +769,7 @@ export default function EngineeringDashboardPage() {
   const chiefEngineerMobileLayout = usesChiefEngineerMobileLayout(session.user);
   const isHousekeepingDashboard = roleKey(session.user.role) === "housekeeping";
   const canOpenTroubleshootingGuides = canAccessTroubleshootingGuides(session.user);
+  const showFrontDeskGuidesTab = showsFrontDeskGuidesTab(session.user.role);
   const awaitingApproval = orders.filter(isPendingApproval);
   const displayName = session.user.name?.trim() || t("Name not set");
   const displayRole = accountRoleDisplayName(session.user);
@@ -822,6 +826,7 @@ export default function EngineeringDashboardPage() {
     profileCanUseHoursTracker(session.user) && { key: "/engineering/hours-tracker", label: "Hours Tracker", href: "/engineering/hours-tracker", tone: "border-amber-400/50 bg-slate-900 text-amber-300", accent: "bg-amber-400", preferred: { width: 448, height: 310 } },
     hasCapability(session, "view_profiles") && { key: "/profile", label: "Manage Profile", href: "/profile", tone: "border-slate-600 bg-slate-800 text-slate-100", accent: "bg-slate-300", preferred: { width: 880, height: 720 } },
     hasCapability(session, "view_profiles") && !chatgptConnected && { key: "/profile", label: "Connect ChatGPT", href: "/profile", tone: "border-sky-500/50 bg-sky-950/30 text-sky-100", accent: "bg-slate-300", preferred: { width: 880, height: 720 } },
+    ...(showFrontDeskGuidesTab ? FRONT_DESK_GUIDES.map(({ key, label }) => ({ key, label, tone: "border-slate-600 bg-slate-800 text-slate-100", accent: "bg-slate-300" })) : []),
     { key: "sign-out", label: "Sign Out", action: "sign-out", tone: "border-red-400/50 bg-red-950/30 text-red-100", accent: "bg-red-400" },
   ];
   const availableLaunchers = launchers.filter((item): item is Launcher => Boolean(item));
@@ -866,6 +871,11 @@ export default function EngineeringDashboardPage() {
   }
 
   function launch(launcher: Launcher, clickedAt: number, opener?: HTMLElement) {
+    const guide = frontDeskGuideForPath(launcher.key);
+    if (guide && showFrontDeskGuidesTab) {
+      openGuide(guide, opener);
+      return;
+    }
     if (launcher.key === "pool-status") openPoolStatus(opener);
     else if (launcher.action === "work-order-list") launchWindow(WORK_ORDER_LIST_KEY, clickedAt, () => openWorkOrderList(captureWindowLauncher(opener)), opener);
     else if (launcher.action === "sign-out") void signOut();
@@ -960,6 +970,7 @@ export default function EngineeringDashboardPage() {
       >
         {frontDeskLayout && <div role="status" aria-live="polite" className="cmpri-desktop-pool-notice fixed bottom-4 right-4 z-50 max-w-[min(24rem,calc(100vw-2rem))]"><PoolStatus noticeOnly onOpen={event => openPoolStatus(event.currentTarget)}/></div>}
       </DashboardTitleBar>
+      {showFrontDeskGuidesTab && guideViewer}
 
       <div className="flex shrink-0 flex-col items-start gap-0.5 px-0.5 empty:hidden">
         {canOpenTroubleshootingGuides && (chiefEngineerMobileLayout ? <div className="hidden lg:contents"><TroubleshootingGuideDropdown /></div> : <TroubleshootingGuideDropdown />)}

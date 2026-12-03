@@ -133,6 +133,12 @@ async def inspect_role(browser, role, width):
         tabs = ["Rooms & Reports", "Safety & Logs", "Account"]
     else:
         tabs = [tab for tab in ROLE_TABS if tab != "Admin" or role not in {"manager", "technician"}]
+    guides_tab = "Front Desk Troubleshooting Guides"
+    if role in {"front_desk", "front_desk_manager", "assistant_manager", "technician"}:
+        tabs.append(guides_tab)
+        assert await actions(page, guides_tab) == [
+            "Enseo TV Troubleshooting Guide", "Dormakaba LED Visual Guide", "Guest Room Troubleshooting Guide",
+        ]
     native_tabs = page.locator(".cmpri-header-v23 fieldset.group:not([data-ask-launcher-tab]) > legend")
     assert await native_tabs.all_text_contents() == tabs, role
     assert await native_tabs.and_(page.locator("[aria-expanded=true]")).count() == 0
@@ -171,7 +177,7 @@ async def inspect_role(browser, role, width):
             assert abs(button["x"] + button["width"] / 2 - buttons["x"] - buttons["width"] / 2) < 1
         assert await title.bounding_box() == before
         await expect(safety).to_have_attribute("aria-expanded", "true")
-        await expect(group(page, "Safety & Logs").locator(".buttons")).to_have_css("filter", "blur(1.75px)")
+        await expect(group(page, "Safety & Logs").locator(".buttons")).to_have_css("filter", "none")
     assert not errors, errors
     await context.close()
     print(f"{role} {width}px verified", flush=True)
@@ -311,7 +317,7 @@ async def check_drag_and_save(browser, width):
     print(f"cross-tab drag, rail endpoints and reload at {width}px verified", flush=True)
 
 
-async def check_wake_and_scroll(browser, width):
+async def check_open_rows_and_scroll(browser, width):
     touch = width < 640
     context = await browser.new_context(viewport={"width": width, "height": 850}, has_touch=touch,
                                         is_mobile=touch, service_workers="block")
@@ -325,13 +331,22 @@ async def check_wake_and_scroll(browser, width):
     await (daily_tab.tap() if touch else daily_tab.click())
     await expect(daily_tab).to_have_attribute("aria-expanded", "true")
     await (rooms_tab.tap() if touch else rooms_tab.click())
-    await expect(rooms).to_have_attribute("data-active", "true")
-    await expect(daily.locator(".buttons")).to_have_css("filter", "blur(1.75px)")
+    await expect(daily.locator(".buttons")).to_have_css("filter", "none")
+    if touch:
+        await expect(rooms_tab).to_have_attribute("aria-expanded", "false")
+        await expect(page.locator('.cmpri-menu-capacity-notice')).to_have_text("Close another tab")
+    else:
+        await expect(rooms).to_have_attribute("data-active", "true")
+        daily_box, rooms_box = await daily.bounding_box(), await rooms.bounding_box()
+        assert (daily_box["x"] + daily_box["width"] <= rooms_box["x"]
+                or rooms_box["x"] + rooms_box["width"] <= daily_box["x"]), (daily_box, rooms_box)
     work = daily.get_by_role("button", name="Work Order List", exact=True)
     await (work.tap() if touch else work.click())
     await expect(daily).to_have_attribute("data-active", "true")
-    assert await page.locator('[data-cmpri-desktop-window="work-order-list"]').count() == 0
-    assert int(await daily.evaluate("node => node.style.zIndex")) > int(await rooms.evaluate("node => node.style.zIndex"))
+    work_window = page.locator('[data-cmpri-desktop-window="work-order-list"]')
+    await expect(work_window).to_be_visible()
+    await work_window.locator('[data-cmpri-window-close]').click()
+    await expect(work_window).to_have_count(0)
 
     desktop = page.locator(".cmpri-desktop").last
     desktop_bounds = await desktop.bounding_box()
@@ -340,18 +355,16 @@ async def check_wake_and_scroll(browser, width):
     await (desktop.tap(position=blank) if touch else desktop.click(position=blank))
     await expect(daily).to_have_attribute("data-active", "true")
     await expect(daily.locator(".buttons")).to_have_css("filter", "none")
-    await expect(rooms.locator(".buttons")).to_have_css("filter", "blur(1.75px)")
 
-    # An open inactive tab selects its row; only the selected tab closes it.
-    await (rooms_tab.tap() if touch else rooms_tab.click())
-    await expect(rooms_tab).to_have_attribute("aria-expanded", "true")
-    await expect(rooms).to_have_attribute("data-active", "true")
-    await expect(daily_tab).to_have_attribute("aria-expanded", "true")
-    await expect(rooms.locator(".buttons")).to_have_css("filter", "none")
-    assert int(await rooms.evaluate("node => node.style.zIndex")) > int(await daily.evaluate("node => node.style.zIndex"))
-    await (rooms_tab.tap() if touch else rooms_tab.click())
-    await expect(rooms_tab).to_have_attribute("aria-expanded", "false")
-    await expect(daily).to_have_attribute("data-active", "true")
+    if touch:
+        await daily_tab.tap()
+        await expect(daily_tab).to_have_attribute("aria-expanded", "false")
+    else:
+        await expect(rooms.locator(".buttons")).to_have_css("filter", "none")
+        # Closing an inactive expanded tab requires one click.
+        await rooms_tab.click()
+        await expect(rooms_tab).to_have_attribute("aria-expanded", "false")
+        await expect(daily).to_have_attribute("data-active", "true")
     await (rooms_tab.tap() if touch else rooms_tab.click())
     await expect(rooms_tab).to_have_attribute("aria-expanded", "true")
     row = rooms.locator(".buttons")
@@ -359,12 +372,7 @@ async def check_wake_and_scroll(browser, width):
         edge = rooms.locator(".resize-edge")
         bounds = await edge.bounding_box()
         x, y = bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
-        # Ask floats above the expanded button row. Move it aside when its
-        # pill is directly covering the existing row-resize handle.
-        if await page.evaluate("([x,y]) => Boolean(document.elementFromPoint(x,y)?.closest('#desktop-ask-search'))", [x, y]):
-            ask = await page.locator("#desktop-ask-tab").bounding_box()
-            center = (ask["x"] + ask["width"] / 2, ask["y"] + ask["height"] / 2)
-            await drag_between(page, context, False, center, (width - 5, center[1]))
+        assert not await page.evaluate("([x,y]) => Boolean(document.elementFromPoint(x,y)?.closest('#desktop-ask-search'))", [x, y])
         await drag_between(page, context, False, (x, y), (x - 350, y))
     scrollbar = rooms.get_by_role("slider", name="Scroll Rooms & Reports buttons")
     await expect(scrollbar).to_be_visible()
@@ -395,7 +403,7 @@ async def check_wake_and_scroll(browser, width):
     }""")
     assert reachability["reachable"], reachability
     await context.close()
-    print(f"blurred row wake and last button reachable at {width}px verified", flush=True)
+    print(f"distinct open rows and last button reachable at {width}px verified", flush=True)
 
 
 async def check_resize_and_retry(browser):
@@ -569,7 +577,7 @@ async def main():
         await inspect_role(browser, "technician", 320)
         for width in (1440, 390):
             await check_drag_and_save(browser, width)
-            await check_wake_and_scroll(browser, width)
+            await check_open_rows_and_scroll(browser, width)
         await check_resize_and_retry(browser)
         await check_housekeeping_profile(browser)
         await check_mobile_window_clearance(browser)

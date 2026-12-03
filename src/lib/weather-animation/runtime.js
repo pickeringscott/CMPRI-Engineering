@@ -52,7 +52,7 @@ export function mountDesktopWeather(root, {
   const publicEstimate = element('cmpri-public-weather-estimate');
   scene.removeAttribute('data-weather-ready');
   scene.removeAttribute('data-lights-ready');
-  scene.classList.remove('stopped','weather-paused');
+  scene.classList.remove('stopped');
   scene.classList.add('all-on');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const astronomy = new AstronomicalSky();
@@ -93,7 +93,6 @@ export function mountDesktopWeather(root, {
   let frame = null;
   let active = true;
   let disposed = false;
-  let playing = true;
   let weatherOnlyPaused = false;
   let elapsed = 0;
   let initialFrame = true;
@@ -393,7 +392,7 @@ export function mountDesktopWeather(root, {
 
   let paintedQuality = -1;
   function canPresent() {
-    return active && !disposed && playing && photoDecoded && !document.hidden;
+    return active && !disposed && photoDecoded && !document.hidden;
   }
 
   function canDraw() {
@@ -562,25 +561,6 @@ export function mountDesktopWeather(root, {
     fastFrames = 0;
   }
 
-  function updatePlaybackButton() {
-    const playback = desktop?.playback;
-    if (!playback) return;
-    const label = playing ? 'Pause weather' : 'Play weather';
-    playback.classList.toggle('is-paused',!playing);
-    playback.setAttribute('aria-label',label);
-    playback.title = label;
-  }
-
-  function setPlaying(next) {
-    if (playing === next) return;
-    advanceTracks();
-    playing = next;
-    scene.classList.toggle('weather-paused',!playing);
-    updatePlaybackButton();
-    if (!playing) persistLiveCover();
-    updateDrawing();
-  }
-
   /** @param {HTMLElement} desktopRoot @param {DesktopOptions} options */
   function attachDesktop(desktopRoot, {canEdit = false, createControls,
     publishWeather, removeWeather, getWidgetCanvas}) {
@@ -589,14 +569,11 @@ export function mountDesktopWeather(root, {
     const find = id => desktopRoot.querySelector('#'+id);
     const attachment = {
       canEdit, publishWeather, removeWeather, getWidgetCanvas,
-      playback:find('seasonal-weather-playback'),
       status:find('seasonal-status'), estimated:find('seasonal-estimated'),
     };
     desktop = attachment;
-    const attachmentListeners = new AbortController();
     const detach = () => {
       if (desktop !== attachment) return;
-      attachmentListeners.abort();
       if (attachment.estimated) attachment.estimated.hidden = true;
       desktop = null;
       controls?.destroy();
@@ -604,10 +581,8 @@ export function mountDesktopWeather(root, {
       detachDesktop = null;
       removingTrack = null;
       resetControls();
-      setPlaying(true);
     };
     detachDesktop = detach;
-    attachment.playback?.addEventListener('click',() => setPlaying(!playing),{signal:attachmentListeners.signal});
     const icons = find('seasonal-weather-icons');
     if (canEdit && icons && createControls) {
       controls = createControls({
@@ -619,7 +594,6 @@ export function mountDesktopWeather(root, {
         onRemove:() => desktop === attachment && onRemove(),
       });
     }
-    updatePlaybackButton();
     updateStatus();
     return detach;
   }
@@ -669,7 +643,7 @@ export function mountDesktopWeather(root, {
   }, {signal:listeners.signal});
   motion.addEventListener('change',wakeWeather,{signal:listeners.signal});
 
-  if (root.querySelector('#seasonal-weather-icons, #seasonal-weather-playback') || initialDesktopOptions.getWidgetCanvas) {
+  if (root.querySelector('#seasonal-weather-icons') || initialDesktopOptions.getWidgetCanvas) {
     attachDesktop(root,initialDesktopOptions);
   }
 

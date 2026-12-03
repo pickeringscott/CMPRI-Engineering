@@ -11,25 +11,30 @@ export function titleTabOutline(width) {
 }
 
 /**
- * Resolve title hitboxes only. Preferred positions are immutable; a crowded
- * rail gains horizontal overflow instead of allowing captions to intersect.
+ * Resolve title hitboxes and the separate band of expanded button rows.
+ * Preferred positions are immutable, including on a scrolling rail.
  * @template T
- * @param {{item:T,left:number,width:number,minimum?:number,anchor?:boolean}[]} tabs
+ * @param {{item:T,left:number,width:number,minimum?:number,anchor?:boolean,row?:{left:number,width:number}}[]} tabs
  * @param {number} [gap]
  */
 export function resolveTitleTabIntervals(tabs, gap = GAP) {
   const occupied = [], resolved = new Map();
   const ordered = tabs.map((tab, index) => ({ ...tab, index }))
-    .sort((a, b) => Number(Boolean(b.anchor)) - Number(Boolean(a.anchor)) || a.left - b.left || a.index - b.index);
+    .sort((a, b) => Number(Boolean(b.anchor)) - Number(Boolean(a.anchor))
+      || Number(Boolean(b.row)) - Number(Boolean(a.row)) || a.left - b.left || a.index - b.index);
   for (const tab of ordered) {
     const minimum = Math.max(0, tab.minimum || 0);
     const desired = Math.max(minimum, tab.left);
-    const free = left => left >= minimum && occupied.every(other =>
-      left + tab.width + gap <= other.left || left >= other.left + other.width + gap);
-    const candidates = [ceil(desired), ceil(minimum), ...occupied.flatMap(other => [
-      floor(other.left - tab.width - gap), ceil(other.left + other.width + gap),
-    ])].filter(free).sort((a, b) => Math.abs(a - desired) - Math.abs(b - desired) || a - b);
-    const left = candidates[0] ?? ceil(Math.max(minimum, ...occupied.map(other => other.left + other.width + gap)));
+    const limits = occupied.flatMap(other => {
+      const title = [other.left - tab.width - gap, other.left + other.width + gap];
+      if (!tab.row || !other.row) return [title];
+      const rowLeft = other.left + other.row.left - tab.row.left;
+      return [title, [rowLeft - tab.row.width - gap, rowLeft + other.row.width + gap]];
+    });
+    const free = left => left >= minimum && limits.every(([before, after]) => left <= before || left >= after);
+    const candidates = [ceil(desired), ceil(minimum), ...limits.flatMap(([before, after]) => [floor(before), ceil(after)])]
+      .filter(free).sort((a, b) => Math.abs(a - desired) - Math.abs(b - desired) || a - b);
+    const left = candidates[0];
     const placed = { ...tab, left };
     occupied.push(placed);
     resolved.set(tab.item, left);
@@ -63,7 +68,10 @@ function measureTitleTabs(bar) {
     }
     left = round(left);
     right = round(right);
-    return [{ item: field, left: (field.positionX || 0) + left, inset: left, minimum: Math.max(0, left), width: right - left, anchor: ask }];
+    const rowWidth = field.classList.contains('collapsed') ? 0 : Number.parseFloat(field.style.width);
+    const content = ask ? field.askRow : rowWidth > 0 ? { left: 0, width: rowWidth + 1 } : undefined;
+    const row = content ? { left: content.left - left, width: content.width } : undefined;
+    return [{ item: field, left: (field.positionX || 0) + left, inset: left, minimum: Math.max(0, left), width: right - left, anchor: ask, row }];
   });
 }
 
@@ -91,7 +99,8 @@ export function placeDashboardTitleTabs(root, bar) {
       tab.item.style.left = cssLeft;
       changed = true;
     }
-    extent = Math.max(extent, Math.ceil(renderedLeft + tab.inset + tab.width + TAIL));
+    const right = Math.max(tab.inset + tab.width, tab.row ? tab.inset + tab.row.left + tab.row.width : 0);
+    extent = Math.max(extent, Math.ceil(renderedLeft + right + TAIL));
   }
   const minWidth = extent + 'px';
   if (bar.style.minWidth !== minWidth) {

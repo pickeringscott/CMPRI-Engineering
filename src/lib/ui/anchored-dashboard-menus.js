@@ -15,8 +15,8 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   let translate = initialTranslate || identity, tooltip = initialTooltip || translate;
   const presentationLabels = [];
   const PRESS_MS = 320, SLIDE_MS = 240, MOUSE_DRAG_PX = 12, TOUCH_DRAG_PX = 8;
-  const TAB_INSET = 15, TAB_GAP = 5, TAB_HEIGHT = 14;
-  let observer, suppressedClick, cancelGesture, active = null, zIndex = 1, suppressRailClickUntil = 0;
+  const TAB_INSET = 15, TAB_GAP = 5, TAB_HEIGHT = 14, ROW_GAP = 4;
+  let observer, suppressedClick, cancelGesture, active = null, zIndex = 1, openOrder = 0, suppressRailClickUntil = 0;
   const ghosts = new Set(), cleanups = [], itemWidths = new WeakMap();
   root.replaceChildren();
   const preview = document.createElement('div');
@@ -37,6 +37,21 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   railScroll.hidden = true;
   railScroll.oninput = () => { root.scrollLeft = railScroll.valueAsNumber; };
   root.after(railScroll);
+  const capacityNotice = document.createElement('div');
+  capacityNotice.className = 'cmpri-menu-capacity-notice';
+  capacityNotice.setAttribute('role', 'status');
+  capacityNotice.setAttribute('aria-atomic', 'true');
+  railScroll.after(capacityNotice);
+  let noticeTimer;
+  const showCapacityNotice = () => {
+    window.clearTimeout(noticeTimer);
+    capacityNotice.textContent = '';
+    // Restart the same fade when another opening is refused mid-animation.
+    void capacityNotice.offsetWidth;
+    capacityNotice.textContent = translate('Close another tab');
+    noticeTimer = window.setTimeout(() => { capacityNotice.textContent = ''; }, 1900);
+  };
+  cleanups.push(() => { window.clearTimeout(noticeTimer); capacityNotice.remove(); });
   const label = group => group.dataset.layoutLabel || group.querySelector('legend').textContent;
   const fields = () => Array.from(bar.children).filter(field => !field.hasAttribute('data-ask-launcher-tab'));
   const isOpen = field => !field.classList.contains('collapsed');
@@ -182,8 +197,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       markDrop(next);
       if (!moved || !valid)
         return;
-      if (active !== next.field || !isOpen(next.field)) {
-        openField(next.field);
+      if ((active !== next.field || !isOpen(next.field)) && openField(next.field, false)) {
         next.field.querySelector('legend').focus({ preventScroll: true });
       }
       const previousField = item.closest('fieldset');
@@ -339,9 +353,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
         place();
       }
       if (droppedOn) {
-        changed ||= initialActive !== droppedOn || !initialOpen.has(droppedOn);
-        openField(droppedOn);
-        stageHeight();
+        if (openField(droppedOn)) changed ||= initialActive !== droppedOn || !initialOpen.has(droppedOn);
         droppedOn.querySelector('legend').focus({ preventScroll: true });
       }
       if (changed)
@@ -373,35 +385,36 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     field.minimumWidth = Math.max(field.tabWidth + 26, Math.ceil(Math.max(0, ...widths)) + 6);
     field.fittedWidth = Math.max(field.minimumWidth, Math.ceil(widths.reduce((sum, w) => sum + w, 0) + Math.max(0, widths.length - 1) * (parseFloat(getComputedStyle(buttons).columnGap) || 0) + 14));
   }
+  const viewportWidth = () => Math.max(1, root.clientWidth - 3);
+  const widthLimit = field => Math.min(field.fittedWidth, viewportWidth());
+  const minimumRowWidth = field => Math.min(field.minimumWidth, widthLimit(field));
+  const requiredWidth = open => open.reduce((sum, field) => sum + minimumRowWidth(field), 0) + Math.max(0, open.length - 1) * ROW_GAP;
+  const intrinsicTabWidth = title => Math.max(title.offsetWidth, Math.ceil(Number.parseFloat(getComputedStyle(title).width) || 0));
   function fitTab(field) {
     const title = field.querySelector('legend');
     const max = Math.max(field.minimumTabWidth, root.clientWidth - TAB_INSET - 12);
     const requested = field.requestedTabWidth;
     title.style.width = requested === undefined ? 'max-content' : `${Math.min(max, Math.max(field.minimumTabWidth, requested))}px`;
-    const width = title.offsetWidth;
+    const width = intrinsicTabWidth(title);
     if (width !== field.tabWidth) {
       field.tabWidth = width;
       refitButtonRow(field);
     }
     field.querySelector('.tab-resize-edge').style.left = `${title.offsetLeft + width - 3}px`;
   }
-  const widthLimit = field => {
-    const left = displayedX(field);
-    const available = root.scrollLeft + root.clientWidth - left - 3;
-    const extent = Math.max(bar.clientWidth - left, field.minimumWidth);
-    return Math.max(1, Math.min(field.fittedWidth, root.clientWidth - 3, extent, Math.max(field.minimumWidth, available)));
-  };
-  const fitWidth = field => {
-    const max = widthLimit(field);
-    const min = Math.min(field.minimumWidth, max);
-    const width = Math.min(max, Math.max(min, field.requestedWidth || field.fittedWidth));
-    field.style.minWidth = min + 'px';
-    field.style.width = width + 'px';
-    field.drawOutline();
-  };
   const renderPositions = () => {
+    const open = fields().filter(isOpen).sort((a, b) => a.openOrder - b.openOrder);
+    let leftover = Math.max(0, viewportWidth() - requiredWidth(open));
+    for (const field of open) {
+      const minimum = minimumRowWidth(field);
+      const preferred = Math.min(widthLimit(field), Math.max(minimum, field.requestedWidth || field.fittedWidth));
+      const extra = Math.min(leftover, preferred - minimum);
+      leftover -= extra;
+      field.style.minWidth = `${minimum}px`;
+      field.style.width = `${minimum + extra}px`;
+    }
     placeDashboardTitleTabs(root, bar);
-    fields().forEach(fitWidth);
+    fields().forEach(field => field.drawOutline());
     stageHeight();
   };
   const boundPosition = (field, x) => Math.round(Math.max(0, Math.min(x, titleTabRailWidth(root, bar) - field.tabWidth - 26)));
@@ -425,7 +438,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     edge.tabIndex = 0;
     edge.setAttribute('role', 'separator');
     edge.setAttribute('aria-orientation', 'vertical');
-    const updateLabel = () => { const value = title(); edge.setAttribute('aria-label', value); edge.title = tooltip(value); };
+    const updateLabel = () => edge.setAttribute('aria-label', title());
     presentationLabels.push(updateLabel); updateLabel();
     edge.onkeydown = event => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -468,29 +481,33 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     };
     return edge;
   }
-  function openField(field) {
+  function openField(field, notify = true) {
+    if (!isOpen(field) && requiredWidth([...fields().filter(isOpen), field]) > viewportWidth()) {
+      if (notify) showCapacityNotice();
+      return false;
+    }
+    if (!isOpen(field)) field.openOrder = ++openOrder;
     field.classList.remove('collapsed');
     field.querySelector('legend').setAttribute('aria-expanded', 'true');
     setActive(field);
     place(Boolean(cancelGesture));
-    const left = displayedX(field);
-    if (left < root.scrollLeft)
-      root.scrollLeft = left;
-    else if (left + field.minimumWidth > root.scrollLeft + root.clientWidth - 3)
-      root.scrollLeft = left + field.minimumWidth - root.clientWidth + 3;
-    fitWidth(field);
+    const left = displayedX(field), right = left + Number.parseFloat(field.style.width);
+    if (left < root.scrollLeft) root.scrollLeft = left;
+    else if (right > root.scrollLeft + viewportWidth()) root.scrollLeft = right - viewportWidth();
+    syncRailScroll();
+    return true;
   }
   function activate(field) {
-    if (isOpen(field) && active === field) {
+    if (isOpen(field)) {
       field.classList.add('collapsed');
       field.querySelector('legend').setAttribute('aria-expanded', 'false');
       if (active === field) {
         const remaining = fields().filter(isOpen).sort((a, b) => Number(b.style.zIndex) - Number(a.style.zIndex));
         setActive(remaining[0] || null);
       }
+      place(Boolean(cancelGesture));
     }
-    else openField(field);
-    place(Boolean(cancelGesture));
+    else if (!openField(field)) return;
     emit();
   }
   function startTabDrag(event, field, title) {
@@ -599,10 +616,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       field.dataset.centered = 'true';
     const title = document.createElement('legend');
     title.className = 'group-title';
-    const updateTitle = () => {
-      title.textContent = translate(group.label);
-      title.title = tooltip('Open or close {group}; drag to move (touch: long press)', { group: translate(group.label) });
-    };
+    const updateTitle = () => { title.textContent = translate(group.label); };
     presentationLabels.push(updateTitle); updateTitle();
     title.tabIndex = 0;
     title.setAttribute('role', 'button');
@@ -617,14 +631,23 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       b.dataset.key = action.key;
       b.dataset.layoutKey = action.key + '::' + action.label.replace(/ \(\d+\)$/, '');
       b.dataset.control = action.label;
-      const updateButton = () => { b.textContent = translate(action.label); b.title = action.tooltip ? translate(action.tooltip) : tooltip('Drag to reorder or move to another tab (touch: long press)'); delete b.dataset.staffNotesBaseTitle; };
+      const updateButton = () => {
+        b.textContent = translate(action.label);
+        if (action.tooltip) b.title = tooltip(action.tooltip);
+        else b.removeAttribute('title');
+        delete b.dataset.staffNotesBaseTitle;
+      };
       presentationLabels.push(updateButton); updateButton();
       for (const [key, value] of Object.entries(action.style || {}))
         b.style.setProperty(key, value);
       b.oncontextmenu = e => e.preventDefault();
       b.onpointerdown = e => startButtonDrag(e, b, b.parentElement);
-      b.onclick = e => { if (!shouldSuppress(b, e))
-        onLaunch(action, Date.now(), b); };
+      b.onclick = e => {
+        if (shouldSuppress(b, e)) return;
+        const currentField = b.closest('fieldset');
+        if (active !== currentField) { setActive(currentField); emit(); }
+        onLaunch(action, Date.now(), b);
+      };
       b.onkeydown = e => { if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault();
         const other = e.key === 'ArrowLeft' ? b.previousElementSibling : b.nextElementSibling;
@@ -646,7 +669,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     title.style.maxWidth = 'none';
     title.style.width = 'max-content';
     title.style.boxSizing = 'border-box';
-    field.minimumTabWidth = field.tabWidth = title.offsetWidth;
+    field.minimumTabWidth = field.tabWidth = intrinsicTabWidth(title);
     refitButtonRow(field);
     field.requestedWidth = layout.widths[group.label];
     field.requestedTabWidth = layout.tabWidths?.[group.label];
@@ -670,7 +693,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
         return;
       }
       const w = field.clientWidth + 2, h = field.clientHeight + 16;
-      const { left: l, right: r } = titleTabOutline(title.offsetWidth);
+      const { left: l, right: r } = titleTabOutline(field.tabWidth);
       svg.innerHTML = `<path d="M 6 15 H ${l - 3} Q ${l} 15 ${l} 12 V 6 Q ${l} 1 ${l + 5} 1 H ${r - 5} Q ${r} 1 ${r} 6 V 12 Q ${r} 15 ${r + 3} 15 H ${w - 6} Q ${w - 1} 15 ${w - 1} 20 V ${h - 6} Q ${w - 1} ${h - 1} ${w - 6} ${h - 1} H 6 Q 1 ${h - 1} 1 ${h - 6} V 20 Q 1 15 6 15 Z" fill="none" stroke="#334155aa"/>`;
       scroll.max = Math.max(0, buttons.scrollWidth - buttons.clientWidth);
       scroll.hidden = Number(scroll.max) < 1;
@@ -695,24 +718,6 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
         activate(field);
       }
     };
-    const needsWake = e => !title.contains(e.target) && e.target !== tabEdge && active !== field && isOpen(field);
-    field.addEventListener('pointerdown', e => {
-      if (needsWake(e)) {
-        suppressedClick = undefined;
-        e.stopPropagation();
-      }
-    }, true);
-    field.addEventListener('click', e => {
-      if (!needsWake(e))
-        return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const button = e.target.closest('.action');
-      if (button && shouldSuppress(button, e))
-        return;
-      setActive(field);
-      emit();
-    }, true);
     const tabEdge = resizeHandle('tab-resize-edge', () => translate('Resize {group} tab', { group: translate(group.label) }),
       () => title.offsetWidth,
       width => {
@@ -728,19 +733,20 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       width => {
         const limit = widthLimit(field);
         field.requestedWidth = Math.max(Math.min(field.minimumWidth, limit), Math.min(width, limit));
-        fitWidth(field);
-        stageHeight();
+        renderPositions();
       },
       () => field.requestedWidth,
-      width => { field.requestedWidth = width; fitWidth(field); stageHeight(); },
+      width => { field.requestedWidth = width; renderPositions(); },
     );
     field.append(tabEdge, rowEdge);
     if (layout.collapsed.includes(group.label)) {
       field.classList.add('collapsed');
       title.setAttribute('aria-expanded', 'false');
     }
-    else
+    else {
+      field.openOrder = ++openOrder;
       setActive(field);
+    }
   }
   const preferred = fields().find(field => isOpen(field) && label(field) === layout.active);
   if (preferred || layout.active === null)
@@ -749,7 +755,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     for (const field of fields()) {
       const title = field.querySelector('legend'), previous = title.style.width;
       if (previous !== 'max-content') title.style.width = 'max-content';
-      field.minimumTabWidth = title.offsetWidth;
+      field.minimumTabWidth = intrinsicTabWidth(title);
       if (previous !== 'max-content') title.style.width = previous;
     }
     place(Boolean(cancelGesture));
@@ -763,13 +769,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   const bulletinObserver = bulletinHost ? new MutationObserver(() => { if (!cancelGesture) place(); }) : null;
   bulletinObserver?.observe(bulletinHost, { childList: true });
   place();
-  const adjustToScroll = () => {
-    if (cancelGesture) syncRailScroll();
-    else {
-      fields().forEach(fitWidth);
-      stageHeight();
-    }
-  };
+  const adjustToScroll = () => { if (cancelGesture) syncRailScroll(); else stageHeight(); };
   root.addEventListener('scroll', adjustToScroll, { passive: true });
   root.addEventListener('cmpri-menu-placement', adjustToScroll);
   cleanups.push(() => root.removeEventListener('scroll', adjustToScroll),
@@ -777,7 +777,6 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
   const blur = () => cancelGesture?.();
   window.addEventListener('blur', blur);
   cleanups.push(() => window.removeEventListener('blur', blur));
-  // Keep the selected row clear while focus moves to the desktop or a window.
   const unmount = () => { cancelGesture?.(); observer.disconnect(); bulletinObserver?.disconnect(); cleanups.forEach(fn => fn()); for (const ghost of ghosts)
     ghost.remove(); document.body.classList.remove('drag-active', 'drag-invalid', 'menu-reordering'); root.replaceChildren(); railScroll.remove(); };
   // Language changes preserve the canonical layout, controls and pending drag/save work.
@@ -787,7 +786,7 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     for (const field of fields()) {
       const title = field.querySelector('legend');
       title.style.width = 'max-content';
-      field.minimumTabWidth = title.offsetWidth;
+      field.minimumTabWidth = intrinsicTabWidth(title);
       const empty = field.querySelector('.menu-empty');
       if (empty) empty.textContent = translate('No buttons for this role');
       refitButtonRow(field);

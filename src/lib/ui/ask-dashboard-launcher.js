@@ -220,7 +220,6 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
   mic.setAttribute('aria-haspopup', 'dialog');
   function setPresentation(t) {
     legend.textContent = t('Ask CMPRI');
-    legend.title = t('Ask CMPRI search. Drag to move along the dashboard.');
     form.setAttribute('aria-label', t('Ask CMPRI launcher'));
     input.setAttribute('aria-label', t('Ask CMPRI search'));
     star.setAttribute('aria-label', t('Open Ask CMPRI'));
@@ -252,9 +251,16 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
     }
   }
 
+  function reserveSearchSpace(space) {
+    if (tab.askRow?.left === space?.left && tab.askRow?.width === space?.width) return;
+    tab.askRow = space;
+    if (placeDashboardTitleTabs(root, row).changed) root.dispatchEvent(new Event('cmpri-menu-placement'));
+  }
+
   function placeForm() {
     positionFormHost(activeNativeDialog);
     if (!desktop.matches) {
+      reserveSearchSpace(undefined);
       document.body.style.removeProperty('--ask-launcher-clearance');
       return;
     }
@@ -267,6 +273,7 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
     const offscreen = labelBounds.right <= railBounds.left || labelBounds.left >= railBounds.right;
     form.toggleAttribute('data-tab-offscreen', offscreen);
     if (offscreen) {
+      reserveSearchSpace(undefined);
       document.body.style.removeProperty('--ask-launcher-clearance');
       return;
     }
@@ -280,14 +287,14 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
     const caretOffset = border + parseFloat(formStyle.paddingLeft) + star.offsetWidth + parseFloat(formStyle.columnGap);
     const preferredLeft = textLeft - caretOffset;
     const anchorLeft = Math.max(0, Math.floor(Math.min(preferredLeft, labelBounds.left - railBounds.left - curveSpace)));
-    const rightEdge = document.documentElement.clientWidth - railBounds.left - 2;
+    const rightEdge = Math.min(railBounds.right, document.documentElement.clientWidth) - railBounds.left - 2;
     const rightControl = mic.hidden ? stop.offsetWidth : mic.offsetWidth;
     const restingWidth = Math.min(130, Math.max(110, rightEdge - anchorLeft));
     const capsuleWidth = labelBounds.right - railBounds.left + curveSpace - anchorLeft;
     const textInsets = (parseFloat(formStyle.getPropertyValue('--desktop-ask-text-start')) || 0) + parseFloat(inputStyle.paddingRight);
     const textWidth = display.preferredWidth + caretOffset + rightControl + textInsets + 9;
     const desired = Math.ceil(Math.max(restingWidth, capsuleWidth, textWidth));
-    const width = Math.min(desired, rightEdge + railBounds.left - 2);
+    const width = Math.min(desired, rightEdge);
     const left = Math.min(anchorLeft, rightEdge - width);
     form.style.width = width + 'px';
     const hosted = form.parentElement !== rail;
@@ -296,6 +303,15 @@ export function mountAskDashboardLauncher(root, scope, translate, initial) {
     form.style.setProperty('--desktop-ask-idle-caret-inset', Math.max(0, preferredLeft - left) + 'px');
     form.style.setProperty('--desktop-ask-border', labelStyle.borderLeftColor);
     const pillBounds = form.getBoundingClientRect();
+    const railStyle = getComputedStyle(scroller);
+    const tabBand = Number.parseFloat(railStyle.getPropertyValue('--cmpri-menu-tab-band')) || 14;
+    const tickerDepth = Number.parseFloat(railStyle.getPropertyValue('--cmpri-active-weather-ticker-depth')) || 0;
+    const openField = native.find(({ field }) => !field.classList.contains('collapsed'))?.field;
+    const buttonTop = openField?.getBoundingClientRect().top ?? scroller.getBoundingClientRect().top + tabBand + 1 + tickerDepth;
+    const sharesButtonBand = !hosted && !modalOpen && pillBounds.bottom > buttonTop && pillBounds.top < buttonTop + 39;
+    const fieldLeft = Number.parseFloat(tab.style.left) + row.getBoundingClientRect().left;
+    // Reserve the search pill and its outline in the same rail coordinates as the native rows.
+    reserveSearchSpace(sharesButtonBand ? { left: Math.floor(pillBounds.left - fieldLeft) - 1, width: Math.ceil(pillBounds.width) + 2 } : undefined);
     const radius = pillBounds.height / 2;
     form.style.setProperty('--desktop-ask-pill-radius', radius + 'px');
     if (outlineContext) {

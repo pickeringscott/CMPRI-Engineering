@@ -13,8 +13,7 @@ async def reveal_dashboard_launcher(launcher):
  await launcher.wait_for(state='attached',timeout=60000)
  group=launcher.locator('xpath=ancestor::fieldset[1]')
  title=group.locator('legend')
- needs_wake=await group.evaluate("group=>Boolean(group.closest('.anchored-menu')&&!group.hasAttribute('data-active'))")
- if await title.get_attribute('aria-expanded')!='true' or needs_wake:
+ if await title.get_attribute('aria-expanded')!='true':
   await title.click()
  await launcher.wait_for(state='visible',timeout=60000)
  return launcher

@@ -104,12 +104,12 @@ export function mountRoofLights(scene, stage, signal, onFrame) {
   let decoded;
 
   function updatePlayback() {
-    scene.classList.toggle('stopped',document.hidden);
+    scene.classList.toggle('stopped',!active || document.hidden);
     syncPlayback();
   }
 
   function canPaintLights() {
-    return active && !document.hidden && !scene.classList.contains('weather-paused');
+    return active && !document.hidden;
   }
 
   function canAnimate() {
@@ -239,8 +239,8 @@ export function mountRoofLights(scene, stage, signal, onFrame) {
 
   motionPreference.addEventListener('change',updatePlayback,{signal});
   document.addEventListener('visibilitychange',updatePlayback,{signal});
-  window.addEventListener('pagehide',() => {active=false; stop();},{signal});
-  window.addEventListener('pageshow',() => {active=true; syncPlayback();},{signal});
+  window.addEventListener('pagehide',() => {active=false; updatePlayback();},{signal});
+  window.addEventListener('pageshow',() => {active=true; updatePlayback();},{signal});
 
   function insertSvg(markup) {
     if (signal.aborted) return;
@@ -250,8 +250,6 @@ export function mountRoofLights(scene, stage, signal, onFrame) {
     stage.querySelector('#seasonal-front').before(source);
   }
 
-  const playbackWatch = new MutationObserver(syncPlayback);
-  playbackWatch.observe(scene,{attributes:true,attributeFilter:['class']});
   updatePlayback();
 
   // Independent asset and renderer. Loading it never blocks the weather layers.
@@ -259,7 +257,7 @@ export function mountRoofLights(scene, stage, signal, onFrame) {
     .then(response => response.ok ? response.text() : null)
     .then(markup => {
       if (!markup || signal.aborted) return;
-      // A load that completes while paused must leave the frozen layer alone.
+      // Wait for a visible page before preparing the light artwork.
       pendingMarkup = markup;
       syncPlayback();
     })
@@ -268,7 +266,6 @@ export function mountRoofLights(scene, stage, signal, onFrame) {
   return () => {
     active = false;
     stop();
-    playbackWatch.disconnect();
     scene.removeAttribute('data-lights-ready');
     layer?.remove();
     source?.remove();

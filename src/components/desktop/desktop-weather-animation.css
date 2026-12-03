@@ -42,11 +42,6 @@
 }
 [data-cmpri-desktop-weather] .seasonal-outline-icon:hover, [data-cmpri-desktop-weather] .seasonal-outline-icon:focus-visible { color:rgba(0,0,0,.90); }
 [data-cmpri-desktop-weather] .seasonal-outline-icon:focus-visible { outline:none; }
-#seasonal-weather-playback svg { stroke:currentColor; stroke-width:1.45; stroke-linecap:round; stroke-linejoin:round; }
-#seasonal-weather-playback .weather-icon-play,
-#seasonal-weather-playback.is-paused .weather-icon-pause { display:none; }
-#seasonal-weather-playback.is-paused .weather-icon-play { display:block; }
-
 .cmpri-wx-dialog :focus-visible { outline:1px solid #fcd34d; outline-offset:2px; }
 .cmpri-wx-dialog {
   position:fixed; inset:auto; top:50%; left:50%; transform:translate(-50%,-50%); margin:0;

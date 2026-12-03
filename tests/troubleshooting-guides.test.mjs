@@ -1,8 +1,15 @@
+import "./helpers/resolve-ts.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+
+const { FRONT_DESK_GUIDES, FRONT_DESK_GUIDES_TAB, frontDeskGuideForPath } = await import("../src/lib/dashboard/front-desk-guides.ts");
+const { dashboardMenuGroups } = await import("../src/lib/dashboard/menu-groups.ts");
+const { anchoredHeaderLayoutForGroups } = await import("../src/lib/header-layout.ts");
 
 const component = readFileSync(new URL("../src/components/TroubleshootingGuideDropdown.tsx", import.meta.url), "utf8");
+const viewer = readFileSync(new URL("../src/components/useTroubleshootingGuideViewer.tsx", import.meta.url), "utf8");
 const workOrderForm = readFileSync(new URL("../src/app/work-orders/page.tsx", import.meta.url), "utf8");
 
 test("guide printing hides dashboard content only while a guide portal is open", () => {
@@ -12,13 +19,42 @@ test("guide printing hides dashboard content only while a guide portal is open",
 });
 
 test("Troubleshooting Guide menu has exactly the three requested guide choices", () => {
-  const options = component.match(/const GUIDE_OPTIONS:[\s\S]*?];/)?.[0] || "";
-  const titles = [...options.matchAll(/title: "([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(titles, [
+  assert.deepEqual(Array.from(FRONT_DESK_GUIDES, guide => guide.label), [
     "Enseo TV Troubleshooting Guide",
     "Dormakaba LED Visual Guide",
     "Guest Room Troubleshooting Guide",
   ]);
+});
+
+test("only the four requested desktop roles receive the dedicated guide group", () => {
+  const otherAction = { key: "sign-out", label: "Sign Out" };
+  const actions = [otherAction, ...FRONT_DESK_GUIDES];
+  for (const role of ["Front Desk", "Front Desk Manager", "Assistant General Manager", "Maintenance Technician"]) {
+    const groups = dashboardMenuGroups(role, actions);
+    const guides = groups.find(group => group.label === FRONT_DESK_GUIDES_TAB);
+    assert.equal(guides.label, "Front Desk Troubleshooting Guides");
+    assert.deepEqual(Array.from(guides.items), Array.from(FRONT_DESK_GUIDES));
+    assert.equal(groups.find(group => group.label === "Account").items[0], otherAction);
+    assert.equal(dashboardMenuGroups(role, [otherAction]).some(group => group.label === FRONT_DESK_GUIDES_TAB), false);
+  }
+  for (const role of ["manager", "engineer", "chief_engineer", "housekeeping", "senior_management", "system_admin", "unknown"]) {
+    assert.equal(dashboardMenuGroups(role, actions).some(group => group.label === FRONT_DESK_GUIDES_TAB), false);
+  }
+  assert.equal(frontDeskGuideForPath("/guides/other.pdf"), undefined);
+});
+
+test("saved layouts cannot mix guide buttons with other actions", () => {
+  const note = { key: "/notepad", label: "Notepad" };
+  const groups = dashboardMenuGroups("front_desk", [note, ...FRONT_DESK_GUIDES]);
+  const { groups: restored } = anchoredHeaderLayoutForGroups({
+    positions: { [FRONT_DESK_GUIDES_TAB]: 40 },
+    buttons: {
+      "Safety & Logs": ["/guides/dormakaba.pdf::Dormakaba LED Visual Guide"],
+      [FRONT_DESK_GUIDES_TAB]: ["/notepad::Notepad", "/guides/other.pdf::Unknown guide"],
+    },
+  }, groups, "front_desk");
+  assert.deepEqual(Array.from(restored.find(group => group.label === FRONT_DESK_GUIDES_TAB).items), Array.from(FRONT_DESK_GUIDES));
+  assert.deepEqual(Array.from(restored.find(group => group.label === "Safety & Logs").items), [note]);
 });
 
 test("Dormakaba guide retains all 22 source entry identifiers in the three sections", () => {
@@ -36,7 +72,7 @@ test("Guest Room guide includes English and Spanish and the guides are rendered 
   assert.match(component, /className=\{styles\.eyebrow\} lang="en">English/);
   assert.match(component, /className=\{styles\.eyebrow\}>Español/);
   assert.match(component, /Guía de Resolución de Problemas para Habitaciones de Huéspedes/);
-  assert.match(component, /<GuidePdfViewer key=\{selected.id\} src=\{selected.href\}/);
+  assert.match(viewer, /<GuidePdfViewer key=\{selected.id\} src=\{selected.key\}/);
 });
 
 test("all required timing and numeric details are present in the HTML guide content", () => {
@@ -75,13 +111,15 @@ test("creation guidance keeps its single source link above steps without Copy or
 
 test("native guide dropdown opens exactly the three local PDF exports", () => {
   assert.match(component, /<select[\s\S]*aria-label=\{t\("Front Desk Quick Guides"\)\}/);
-  assert.doesNotMatch(component, /window.open/);
-  assert.match(component, /dialogRef.current.showModal\(\)/);
-  assert.doesNotMatch(component, /Back to guides/); // One dismiss control in the viewer header.
-  assert.match(component, /aria-label=\{t\("Close guide"\)\}/);
+  assert.doesNotMatch(component + viewer, /window.open/);
+  assert.match(viewer, /dialogRef.current.showModal\(\)/);
+  assert.doesNotMatch(viewer, /Back to guides/); // One dismiss control in the viewer header.
+  assert.match(viewer, /aria-label=\{t\("Close guide"\)\}/);
   assert.doesNotMatch(component, /aria-haspopup="menu"/);
-  for (const slug of ["enseo", "dormakaba", "guest-room"]) {
-    assert.ok(component.includes(`/guides/${slug}.pdf`));
-    assert.equal(readFileSync(new URL(`../public/guides/${slug}.pdf`, import.meta.url)).subarray(0,5).toString(), "%PDF-");
+  const manifest = JSON.parse(readFileSync(new URL("../public/guides/manifest.json", import.meta.url), "utf8"));
+  for (const guide of FRONT_DESK_GUIDES) {
+    const pdf = readFileSync(new URL(`../public${guide.key}`, import.meta.url));
+    assert.equal(pdf.subarray(0,5).toString(), "%PDF-");
+    assert.equal(createHash("sha256").update(pdf).digest("hex"), manifest.files.find(({ file }) => guide.key === `/guides/${file}`).sha256);
   }
 });

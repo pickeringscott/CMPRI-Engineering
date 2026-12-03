@@ -42,6 +42,7 @@ export const SHELL_ES: Record<string, string> = {
   "Clear work-order search": "Borrar búsqueda de órdenes de trabajo",
   "Click or tap to collapse; drag to reorder (touch: long press)": "Haz clic o toca para contraer; arrastra para reordenar (pantalla táctil: mantén pulsado)",
   "Close": "Cerrar",
+  "Close another tab": "Cierra otra pestaña",
   "Close room ranker key": "Cerrar leyenda de clasificación de habitaciones",
   "Close {value0}": "Cerrar {value0}",
   "Cloudflare voice": "Voz de Cloudflare",

@@ -41,7 +41,7 @@
 #seasonal-photo, #seasonal-surfaces { filter: brightness(var(--seasonal-light, 1)); }
 
 #seasonal-scene .lamp { animation: cmpri-weather-lamp-fade 3.8s linear var(--phase) infinite; }
-#seasonal-scene:is(.stopped, .weather-paused) .lamp { animation-play-state: paused; }
+#seasonal-scene.stopped .lamp { animation-play-state: paused; }
 #seasonal-scene.all-on .lamp { animation: none; }
 @keyframes cmpri-weather-lamp-fade {
   0%, 100% { opacity: .04; }

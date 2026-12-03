@@ -1,19 +1,11 @@
 "use client";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import GuidePdfViewer from "./GuidePdfViewer";
-import { modalThemeStyle } from "@/lib/ui/header-palette";
+import { FRONT_DESK_GUIDES, type FrontDeskGuide } from "@/lib/dashboard/front-desk-guides";
+import { useTroubleshootingGuideViewer } from "./useTroubleshootingGuideViewer";
 import styles from "./TroubleshootingGuideDropdown.module.css";
 
-type GuideId = "enseo" | "dormakaba" | "guest-room";
-
-const GUIDE_OPTIONS: Array<{ id: GuideId; title: string; href: string }> = [
-  { id: "enseo", title: "Enseo TV Troubleshooting Guide", href: "/guides/enseo.pdf" },
-  { id: "dormakaba", title: "Dormakaba LED Visual Guide", href: "/guides/dormakaba.pdf" },
-  { id: "guest-room", title: "Guest Room Troubleshooting Guide", href: "/guides/guest-room.pdf" },
-];
+type GuideId = FrontDeskGuide["id"];
 
 type LedColor = "G" | "Y" | "R";
 type SignalGroup = {
@@ -649,48 +641,25 @@ export function GuideContent({ guide }: { guide: GuideId }) {
   return <GuestRoomGuide />;
 }
 
-/** PDF exports of the existing guide content, shown inside CMPRI. */
 export default function TroubleshootingGuideDropdown() {
   const { t } = useUiLanguage();
-  const [selected, setSelected] = useState<(typeof GUIDE_OPTIONS)[number] | null>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const selectRef = useRef<HTMLSelectElement>(null);
-  const titleId = useId();
-  useEffect(() => {
-    if (selected && dialogRef.current && !dialogRef.current.open) dialogRef.current.showModal();
-  }, [selected]);
-  function closeViewer() {
-    dialogRef.current?.close();
-    setSelected(null);
-    selectRef.current?.focus();
-  }
+  const { openGuide, guideViewer } = useTroubleshootingGuideViewer();
   return (
     <>
       <select
-        ref={selectRef}
         aria-label={t("Front Desk Quick Guides")}
         defaultValue=""
         onChange={(event) => {
-          const option = GUIDE_OPTIONS.find((guide) => guide.id === event.currentTarget.value);
-          if (option) setSelected(option);
+          const option = FRONT_DESK_GUIDES.find((guide) => guide.id === event.currentTarget.value);
+          if (option) openGuide(option, event.currentTarget);
           event.currentTarget.value = "";
         }}
         className="min-h-9 max-w-full rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs text-slate-100"
       >
         <option value="" disabled>{t("Front Desk Quick Guides")}</option>
-        {GUIDE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{t(option.title)}</option>)}
+        {FRONT_DESK_GUIDES.map((option) => <option key={option.id} value={option.id}>{t(option.label)}</option>)}
       </select>
-      {selected && createPortal(
-        <dialog ref={dialogRef} data-cmpri-modal-theme="true" style={modalThemeStyle("Front Desk Quick Guides")} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); closeViewer(); }} onClose={closeViewer} className="fixed inset-0 m-auto h-[90dvh] w-[94vw] max-w-6xl overflow-hidden rounded-xl border border-slate-600 bg-slate-950 p-0 text-white backdrop:bg-black/70">
-          <div className="flex h-full min-h-0 flex-col">
-            <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-700 p-3">
-              <h2 id={titleId} className="mr-auto text-sm font-bold">{t(selected.title)}</h2>
-              <button type="button" autoFocus onClick={closeViewer} aria-label={t("Close guide")} className="rounded border border-slate-600 px-3 py-2 text-sm">{t("Close")}</button>
-            </header>
-            <GuidePdfViewer key={selected.id} src={selected.href} />
-          </div>
-        </dialog>, document.body,
-      )}
+      {guideViewer}
     </>
   );
 }

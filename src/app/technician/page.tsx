@@ -17,6 +17,7 @@ import { signOutDevice } from "@/lib/supabase/client";
 import { hasCapability, type CmpriClientSession } from "@/lib/auth/client-session";
 import { canOpenEnseo, canOpenGss, canOpenRoomOperations, canOpenWeather } from "@/lib/dashboard/menu-access";
 import { dashboardMenuGroups, WEATHER_MENU_PATH } from "@/lib/dashboard/menu-groups";
+import { FRONT_DESK_GUIDES, frontDeskGuideForPath, showsFrontDeskGuidesTab } from "@/lib/dashboard/front-desk-guides";
 import { canUseWinterPreparedness } from "@/lib/winter-preparedness-access";
 import { armWeatherWarningSound } from "@/lib/weather-warning-sound";
 import { newlyAvailableTechnicianWork } from "@/lib/dashboard/technician-work-notifications";
@@ -29,6 +30,7 @@ import {
 import WorkOrderNotificationBanner from "@/components/WorkOrderNotificationBanner";
 import DashboardNotificationBell from "@/components/DashboardNotificationBell";
 import ApprovedDashboardMenus from "@/components/desktop/ApprovedDashboardMenus";
+import { useTroubleshootingGuideViewer } from "@/components/useTroubleshootingGuideViewer";
 
 const SOUND_PREF_KEY = "cmpri:technician-work-sound:v1";
 const WORK_ORDER_LIST_PATH = "/work-order-list";
@@ -56,6 +58,7 @@ function readSoundPreference() {
 
 export default function TechnicianDashboard() {
   const { t, tt, locale } = useUiLanguage();
+  const { openGuide, guideViewer } = useTroubleshootingGuideViewer();
   const [orders, setOrders] = useState<AssignedWorkOrder[]>([]);
   const [newWorkQueue, setNewWorkQueue] = useState<AssignedWorkOrder[]>([]);
   const [menuSession, setMenuSession] = useState<CmpriClientSession | null>(null);
@@ -245,6 +248,7 @@ export default function TechnicianDashboard() {
   }
 
   const canViewWorkOrders = hasCapability(menuSession, "view_work_orders");
+  const showFrontDeskGuidesTab = !!account && showsFrontDeskGuidesTab(account.role);
   const menuActions = account ? [
     ...(canViewWorkOrders ? [{key:"work-order-list", label:"Work Order List"}] : []),
     {key:"/technician", label:"Technician Dashboard"},
@@ -259,11 +263,17 @@ export default function TechnicianDashboard() {
     ...(canUseWinterPreparedness(account) ? [{key:"/engineering/winter-preparedness", label:"Winter Preparedness 2026"}] : []),
     ...(process.env.NEXT_PUBLIC_CMPRI_WEATHER_PREVIEW === "1" && canOpenWeather(account) ? [{key:WEATHER_MENU_PATH, label:"Weather"}] : []),
     ...(profileCanUseHoursTracker(account) ? [{key:"/engineering/hours-tracker", label:"Hours Tracker"}] : []),
+    ...(showFrontDeskGuidesTab ? FRONT_DESK_GUIDES : []),
     {key:"sign-out", label:"Sign Out"},
   ] : [];
   const weatherAction = menuActions.find(action => action.key === WEATHER_MENU_PATH);
 
   function launchMenuAction(action: { key: string; label: string }, clickedAt: number | undefined, opener?: HTMLElement) {
+    const guide = frontDeskGuideForPath(action.key);
+    if (guide && showFrontDeskGuidesTab) {
+      openGuide(guide, opener);
+      return;
+    }
     if (action.key === "sign-out") {
       void signOut();
       return;
@@ -312,6 +322,7 @@ export default function TechnicianDashboard() {
         </div>}
         menu={<ApprovedDashboardMenus anchored askEnabled={isRecognizedChiefEngineer(account)} userId={account.id} hotelId={menuSession.hotelId} groups={dashboardMenuGroups("technician", menuActions)} onLaunch={launchMenuAction} />}
       />}
+      {showFrontDeskGuidesTab && guideViewer}
       <div ref={setWeatherBulletinHost} data-weather-desktop-bulletin-host className="relative z-20 mx-auto w-full px-1 sm:px-2 lg:w-[66vw]" />
       <div className="relative mx-auto w-full px-1 pb-2 sm:px-2 lg:w-[66vw]">
         <div data-cmpri-technician-window-anchor data-can-view-work-orders={canViewWorkOrders} />

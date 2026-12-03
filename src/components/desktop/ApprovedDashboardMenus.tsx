@@ -55,9 +55,18 @@ export default function ApprovedDashboardMenus<T extends Action>({groups,onLaunc
   const element=root.current;if(!element)return;
   const count=summary?.hotelId===hotelId&&summary?.userId===userId?summary.flagCount:0;
   const apply=()=>{for(const button of element.querySelectorAll<HTMLButtonElement>('[data-key="/notepad"]')){
-   button.dataset.staffNotesBaseTitle??=button.title;
-   if(count){button.dataset.staffNotesUnread=String(count);button.setAttribute('aria-description',t('{count} new Notepad updates',{count}));button.title=button.dataset.staffNotesBaseTitle+' · '+tt('{count} new Notepad updates',{count})}
-   else{delete button.dataset.staffNotesUnread;button.removeAttribute('aria-description');button.title=button.dataset.staffNotesBaseTitle}
+   const baseTitle=button.dataset.staffNotesBaseTitle??=button.title;
+   if(count){
+    const summary=tt('{count} new Notepad updates',{count});
+    button.dataset.staffNotesUnread=String(count);
+    button.setAttribute('aria-description',t('{count} new Notepad updates',{count}));
+    button.title=baseTitle ? `${baseTitle} · ${summary}` : summary;
+   }else{
+    delete button.dataset.staffNotesUnread;
+    button.removeAttribute('aria-description');
+    if(baseTitle)button.title=baseTitle;
+    else button.removeAttribute('title');
+   }
   }};
   apply();const observer=new MutationObserver(apply);observer.observe(element,{childList:true,subtree:true});return()=>observer.disconnect();
  },[summary,userId,hotelId,signature,t,tt]);
