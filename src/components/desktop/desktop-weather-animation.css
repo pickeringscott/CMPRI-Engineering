@@ -10,6 +10,25 @@
 [data-cmpri-desktop-weather-active] {
   --cmpri-weather-widget-size:min(225px,35vw,55dvh);
 }
+@media (width < 701px) {
+  main:has(> [data-cmpri-mobile-portrait]) {
+    isolation: isolate;
+    background: var(--cmpri-weather-placeholder);
+  }
+  main:has(> [data-cmpri-mobile-portrait]) > .cmpri-desktop {
+    background: transparent;
+  }
+  main:has(> [data-cmpri-mobile-portrait]) .cmpri-desktop-empty-label {
+    display: none;
+  }
+  [data-cmpri-mobile-portrait] {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: url("/backgrounds/desktop-weather/santa-and-grinch.webp") center / min(88vw, 26rem, 65svh) auto no-repeat;
+  }
+}
 .seasonal-weather-estimate {
   position:fixed; z-index:2; bottom:max(12px,env(safe-area-inset-bottom));
   left:max(16px,env(safe-area-inset-left)); margin:0; color:#000;

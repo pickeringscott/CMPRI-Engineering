@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
+import { useDesktopWeatherViewport } from "@/lib/ui/use-desktop-weather-viewport";
 import { useTopLevelDesktop } from "@/lib/ui/use-top-level-desktop";
 import { subscribeLiveWeather, subscribePublishedWeather } from "@/lib/weather/live-weather-store";
 import type { mountDesktopWeather } from "@/lib/weather-animation/runtime.js";
@@ -30,7 +31,8 @@ export function useDesktopWeatherRegistration() {
 export default function WeatherSceneHost({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const topLevel = useTopLevelDesktop();
-  const visible = topLevel && sceneRoutes.has(pathname);
+  const desktopViewport = useDesktopWeatherViewport();
+  const visible = topLevel && desktopViewport && sceneRoutes.has(pathname);
   const scene = useRef<HTMLDivElement>(null);
   const instance = useRef<WeatherInstance>(null);
   const registration = useRef<DesktopRegistration>(null);

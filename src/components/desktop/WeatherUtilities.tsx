@@ -2,13 +2,13 @@
 
 import { useEffect, useId, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from "react";
 import { useUiLanguage } from "@/components/UiLanguageProvider";
+import { useDesktopWeatherViewport } from "@/lib/ui/use-desktop-weather-viewport";
 import type { DashboardWeather } from "@/lib/weather/dashboard-weather";
 import { EMPTY_WEATHER_WIDGET_SNAPSHOT, getDashboardWeather, subscribeDashboardWeather, type LiveWeatherConditions } from "@/lib/weather/live-weather-store";
 import WeatherDialScene from "./WeatherDialScene";
 import WeatherWidgetRadar from "./WeatherWidgetRadar";
 import styles from "./weather-utilities.module.css";
 
-const DESKTOP_WEATHER = "(min-width: 701px)";
 const CENTER_X = 51.6, CENTER_Y = 49, RADIUS = 42.5;
 const ARC_START = 210, ARC_SPAN = 300, HIGH_ANGLE = 321, LOW_ANGLE = 498;
 const DIAL_RING = `conic-gradient(from ${ARC_START}deg, #000 ${ARC_SPAN}deg, transparent ${ARC_SPAN}deg)`;
@@ -127,18 +127,8 @@ function WeatherTile({ onOpen }: { onOpen: MouseEventHandler<HTMLButtonElement> 
   return <WeatherWidgetRadar><WeatherDial data={dashboard} conditions={conditions} onOpen={onOpen} /></WeatherWidgetRadar>;
 }
 
-function subscribeToWeatherViewport(change: () => void) {
-  const viewport = window.matchMedia(DESKTOP_WEATHER);
-  viewport.addEventListener("change", change);
-  return () => viewport.removeEventListener("change", change);
-}
-
-function readWeatherViewport() {
-  return window.matchMedia(DESKTOP_WEATHER).matches;
-}
-
 export default function WeatherUtilities({ children, onOpen }: { children: ReactNode; onOpen?: MouseEventHandler<HTMLButtonElement> }) {
-  const showWeather = useSyncExternalStore(subscribeToWeatherViewport, readWeatherViewport, () => false);
+  const showWeather = useDesktopWeatherViewport();
   return <div className={styles.utilities}>
     {onOpen && showWeather ? <WeatherTile onOpen={onOpen} /> : null}
     {children}

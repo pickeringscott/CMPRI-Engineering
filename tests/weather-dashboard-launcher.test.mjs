@@ -134,9 +134,11 @@ test('the weather dial and feed only run at desktop widths without removing the 
     '@/lib/weather/dial-scene-renderer':{mountDialScene:()=>()=>{}},
     './weather-utilities.module.css':styles,
   },{window:dom.window,document:dom.window.document,performance}).default;
+  const viewportHook=loadTs('src/lib/ui/use-desktop-weather-viewport.ts',{react:React},{window:dom.window});
   const Component=loadTs('src/components/desktop/WeatherUtilities.tsx',{
     react:React,'react/jsx-runtime':jsx,'next/script':{default:()=>null},
     '@/components/UiLanguageProvider':{useUiLanguage:()=>({t:value=>value})},
+    '@/lib/ui/use-desktop-weather-viewport':viewportHook,
     '@/lib/weather/live-weather-store':liveWeather,
     './WeatherDialScene':{default:scene},
     './WeatherWidgetRadar':{default:({children})=>children},

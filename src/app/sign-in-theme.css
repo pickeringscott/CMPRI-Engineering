@@ -18,6 +18,9 @@ body:has([data-cmpri-weather-scene]) :is(.cmpri-desktop-root, [data-cmpri-techni
   background: transparent;
   color: #f1f5f9;
 }
+@media (width < 701px) {
+  .cmpri-sign-in { background: var(--cmpri-weather-placeholder); }
+}
 .cmpri-sign-in-card {
   border-color: #334155;
   box-shadow: 0 12px 36px rgb(0 0 0 / .25);

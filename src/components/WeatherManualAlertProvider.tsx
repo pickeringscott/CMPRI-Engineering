@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import WeatherManualAlertPresentation from "@/components/desktop/WeatherManualAlertPresentation";
 import { createClient, getValidSession } from "@/lib/supabase/client";
 import { armWeatherWarningSound, playWeatherWarningSound } from "@/lib/weather-warning-sound";
+import { useDesktopWeatherViewport } from "@/lib/ui/use-desktop-weather-viewport";
 import { parseWeatherManualAlert, type WeatherManualAlert, type WeatherOfficialAdvisory } from "@/lib/weather/manual-alert";
 import styles from "./weather-manual-alert-provider.module.css";
 
@@ -75,6 +76,7 @@ export function useWeatherManualAlertHosts(bulletinHost: HTMLElement | null, wal
 }
 
 function PreviewManualAlerts({ children }: { children: ReactNode }) {
+  const desktop = useDesktopWeatherViewport();
   const [owner, setOwner] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState(EMPTY);
   const [preview, setPreview] = useState<WeatherManualAlert | null>(null);
@@ -274,10 +276,10 @@ function PreviewManualAlerts({ children }: { children: ReactNode }) {
   const active = preview ?? (snapshot.official ? officialBanner(snapshot.official) : snapshot.nwsActive ? null : snapshot.alert);
   return <ManualAlerts.Provider value={context}>
     {active && !hosts.bulletinHost ? <div ref={setFallbackBulletin} className="sticky top-0 z-[200] shrink-0" /> : null}
-    {active?.override && !hosts.wallpaperHost ? <div ref={setFallbackWallpaper} className={styles.wallpaperHost} /> : null}
+    {desktop && active?.override && !hosts.wallpaperHost ? <div ref={setFallbackWallpaper} className={styles.wallpaperHost} /> : null}
     {children}
     <WeatherManualAlertPresentation alert={active} scope={preview ? "preview" : "publish"}
-      bulletinHost={hosts.bulletinHost ?? fallbackBulletin} wallpaperHost={hosts.wallpaperHost ?? fallbackWallpaper} />
+      bulletinHost={hosts.bulletinHost ?? fallbackBulletin} wallpaperHost={desktop ? hosts.wallpaperHost ?? fallbackWallpaper : null} />
   </ManualAlerts.Provider>;
 }
 
