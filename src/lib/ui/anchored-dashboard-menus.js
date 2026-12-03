@@ -165,7 +165,14 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     const rect = item.getBoundingClientRect(), grab = { x: start.x - rect.left, y: start.y - rect.top };
     const position = e => event.pointerType === 'mouse' ? { x: e.clientX - grab.x, y: e.clientY - grab.y } : { x: e.clientX + 8, y: e.clientY + 8 };
     let last = event, dragging = false, moved = false, swipe = false, ghost, frame, slideUntil = 0, highlight = null;
+    let previewTarget;
     const destination = () => {
+      if (previewTarget) {
+        const { bounds, scrollLeft, next } = previewTarget;
+        if (host.scrollLeft === scrollLeft && last.clientX >= bounds.left && last.clientX <= bounds.right
+          && last.clientY >= bounds.top && last.clientY <= bounds.bottom) return next;
+        previewTarget = undefined;
+      }
       const hit = document.elementFromPoint(last.clientX, last.clientY);
       const field = hit?.closest('fieldset.group');
       if (!field || field.parentElement !== bar || field.hasAttribute('data-ask-launcher-tab') || !canDrop(item.dataset.key, label(field)))
@@ -197,6 +204,8 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       markDrop(next);
       if (!moved || !valid)
         return;
+      const targetSurface = next.tab ? next.field.querySelector('legend') : next.row;
+      const before = targetSurface.getBoundingClientRect();
       if ((active !== next.field || !isOpen(next.field)) && openField(next.field, false)) {
         next.field.querySelector('legend').focus({ preventScroll: true });
       }
@@ -215,6 +224,9 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
       refitButtonRow(previousField);
       refitButtonRow(next.field);
       place(true);
+      // Opening or refitting the row can move its tab away from the held
+      // pointer. Keep the preview valid until the pointer leaves its old target.
+      previewTarget ??= { bounds: before, scrollLeft: host.scrollLeft, next };
       if (next.tab)
         next.row.scrollLeft = next.row.scrollWidth;
       captureTarget.setPointerCapture(event.pointerId);
@@ -492,8 +504,10 @@ export function mountAnchoredMenus(root, groups, onLaunch, layout, onSave, { can
     setActive(field);
     place(Boolean(cancelGesture));
     const left = displayedX(field), right = left + Number.parseFloat(field.style.width);
-    if (left < root.scrollLeft) root.scrollLeft = left;
-    else if (right > root.scrollLeft + viewportWidth()) root.scrollLeft = right - viewportWidth();
+    if (notify) {
+      if (left < root.scrollLeft) root.scrollLeft = left;
+      else if (right > root.scrollLeft + viewportWidth()) root.scrollLeft = right - viewportWidth();
+    }
     syncRailScroll();
     return true;
   }
