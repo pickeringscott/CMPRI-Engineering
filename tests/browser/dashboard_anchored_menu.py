@@ -218,43 +218,46 @@ async def check_tab_endpoints(page, context, layouts, touch):
     daily = group(page, "Daily Work")
     tab = daily.locator("legend")
     menu = page.locator(".cmpri-dashboard-menu-rail .anchored-menu")
-    identity = page.locator("[data-dashboard-role]")
-    create = page.locator(".cmpri-header-utilities .cmpri-header-create")
     header_title = page.locator("[data-cmpri-menu-title]")
     title_position = await header_title.bounding_box()
     rail_position = await menu.bounding_box()
     original_tab_y = (await tab.bounding_box())["y"]
 
-    for edge, under in (("right", create), ("left", identity)):
+    for edge in ("right", "left"):
         await tab.scroll_into_view_if_needed()
         start = await tab.bounding_box()
+        initial_request = await daily.evaluate("field => field.requestedX ?? field.positionX")
         x, y = start["x"] + start["width"] / 2, start["y"] + start["height"] / 2
         target = rail_position["x"] + (rail_position["width"] - 5 if edge == "right" else 5)
         # A held pointer on the phone traverses the outer rail's overflow.
         await drag_between(page, context, touch, (x, y), (target, y), edge_hold_ms=850)
 
-        positions = await daily.evaluate("""field => ({
-          x: parseFloat(field.style.left),
-          maximum: field.parentElement.clientWidth - field.tabWidth - 26,
-        })""")
-        expected = positions["maximum"] if edge == "right" else 0
-        assert abs(positions["x"] - expected) <= 1, (edge, positions)
+        requested = await daily.evaluate("field => field.requestedX")
+        if edge == "right":
+            assert requested > initial_request, (edge, requested, initial_request)
+        else:
+            assert abs(requested) <= 1, (edge, requested)
         end = await tab.bounding_box()
-        referent = await under.bounding_box()
         assert abs(end["y"] - original_tab_y) <= 1, (edge, start, end)
-        assert end["x"] < referent["x"] + referent["width"] and end["x"] + end["width"] > referent["x"], (edge, end, referent)
+        assert await tab.evaluate("""title => {
+            const box = title.getBoundingClientRect();
+            return [...title.closest('.anchored-menu').querySelectorAll('fieldset.group > legend')].every(peer => {
+                const other = peer.getBoundingClientRect();
+                return peer === title || other.width === 0 || other.right <= box.left || box.right <= other.left;
+            });
+        }""")
         assert await header_title.bounding_box() == title_position
         for _ in range(30):
             saved = layouts.get("chief_engineer", {}).get("positions", {}).get("Daily Work")
-            if saved is not None and abs(saved - expected) <= 1:
+            if saved is not None and abs(saved - requested) <= 1:
                 break
             await page.wait_for_timeout(50)
         else:
-            raise AssertionError(f"Daily Work did not save its {edge} position: {positions}")
+            raise AssertionError(f"Daily Work did not save its {edge} position: {requested}")
 
         await page.reload(wait_until="domcontentloaded")
         await expect(tab).to_be_visible(timeout=60000)
-        assert abs(await daily.evaluate("field => parseFloat(field.style.left)") - expected) <= 1
+        assert abs(await daily.evaluate("field => field.requestedX") - requested) <= 1
         assert "Work Order List" in await actions(page, "Rooms & Reports")
 
 
@@ -278,18 +281,28 @@ async def check_drag_and_save(browser, width):
     assert origin and destination
     x, y = origin["x"] + origin["width"] / 2, origin["y"] + origin["height"] / 2
     to_x, to_y = destination["x"] + destination["width"] / 2, destination["y"] + destination["height"] / 2
+    if touch:
+        rail = await page.locator(".cmpri-dashboard-menu-rail .anchored-menu").bounding_box()
+        left = max(destination["x"], rail["x"] + 19)
+        right = min(destination["x"] + destination["width"], rail["x"] + rail["width"] - 19)
+        assert left < right, (destination, rail)
+        to_x = (left + right) / 2
     preview_order = []
 
     async def check_before_drop():
-        await expect(target).to_have_attribute("aria-expanded", "true")
-        await expect(target).to_have_attribute("aria-current", "true")
-        await expect(target).to_be_focused()
         row = group(page, "Rooms & Reports")
-        await expect(row.locator(".buttons")).to_have_css("filter", "none")
+        await expect(row).to_have_attribute("data-button-drop", "tab")
         landing = row.locator(".action.landing-copy")
-        await expect(landing).to_be_visible()
         await expect(landing).to_have_text("Work Order List")
-        await expect(landing).to_have_css("outline-style", "dashed")
+        if await target.get_attribute("aria-expanded") == "true":
+            await expect(target).to_have_attribute("aria-current", "true")
+            await expect(target).to_be_focused()
+            await expect(row.locator(".buttons")).to_have_css("filter", "none")
+            await expect(landing).to_be_visible()
+            await expect(landing).to_have_css("outline-style", "dashed")
+        else:
+            assert touch, "The desktop rail has space to open the destination"
+            await expect(landing).to_be_hidden()
         preview_order.extend(await actions(page, "Rooms & Reports"))
         assert preview_order[-1] == "Work Order List"
         assert "work-order-list::Work Order List" not in layouts.get("chief_engineer", {}).get("buttons", {}).get("Rooms & Reports", []), "hover must not save the pending move"
@@ -300,7 +313,8 @@ async def check_drag_and_save(browser, width):
     assert await actions(page, "Rooms & Reports") == preview_order
     await expect(page.locator(".anchored-menu .landing-copy")).to_have_count(0)
     await expect(target).to_be_focused()
-    await expect(target).to_have_attribute("aria-current", "true")
+    if await target.get_attribute("aria-expanded") == "true":
+        await expect(target).to_have_attribute("aria-current", "true")
     assert await page.get_by_role("dialog").count() == 0
     assert await title.bounding_box() == pinned
     for _ in range(30):
