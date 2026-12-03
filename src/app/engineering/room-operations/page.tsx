@@ -257,8 +257,9 @@ export default function RoomOperationsPage() {
   const snapshotInfo = snapshot?.requestedDate === date ? snapshot : null;
   const rows = useMemo(() => displayRooms(snapshotInfo, now, today), [snapshotInfo, now, today]);
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState("");
+  const [loadError, setLoadError] = useState<{ date: string; message: string } | null>(null);
+  const message = loadError?.date === date ? loadError.message : "";
+  const loading = !snapshotInfo && !message;
   const [activeSummary, setActiveSummary] = useState<keyof Summary | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const guestImportRef = useRef<GuestReportsImportHandle>(null);
@@ -296,30 +297,32 @@ export default function RoomOperationsPage() {
     if (!session) return;
     const cache = acceptedRoomOps(session);
     const controller = new AbortController();
-    const cached = cachedRoomOps(cache, date, hotelDate());
-    setLoading(!cached);
-    setMessage("");
-    if (cached) setSnapshot(cached);
+    const lookup = () => cachedRoomOps(cache, date, hotelDate());
+    const cached = lookup();
+    const refreshing = cache.refreshing;
+
     async function load() {
-      try {
-        if (cache.refreshing) await cache.refreshing.catch(() => undefined);
-        if (controller.signal.aborted) return;
-        const existing = cachedRoomOps(cache, date, hotelDate());
-        if (existing) { setSnapshot(existing); return; }
-        const stored = await readAcceptedRoomOps(date, controller.signal);
-        if (controller.signal.aborted) return;
-        // An explicitly refreshed result takes precedence over an older read already in flight.
-        const accepted = cachedRoomOps(cache, date, hotelDate()) || stored;
-        if (rememberRoomOps(cache, accepted)) setSnapshot(accepted);
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          setMessage(error instanceof Error ? error.message : "Unable to load daily room operations.");
-        }
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
+      if (cached) return cached;
+      if (refreshing) await refreshing.catch(() => undefined);
+      if (controller.signal.aborted) return;
+      return lookup() ?? readAcceptedRoomOps(date, controller.signal);
     }
-    if (!cached || cache.refreshing) void load();
+
+    const accept = (stored: AcceptedSnapshot | undefined) => {
+      if (!stored || controller.signal.aborted) return;
+      // An explicitly refreshed result takes precedence over an older read already in flight.
+      const accepted = lookup() ?? stored;
+      if (!rememberRoomOps(cache, accepted)) return;
+      setSnapshot(accepted);
+      setLoadError(null);
+    };
+    void load().then(accept, (error: unknown) => {
+      if (controller.signal.aborted) return;
+      setLoadError({ date, message: error instanceof Error ? error.message : "Unable to load daily room operations." });
+    });
+    if (cached && refreshing) {
+      void refreshing.then(({ snapshot }) => { if (snapshot) accept(lookup()); }, () => undefined);
+    }
     return () => controller.abort();
   }, [date, session]);
 
@@ -327,8 +330,7 @@ export default function RoomOperationsPage() {
     setSnapshot(snapshot);
     setDate(snapshot.requestedDate);
     setNow(new Date());
-    setLoading(false);
-    setMessage("");
+    setLoadError(null);
   }
 
   function handleImportCommitted(importedDate: string, importedRows: GuestRoom[]) {
