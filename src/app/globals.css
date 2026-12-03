@@ -4,6 +4,7 @@
 @import "./modal-theme.css";
 @import "./approved-header.css";
 @import "./anchored-dashboard-menu.css";
+@import "./dashboard-title-bar.css";
 @import "./sign-in-theme.css";
 @import "./staff-notes-design.css";
 
@@ -605,10 +606,6 @@ html[data-theme="light"] .cmpri-work-order-list {
 [data-front-desk-colors="true"] > span { color:var(--cmpri-gold); }
 .cmpri-front-desk-create { background-color:var(--cmpri-gold); }
 
-.cmpri-front-desk-create { color:#000; }
-
-[data-cmpri-desktop-launch="/work-orders"].bg-amber-500, a[href="/work-orders"].bg-amber-500 { color:#000; }
-
 .cmpri-header-status-pill,
 .cmpri-desktop-topbar .cmpri-front-desk-create,
 [data-cmpri-desktop-launch="/work-orders"].bg-amber-500,
@@ -620,7 +617,8 @@ a[href="/work-orders"].bg-amber-500 {
 }
 
 /* Keep approved black-on-color pills intact under browser automatic darkening. */
-.cmpri-front-desk-create, .cmpri-front-desk-create * {
+:is(.cmpri-header-create, .cmpri-front-desk-create, [data-cmpri-desktop-launch="/work-orders"].bg-amber-500, a[href="/work-orders"].bg-amber-500),
+:is(.cmpri-header-create, .cmpri-front-desk-create, [data-cmpri-desktop-launch="/work-orders"].bg-amber-500, a[href="/work-orders"].bg-amber-500) * {
  color-scheme:only light; color:#000 !important;
  -webkit-text-fill-color:#000 !important; text-shadow:none;
 }

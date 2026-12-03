@@ -6,10 +6,6 @@
   max-width: 100%;
 }
 
-.cmpri-desktop-topbar.cmpri-dashboard-titlebar .cmpri-header-create {
-  color: var(--cmpri-palette-white);
-}
-
 :where(.cmpri-desktop-root, .cmpri-dashboard-titlebar) {
   /* Longest overlay: a 26px row, its 13px slider allowance, and a 9px rail slider. */
   --cmpri-menu-open-row-depth: 48px;

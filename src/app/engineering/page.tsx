@@ -50,7 +50,7 @@ import { animateWindowTelescope, captureWindowLauncher, clearWindowTelescope, cu
 import { isRecognizedChiefEngineer, profileCanReopenPool, profileCanUseHoursTracker, profileIsChiefEngineerOrSystemAdmin, roleAllows, roleKey } from "@/lib/server/roles";
 import PoolStatus from "@/components/desktop/PoolStatus";
 import DesktopWeatherAnimation from "@/components/desktop/DesktopWeatherAnimation";
-import WeatherUtilities from "@/components/desktop/WeatherUtilities";
+import DashboardTitleBar from "@/components/desktop/DashboardTitleBar";
 import ApprovedDashboardMenus from "@/components/desktop/ApprovedDashboardMenus";
 import DesktopWindow from "@/components/desktop/DesktopWindow";
 import DesktopFrame from "@/components/desktop/DesktopFrame";
@@ -65,7 +65,6 @@ import WorkOrderListWindow, { isPendingApproval, type DesktopWorkOrder, type Des
 import WorkOrderApprovalsWindow from "@/components/desktop/WorkOrderApprovalsWindow";
 import { canAccessTroubleshootingGuides } from "@/lib/room-ranker-access";
 import { likelyDuplicate } from "@/lib/work-order-duplicates";
-import "./chief-dashboard-header.css";
 
 const NEW_ORDER_SOUND_PREF_KEY = "cmpri:new-order-sound:v1";
 const LAUNCHER_CLOSE_WINDOW_MS = 5_000;
@@ -163,7 +162,6 @@ export default function EngineeringDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [chatgptConnected, setChatgptConnected] = useState(false);
-  const [chiefTitleCollapsed, setChiefTitleCollapsed] = useState(true);
   const [newFeedbackCount, setNewFeedbackCount] = useState(0);
   const [inbox, setInbox] = useState<WorkOrderNotification[]>([]);
   const [notificationError, setNotificationError] = useState("");
@@ -909,9 +907,6 @@ export default function EngineeringDashboardPage() {
     : t("Notifications for {name} ({role}): {count} unread", { name: displayName, role: t(displayRole), count: unreadCount });
   const createWorkOrderLauncher = availableLaunchers.find(launcher => launcher.key === "/work-orders");
   const weatherLauncher = availableLaunchers.find(launcher => launcher.key === WEATHER_PREVIEW_PATH);
-  const canCollapseTitle = isRecognizedChiefEngineer(session.user);
-  const titleCollapsed = canCollapseTitle && chiefTitleCollapsed;
-  const toggleTitleLabel = titleCollapsed ? t("Expand dashboard title bar") : t("Collapse dashboard title bar");
   function openDashboardWeather(event: React.MouseEvent<HTMLButtonElement>) {
     if (weatherLauncher) launch(weatherLauncher, Date.now(), event.currentTarget);
   }
@@ -933,52 +928,38 @@ export default function EngineeringDashboardPage() {
         zOrder={zOrder.filter(key => key !== ASK_DESKTOP_WINDOW)} onRestore={restoreWorkspaceDesktop}
         onSessionChanged={() => window.location.reload()}
         onStorageError={() => setMessage("This device could not save the open workspace. Keep this window open to preserve the current view.")} />
-      <header data-cmpri-chief-header={canCollapseTitle ? titleCollapsed ? "collapsed" : "expanded" : undefined}
-        className="cmpri-desktop-topbar cmpri-dashboard-titlebar relative flex shrink-0 flex-col items-start gap-1 border-b border-slate-800 bg-gradient-to-b from-slate-900/95 to-slate-950/95 px-3 pt-[8pt] shadow-lg shadow-black/30 lg:gap-3">
-        <div className="cmpri-header-shelf">
-          <div id={canCollapseTitle ? "cmpri-chief-dashboard-title" : undefined} className="cmpri-header-identity" hidden={titleCollapsed}>
-            <p data-dashboard-title data-cmpri-menu-title="" data-front-desk-colors={frontDeskLayout ? "true" : undefined} className="flex items-center gap-1 text-[14pt] font-bold leading-none tracking-tight">
-              <span className="text-amber-300">{t("CMPRI")}</span>{" "}
-              <span className="text-amber-300">{frontDeskLayout ? t("Front Desk") : isHousekeepingDashboard ? t("Housekeeping") : t("Engineering")}</span>
-                               <DashboardNotificationBell
-                    count={notificationCount}
-                    label={bellLabel}
-                    aria-label={bellLabel}
-                    title={tt(canReviewTickets
-                      ? `${displayName} · ${t(displayRole)}${session.user.email ? ` · ${session.user.email}` : ""}\n${t("{count} unread notifications · {approvals} awaiting approval", { count: unreadCount, approvals: approvalTotal })}`
-                      : `${displayName} · ${t(displayRole)}${session.user.email ? ` · ${session.user.email}` : ""}\n${t("{count} unread notifications", { count: unreadCount })}`)}
-                    onClick={openApprovals}
-                  /></p>
-            <div data-dashboard-account className="mt-2 text-left leading-tight">
-              <div className="flex min-w-0 items-center gap-2">
-                <p data-dashboard-name className="max-w-[18rem] truncate text-[14pt] font-semibold tracking-tight text-slate-100">{displayName}</p>
-              </div>
-              <p data-dashboard-role data-cmpri-chief-engineer={displayRole === "Chief Engineer" ? "true" : "false"} className="mt-1 text-[9pt] font-medium text-sky-200/90">{t(displayRole)}</p>
+      <DashboardTitleBar key={`${session.hotelId}:${session.user.id}:${session.user.role}`} session={session}
+        className="cmpri-desktop-topbar cmpri-dashboard-titlebar relative shrink-0 bg-gradient-to-b from-slate-900/95 to-slate-950/95 shadow-lg shadow-black/30"
+        onOpenWeather={weatherLauncher ? openDashboardWeather : undefined}
+        identity={<>
+          <p data-dashboard-title data-cmpri-menu-title="" data-front-desk-colors={frontDeskLayout ? "true" : undefined} className="flex items-center gap-1 font-bold tracking-tight">
+            <span className="text-amber-300">{t("CMPRI")}</span>{" "}
+            <span className="text-amber-300">{frontDeskLayout ? t("Front Desk") : isHousekeepingDashboard ? t("Housekeeping") : t("Engineering")}</span>
+            <DashboardNotificationBell
+              count={notificationCount}
+              label={bellLabel}
+              aria-label={bellLabel}
+              title={tt(canReviewTickets
+                ? `${displayName} · ${t(displayRole)}${session.user.email ? ` · ${session.user.email}` : ""}\n${t("{count} unread notifications · {approvals} awaiting approval", { count: unreadCount, approvals: approvalTotal })}`
+                : `${displayName} · ${t(displayRole)}${session.user.email ? ` · ${session.user.email}` : ""}\n${t("{count} unread notifications", { count: unreadCount })}`)}
+              onClick={openApprovals}
+            />
+          </p>
+          <div data-dashboard-account className="text-left">
+            <div className="flex min-w-0 items-center gap-2">
+              <p data-dashboard-name className="max-w-[18rem] truncate font-semibold tracking-tight text-slate-100">{displayName}</p>
             </div>
+            <p data-dashboard-role data-cmpri-chief-engineer={displayRole === "Chief Engineer" ? "true" : "false"} className="font-medium text-sky-200/90">{t(displayRole)}</p>
           </div>
-          <WeatherUtilities onOpen={weatherLauncher ? openDashboardWeather : undefined}>
-            <div className="cmpri-header-utilities" data-front-desk={frontDeskLayout}>
-              <PoolStatus controlOnly onOpen={event => openPoolStatus(event.currentTarget)} />
-              {createWorkOrderLauncher && <DashboardLauncherButton launcher={createWorkOrderLauncher} open={openKeys.has(createWorkOrderLauncher.key)} onLaunch={launch} className="cmpri-header-create" />}
-            </div>
-          </WeatherUtilities>
-        </div>
-        <nav aria-label={t("Open dashboard windows")} className="cmpri-dashboard-menu-rail w-full min-w-0">
-          <ApprovedDashboardMenus anchored askEnabled={isRecognizedChiefEngineer(session.user)} restriction={frontDeskLayout ? "front_desk" : isHousekeepingDashboard ? "housekeeping" : null} groups={visibleLauncherGroups} onLaunch={launch} userId={session.user.id} hotelId={session.hotelId} />
-          <div data-weather-advisory-heading-host />
-        </nav>
-        {canCollapseTitle && (
-          <button className="cmpri-chief-title-toggle" type="button" aria-controls="cmpri-chief-dashboard-title"
-            aria-expanded={!titleCollapsed} aria-label={toggleTitleLabel} title={toggleTitleLabel}
-            onClick={() => setChiefTitleCollapsed(previous => !previous)}>
-            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
-              <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        )}
-
+        </>}
+        utilities={<div className="cmpri-header-utilities" data-front-desk={frontDeskLayout}>
+          <PoolStatus controlOnly onOpen={event => openPoolStatus(event.currentTarget)} />
+          {createWorkOrderLauncher && <DashboardLauncherButton launcher={createWorkOrderLauncher} open={openKeys.has(createWorkOrderLauncher.key)} onLaunch={launch} className="cmpri-header-create" />}
+        </div>}
+        menu={<ApprovedDashboardMenus anchored askEnabled={isRecognizedChiefEngineer(session.user)} restriction={frontDeskLayout ? "front_desk" : isHousekeepingDashboard ? "housekeeping" : null} groups={visibleLauncherGroups} onLaunch={launch} userId={session.user.id} hotelId={session.hotelId} />}
+      >
         {frontDeskLayout && <div role="status" aria-live="polite" className="cmpri-desktop-pool-notice fixed bottom-4 right-4 z-50 max-w-[min(24rem,calc(100vw-2rem))]"><PoolStatus noticeOnly onOpen={event => openPoolStatus(event.currentTarget)}/></div>}
-      </header>
+      </DashboardTitleBar>
 
       <div className="flex shrink-0 flex-col items-start gap-0.5 px-0.5 empty:hidden">
         {canOpenTroubleshootingGuides && (chiefEngineerMobileLayout ? <div className="hidden lg:contents"><TroubleshootingGuideDropdown /></div> : <TroubleshootingGuideDropdown />)}
