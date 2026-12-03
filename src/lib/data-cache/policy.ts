@@ -7,6 +7,7 @@ export function dataCachePolicy(path: string, search?: URLSearchParams): CachePo
   if (path === '/api/notes') return null;
   // Alert delivery polls on a revision and must see updates from other devices immediately.
   if (path === WEATHER_MANUAL_ALERT) return null;
+  if (path === '/api/room-ranker/history') return null;
   // Notepad resolves tag details and suggestions against current record permissions.
   if (search?.get('notepad') === '1' && (path === '/api/notes/targets' || path === '/api/work-orders/references')) return null;
   // Checklist permissions, revisions and attached-source bytes are authoritative reads.

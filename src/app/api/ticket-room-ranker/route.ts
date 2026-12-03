@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireUser } from "@/lib/server/auth";
 import { allows } from "@/lib/server/access";
 import { fetchAllPages } from "@/lib/server/paginated-query";
+import { isRecognizedChiefEngineer } from "@/lib/server/roles";
 import { rankTicketRooms, type RankingLocation, type RankingTicket } from "@/lib/ticket-room-ranking";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -26,7 +27,8 @@ export async function GET(request: NextRequest) {
         .not("status", "in", '("Completed","Closed","Will Not Do")').order("id").range(from, to)),
     ]);
     if (locations.error || tickets.error) throw new Error("Rooms or active tickets could not be loaded.");
-    return NextResponse.json({ rooms: rankTicketRooms(locations.data || [], tickets.data || []), refreshedAt: new Date().toISOString() }, { headers });
+    return NextResponse.json({ rooms: rankTicketRooms(locations.data || [], tickets.data || []), refreshedAt: new Date().toISOString(),
+      ...(isRecognizedChiefEngineer(auth.principal.profile) ? { canViewRankHistory: true } : {}) }, { headers });
   } catch {
     return NextResponse.json({ error: "Room ranking could not be loaded. Please try again." }, { status: 503, headers });
   }

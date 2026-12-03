@@ -10,6 +10,7 @@ import TicketEscalationIndicator from "@/components/TicketEscalationIndicator";
 import RoomRankerKey from "@/components/RoomRankerKey";
 import ModalDashboardLink from "@/components/ModalDashboardLink";
 import useEmbeddedModal from "@/components/use-embedded-modal";
+import RoomRankHistory from "./RoomRankHistory";
 import styles from "./room-ranking.module.css";
 
 const FLOOR_KEY = "cmpri:ticket-room-ranker:floors:v1";
@@ -19,6 +20,7 @@ export default function TicketRoomRankerPage() {
   const { t } = useUiLanguage();
   const embedded = useEmbeddedModal();
   const [rooms, setRooms] = useState<RankedRoom[]>([]);
+  const [canViewRankHistory, setCanViewRankHistory] = useState(false);
   const [filter, setFilter] = useState<RoomRank | "All">("All");
   const [floorsOpen, setFloorsOpen] = useState<Record<string, boolean>>(() => {
     try { return typeof window === "undefined" ? {} : readRankingFloorState(localStorage.getItem(FLOOR_KEY)); } catch { return {}; }
@@ -45,7 +47,10 @@ export default function TicketRoomRankerPage() {
         const response = await fetch("/api/ticket-room-ranker", { headers: await authorizationHeaders(), cache: "no-store", signal: controller.signal });
         const result = await response.json();
         if (!response.ok) {
-          if (!stopped && (response.status === 401 || response.status === 403)) setRooms([]);
+          if (!stopped && (response.status === 401 || response.status === 403)) {
+            setRooms([]);
+            setCanViewRankHistory(false);
+          }
           throw new Error(result.error || "Room ranking could not be refreshed.");
         }
         if (!stopped) {
@@ -60,6 +65,7 @@ export default function TicketRoomRankerPage() {
             linkedRoomId = null;
           }
           setRooms(result.rooms);
+          setCanViewRankHistory(result.canViewRankHistory === true);
           setLoaded(true);
           setError("");
         }
@@ -134,6 +140,7 @@ export default function TicketRoomRankerPage() {
         </section>;
       })}
     </div>
+    {canViewRankHistory && <RoomRankHistory rooms={rooms} />}
     <dialog ref={dialog} className={styles.dialog} aria-labelledby="additional-issues-title" onClick={(event) => {
       if (event.target !== event.currentTarget) return;
       const bounds = event.currentTarget.getBoundingClientRect();
